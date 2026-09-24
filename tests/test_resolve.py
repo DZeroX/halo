@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Tests for halo-resolve: quant parsing, selection, pagination, and edge cases."""
+import importlib.util
+import os
+import sys
+
+# Load halo-resolve as a module without executing its __main__ block.
+# The file has no .py extension, so we must provide a loader explicitly.
+import importlib.machinery
+_loader = importlib.machinery.SourceFileLoader("hr", "halo-resolve")
+_spec = importlib.util.spec_from_loader("hr", _loader)
+hr = importlib.util.module_from_spec(_spec)
+try:
+    _spec.loader.exec_module(hr)
+except SystemExit:
+    pass
+
+p = f = 0
+
+def t(name, got, want):
+    global p, f
+    if got == want:
+        print(f"  PASS  {name}")
+        p += 1
+    else:
+        print(f"  FAIL  {name}: got {got!r} want {want!r}")
+        f += 1
+
+
+# --- quant extraction ---
+t("UD prefix wins over Q4_K", hr.quant_of("Qwen3-Coder-Next-UD-Q4_K_XL-00001-of-00002.gguf"), "UD-Q4_K_XL")
+t("plain Q4_K_M",            hr.quant_of("GLM-4.7-Flash-Q4_K_M.gguf"), "Q4_K_M")
+t("IQ4_XS",                  hr.quant_of("model-IQ4_XS.gguf"), "IQ4_XS")
+t("MXFP4",                   hr.quant_of("gpt-oss-120b-MXFP4-00001-of-00003.gguf"), "MXFP4")
+t("BF16",                    hr.quant_of("Laguna-XS-2.1-BF16.gguf"), "BF16")
+t("unknown returns None",    hr.quant_of("readme-weights.gguf"), None)
+t("lowercase filename",      hr.quant_of("model-q8_0.gguf"), "Q8_0")
+
+# --- quant extraction: substring matching edge cases (fixed) ---
+t("Q2_K_S is not Q2_K",      hr.quant_of("model-Q2_K_S.gguf"), None)
+t("UD-IQ1_M not IQ1_M",      hr.quant_of("model-UD-IQ1_M.gguf"), "UD-IQ1_M")
+t("F32 recognised",          hr.quant_of("model-F32.gguf"), "F32")
+t("Q3_K_S not a known quant", hr.quant_of("model-Q3_K_S.gguf"), None)
+t("Q5_K_S correct",          hr.quant_of("model-Q5_K_S.gguf"), "Q5_K_S")
+t("Q4_K_S correct",          hr.quant_of("model-Q4_K_S.gguf"), "Q4_K_S")
+t("Q4_0 correct",            hr.quant_of("model-Q4_0.gguf"), "Q4_0")
+t("UD-Q6_K_XL",              hr.quant_of("model-UD-Q6_K_XL.gguf"), "UD-Q6_K_XL")
+t("IQ2_XXS",                 hr.quant_of("model-IQ2_XXS.gguf"), "IQ2_XXS")
+t("IQ3_XXS",                 hr.quant_of("model-IQ3_XXS.gguf"), "IQ3_XXS")
+t("IQ4_NL",                  hr.quant_of("model-IQ4_NL.gguf"), "IQ4_NL")
+t("UD-Q2_K_XL",              hr.quant_of("model-UD-Q2_K_XL.gguf"), "UD-Q2_K_XL")
+t("UD-Q3_K_XL",              hr.quant_of("model-UD-Q3_K_XL.gguf"), "UD-Q3_K_XL")
+t("UD-IQ1_M",                hr.quant_of("model-UD-IQ1_M.gguf"), "UD-IQ1_M")
+
+# --- shard grouping sums sizes ---
+files = [("a-UD-Q4_K_XL-00001-of-00002.gguf", 10), ("a-UD-Q4_K_XL-00002-of-00002.gguf", 15),
+         ("a-Q8_0.gguf", 100)]
+g = hr.group_by_quant(files)
+t("shards summed", g["UD-Q4_K_XL"]["bytes"], 25)
+t("shard file count", len(g["UD-Q4_K_XL"]["files"]), 2)
+t("single file", g["Q8_0"]["bytes"], 100)
+
+# --- projector files attached to every quant ---
+proj_files = [("model-Q4_K_M.gguf", 100), ("mmproj-f16.gguf", 5)]
+gp = hr.group_by_quant(proj_files)
+t("projector attached to quant", "mmproj-f16.gguf" in gp["Q4_K_M"]["files"], True)
+t("projector size added", gp["Q4_K_M"]["bytes"], 105)
+
+# --- selection honours rank + budget ---
+t("picks best that fits", hr.choose_quant(g, 50)[0], "UD-Q4_K_XL")
+t("generous budget still stops at ceiling", hr.choose_quant(g, 200)[0], "UD-Q4_K_XL")
+t("raising the ceiling reaches Q8", hr.choose_quant(g, 200, None, "Q8_0")[0], "Q8_0")
+t("falls back to smallest", hr.choose_quant(g, 5)[0], "UD-Q4_K_XL")
+t("fallback reason", hr.choose_quant(g, 5)[1], "nothing fits; smallest shown")
+t("pin honoured", hr.choose_quant(g, 200, "UD-Q4_K_XL")[0], "UD-Q4_K_XL")
+t("pin over budget flagged", hr.choose_quant(g, 5, "Q8_0")[1], "pinned, over budget")
+t("empty groups", hr.choose_quant({}, 100)[0], None)
+
+# --- Link header pagination ---
+t("next page parsed", hr.next_page_url('<https://x/p2>; rel="next"'), "https://x/p2")
+t("no next", hr.next_page_url('<https://x/p1>; rel="prev"'), None)
+t("no header", hr.next_page_url(None), None)
+t("multiple links in header", hr.next_page_url('<https://x/p1>; rel="prev", <https://x/p2>; rel="next"'), "https://x/p2")
+t("no rel attribute", hr.next_page_url('<https://x/p1>'), None)
+t("rel in second segment", hr.next_page_url('<https://x/p2>; type="text/html"; rel="next"'), "https://x/p2")
+t("rel single quotes", hr.next_page_url("<https://x/p2>; rel='next'"), "https://x/p2")
+t("rel no quotes", hr.next_page_url('<https://x/p2>; rel=next'), "https://x/p2")
+
+# --- unquantized formats must not be auto-selected (bandwidth-bound hardware) ---
+G = lambda **kw: {k: {"files": [], "bytes": v} for k, v in kw.items()}
+gq = G(BF16=54*1024**3, Q8_0=28*1024**3)
+t("BF16 skipped when quantized exists", hr.choose_quant(gq, 67*1024**3)[0], "Q8_0")
+t("BF16 selectable by pin", hr.choose_quant(gq, 67*1024**3, "BF16")[0], "BF16")
+t("BF16-only repo still resolves", hr.choose_quant(G(BF16=10*1024**3), 67*1024**3)[0], "BF16")
+t("BF16-only reason is explicit", hr.choose_quant(G(BF16=10*1024**3), 67*1024**3)[1], "only unquantized available")
+t("F16 also skipped", hr.choose_quant(G(F16=54*1024**3, Q4_K_M=16*1024**3), 67*1024**3)[0], "Q4_K_M")
+t("F32 selectable by pin", hr.choose_quant(G(F32=100*1024**3, Q4_K_M=16*1024**3), 200*1024**3, "F32")[0], "F32")
+t("F32 skipped when quantized exists", hr.choose_quant(G(F32=100*1024**3, Q4_K_M=16*1024**3), 200*1024**3)[0], "Q4_K_M")
+
+# --- quality ceiling: do not take the largest thing that merely fits ---
+gc = {"BF16": {"files": [], "bytes": 54*1024**3}, "Q8_0": {"files": [], "bytes": 28*1024**3},
+      "UD-Q5_K_XL": {"files": [], "bytes": 20*1024**3}, "Q4_K_M": {"files": [], "bytes": 16*1024**3}}
+t("stops at default ceiling", hr.choose_quant(gc, 67*1024**3)[0], "UD-Q5_K_XL")
+t("ceiling can be raised", hr.choose_quant(gc, 67*1024**3, None, "Q8_0")[0], "Q8_0")
+t("ceiling can be lowered", hr.choose_quant(gc, 67*1024**3, None, "Q4_K_M")[0], "Q4_K_M")
+t("pin overrides ceiling", hr.choose_quant(gc, 67*1024**3, "Q8_0")[0], "Q8_0")
+t("above-ceiling-only is explicit",
+  hr.choose_quant({"Q8_0": {"files": [], "bytes": 10*1024**3}}, 67*1024**3)[1],
+  "above ceiling; nothing smaller offered")
+
+# --- human_params ---
+t("human_params 1B", hr.human_params(1000000000), "1B")
+t("human_params 500M", hr.human_params(500000000), "500M")
+t("human_params zero", hr.human_params(0), "")
+t("human_params small", hr.human_params(42), "42")
+
+# --- rank_of ---
+t("rank_of BF16 is 0", hr.rank_of("BF16"), 0)
+t("rank_of unknown is len", hr.rank_of("NONEXISTENT"), len(hr.QUANT_RANK))
+t("F32 in QUANT_RANK", "F32" in hr.QUANT_RANK, True)
+
+# --- UD variants are distinct quants, never folded into the plain label ---
+t("UD-IQ4_XS recognised",    hr.quant_of("UD-IQ4_XS/m-UD-IQ4_XS-00001-of-00003.gguf"), "UD-IQ4_XS")
+t("UD-Q8_K_XL not Q8_0",     hr.quant_of("m-UD-Q8_K_XL.gguf"), "UD-Q8_K_XL")
+t("UD-IQ1_S not IQ1_S",      hr.quant_of("m-UD-IQ1_S.gguf"), "UD-IQ1_S")
+t("unknown UD quant is None", hr.quant_of("m-UD-Q9_K_XL.gguf"), None)
+t("unknown UD-IQ4 is not IQ4", hr.quant_of("m-UD-IQ4_KS.gguf"), None)
+gu = hr.group_by_quant([("m-UD-IQ4_XS.gguf", 58), ("m-IQ4_XS.gguf", 60)])
+t("UD and plain groups kept apart", sorted(gu), ["IQ4_XS", "UD-IQ4_XS"])
+t("UD group not doubled", gu["UD-IQ4_XS"]["bytes"], 58)
+t("UD ranks above plain", hr.rank_of("UD-IQ4_XS") < hr.rank_of("IQ4_XS"), True)
+t("every UD label ranked above its plain twin",
+  all(hr.rank_of(q) < hr.rank_of(q[3:]) for q in hr.QUANT_RANK
+      if q.startswith("UD-") and q[3:] in hr.QUANT_RANK), True)
+t("no duplicate ranks", len(hr.QUANT_RANK), len(set(hr.QUANT_RANK)))
+
+# --- speculative-decoding sidecars are never quant groups ---
+GIB = 1024**3
+flash = [("MTP/mtp-M-Q4_K_M.gguf", int(2.5*GIB)), ("MTP/mtp-M-shared-Q4_K_M.gguf", int(1.7*GIB)),
+         ("MTP/mtp-M-BF16.gguf", 7*GIB), ("mmproj-F16.gguf", GIB),
+         ("UD-IQ1_M/M-UD-IQ1_M-00001-of-00002.gguf", 40*GIB),
+         ("UD-IQ1_M/M-UD-IQ1_M-00002-of-00002.gguf", 30*GIB)]
+gf = hr.group_by_quant(flash)
+t("MTP heads excluded", sorted(gf), ["UD-IQ1_M"])
+t("MTP heads not in files", any("mtp" in x.lower() for x in gf["UD-IQ1_M"]["files"]), False)
+t("draft head cannot win budget", hr.choose_quant(gf, 67*GIB)[1], "nothing fits; smallest shown")
+t("root mtp file excluded", hr.group_by_quant([("mtp-gemma-Q8_0.gguf", 1), ("g-Q4_0.gguf", 9)]).keys() == {"Q4_0"}, True)
+t("dspark drafter excluded", sorted(hr.group_by_quant([("dspark-D-Q8_0.gguf", 10), ("dspark/dspark-D-BF16.gguf", 11),
+                                                       ("Q4_0/D-Q4_0.gguf", 90)])), ["Q4_0"])
+t("dflash drafter excluded", sorted(hr.group_by_quant([("dflash/x-BF16.gguf", 1), ("x-Q4_0.gguf", 9)])), ["Q4_0"])
+t("model named like mtp kept", sorted(hr.group_by_quant([("SmtpBot-Q4_0.gguf", 9)])), ["Q4_0"])
+
+# --- non-uniform (GSQ) quant labels ---
+t("IQ2_XS recognised", hr.quant_of("IQ2_XS/M-GSQ-RCO-IQ2_XS-00001-of-00002.gguf"), "IQ2_XS")
+t("Q2_0 recognised", hr.quant_of("Q2_0/M-GSQ-RCO-Q2_0-00001-of-00002.gguf"), "Q2_0")
+t("IQ2_XS not read as IQ2_XXS", hr.quant_of("m-IQ2_XXS.gguf"), "IQ2_XXS")
+
+# --- misspelled quant names fail loudly instead of changing behaviour ---
+import io
+import contextlib
+
+
+def run_quiet(fn, *args):
+    """Call fn, returning (result, stderr text). No network is touched when
+    argument validation rejects the call first."""
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        try:
+            rc = fn(*args)
+        except hr.HubError as exc:
+            rc = "network: %s" % exc
+    return rc, err.getvalue()
+
+
+rc, err = run_quiet(hr.cmd_resolve, ["x/y", "67", "-", "Q5_K_XL"])
+t("unknown ceiling rejected before any network call", rc, 2)
+t("unknown ceiling named in the error", "Q5_K_XL" in err and "ceiling" in err, True)
+rc, err = run_quiet(hr.cmd_resolve, ["x/y", "67", "Q6K"])
+t("unknown pinned quant rejected", rc, 2)
+t("unknown pin named in the error", "Q6K" in err, True)
+gp2 = G(**{"UD-Q5_K_XL": 20 * 1024**3, "Q4_K_M": 16 * 1024**3})
+q, why = hr.choose_quant(gp2, 67 * 1024**3, "Q6_K")
+t("pin missing from repo falls back", q, "UD-Q5_K_XL")
+t("pin missing from repo says so", why.startswith("pin Q6_K not offered"), True)
+
+# --- the pagination warning only fires when pages were really cut off ---
+_real_fetch = hr.fetch_json
+
+
+def fake_tree(responses):
+    """responses: branch -> list of pages, or an exception to raise."""
+    def fetch(url):
+        branch = "main" if "/tree/main" in url else "master"
+        page = int(url.rsplit("&page=", 1)[1]) if "&page=" in url else 0
+        r = responses[branch]
+        if isinstance(r, Exception):
+            raise r
+        nxt = url.split("&page=")[0] + "&page=%d" % (page + 1) if page + 1 < len(r) else None
+        return r[page], nxt
+    return fetch
+
+
+hr.fetch_json = fake_tree({"main": [[]], "master": hr.HubError("repository not found")})
+files, err = run_quiet(hr.list_gguf_files, "x/empty")
+t("empty main, no master: no files", files, [])
+t("empty main, no master: no false page warning", "pages" in err, False)
+
+one = [{"type": "file", "path": "m-Q4_0.gguf", "size": 1}]
+hr.fetch_json = fake_tree({"main": [one] * 25, "master": hr.HubError("repository not found")})
+files, err = run_quiet(hr.list_gguf_files, "x/huge")
+t("really truncated listing still warns", "more than 20 pages" in err, True)
+t("truncated listing keeps what it read", len(files), 20)
+hr.fetch_json = _real_fetch
+
+print(f"\npassed={p} failed={f}")
+sys.exit(1 if f else 0)

@@ -1,0 +1,357 @@
+{
+  "schema": 1,
+  "updated": "2026-09-24",
+  "note": "Curated facts that need judgement. Everything mechanical (which quants exist, what they weigh) is resolved live from the Hugging Face API by 'halo models refresh'. Scores are as published by each model's authors unless marked otherwise; they are NOT official SWE-bench leaderboard submissions. Treat them as vendor claims. This list is a starting point, not a limit: use 'halo models search <name>' to find and add any GGUF repo on the Hub.",
+  "slots": {
+    "coder": {
+      "purpose": "where real coding work goes; thinks first",
+      "default": "qwen3.6-35b",
+      "group": "heavy",
+      "profile": "coding"
+    },
+    "fast": {
+      "purpose": "low-latency edits, tool loops, agent turns; answers without thinking",
+      "default": "qwen3.6-35b",
+      "group": "fast",
+      "profile": "instruct"
+    },
+    "reason": {
+      "purpose": "harder problems; thinks at length",
+      "default": "qwen3.6-35b",
+      "group": "heavy",
+      "profile": "thinking"
+    }
+  },
+  "models": [
+    {
+      "id": "qwen3-coder-next",
+      "slot": "coder",
+      "repo": "unsloth/Qwen3-Coder-Next-GGUF",
+      "params_total": 80,
+      "params_active": 3,
+      "context": 262144,
+      "measured_ts": 47.1,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Coding specialist. No MTP layers, so it decodes slower here than Qwen3.6 with MTP.",
+      "discover": [
+        "Qwen3-Coder-Next"
+      ]
+    },
+    {
+      "id": "laguna-s",
+      "slot": "coder",
+      "repo": "unsloth/Laguna-S-2.1-GGUF",
+      "params_total": 118,
+      "params_active": 8,
+      "context": 262144,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "70.2 on Terminal-Bench 2.1 and 78.5 on SWE-bench Multilingual (self-reported). Only DFlash speculative decoding needs poolside's fork.",
+      "discover": [
+        "Laguna-S"
+      ]
+    },
+    {
+      "id": "qwen3.8-27b",
+      "slot": "coder",
+      "repo": "unsloth/Qwen3.8-27B-GGUF",
+      "params_total": 27,
+      "params_active": 27,
+      "context": 262144,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "mtp": 2,
+      "note": "Every token reads all 27B, so decode is several times slower than the A3B models. Ships MTP layers; draft length not yet measured here.",
+      "discover": [
+        "Qwen3.8-27B"
+      ]
+    },
+    {
+      "id": "devstral-small-2",
+      "slot": "coder",
+      "repo": "unsloth/Devstral-Small-2-24B-Instruct-2512-GGUF",
+      "params_total": 24,
+      "params_active": 24,
+      "context": 393216,
+      "measured_ts": null,
+      "swebench": 68.0,
+      "swebench_source": "Mistral model card (SWE-bench Verified, self-reported)",
+      "needs_fork": false,
+      "note": "Mistral's agentic coder, 384K context.",
+      "discover": [
+        "Devstral-Small-2"
+      ]
+    },
+    {
+      "id": "seed-oss-36b",
+      "slot": "coder",
+      "repo": "unsloth/Seed-OSS-36B-Instruct-GGUF",
+      "params_total": 36,
+      "params_active": 36,
+      "context": 524288,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Very long context (512K). Slow on this hardware, but useful for long inputs.",
+      "discover": [
+        "Seed-OSS-36B"
+      ]
+    },
+    {
+      "id": "none-coder",
+      "slot": "coder",
+      "repo": null,
+      "params_total": 0,
+      "params_active": 0,
+      "context": 0,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Leave this slot empty.",
+      "discover": []
+    },
+    {
+      "id": "qwen3.6-35b",
+      "slot": "fast",
+      "also": [
+        "coder",
+        "reason"
+      ],
+      "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+      "params_total": 35,
+      "params_active": 3,
+      "context": 262144,
+      "measured_ts": 58.2,
+      "measured_mtp_ts": 79,
+      "swebench": 73.4,
+      "swebench_source": "Qwen model card (SWE-bench Verified, self-reported)",
+      "needs_fork": false,
+      "mtp": 2,
+      "sampling": {
+        "coding": {
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          },
+          "temperature": 0.6,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 0.0
+        },
+        "thinking": {
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          },
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 1.5
+        },
+        "instruct": {
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          },
+          "temperature": 0.7,
+          "top_p": 0.8,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 1.5
+        }
+      },
+      "note": "Best coding score per active parameter here; 51.5 on Terminal-Bench 2.0. Ships MTP layers.",
+      "discover": [
+        "Qwen3.6-35B"
+      ]
+    },
+    {
+      "id": "nemotron-3.5-lightning",
+      "slot": "fast",
+      "repo": "unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF",
+      "params_total": 30,
+      "params_active": 3,
+      "context": 1048576,
+      "measured_ts": null,
+      "swebench": 51.56,
+      "swebench_source": "NVIDIA model card (SWE-bench Verified, self-reported)",
+      "needs_fork": false,
+      "mtp": 2,
+      "note": "Hybrid Mamba-2/MoE: tiny KV cache, 1M context. Ships MTP layers.",
+      "discover": [
+        "Nemotron-3.5-Lightning"
+      ]
+    },
+    {
+      "id": "laguna-xs",
+      "slot": "fast",
+      "repo": "AtomicChat/Laguna-XS-2.1-GGUF",
+      "params_total": 33,
+      "params_active": 3,
+      "context": 262144,
+      "measured_ts": null,
+      "swebench": 70.9,
+      "swebench_source": "poolside model card (SWE-bench Verified, self-reported)",
+      "needs_fork": false,
+      "note": "Upstream llama.cpp loads it; only DFlash speculative decoding needs poolside's fork.",
+      "discover": [
+        "Laguna-XS"
+      ]
+    },
+    {
+      "id": "granite-4-small",
+      "slot": "fast",
+      "repo": "unsloth/granite-4.0-h-small-GGUF",
+      "params_total": 32,
+      "params_active": 9,
+      "context": 1048576,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "IBM hybrid Mamba/MoE. 1M context, permissive licence.",
+      "discover": [
+        "granite-4.0"
+      ]
+    },
+    {
+      "id": "none-fast",
+      "slot": "fast",
+      "repo": null,
+      "params_total": 0,
+      "params_active": 0,
+      "context": 0,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Leave this slot empty.",
+      "discover": []
+    },
+    {
+      "id": "qwen3.5-122b",
+      "slot": "reason",
+      "repo": "unsloth/Qwen3.5-122B-A10B-MTP-GGUF",
+      "params_total": 122,
+      "params_active": 10,
+      "context": 262144,
+      "measured_ts": 24.6,
+      "measured_mtp_ts": 36,
+      "swebench": 72.0,
+      "swebench_source": "Qwen model card (SWE-bench Verified, self-reported)",
+      "needs_fork": false,
+      "mtp": 3,
+      "sampling": {
+        "coding": {
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          },
+          "temperature": 0.6,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 0.0
+        },
+        "thinking": {
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          },
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 1.5
+        },
+        "instruct": {
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          },
+          "temperature": 0.7,
+          "top_p": 0.8,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 1.5
+        }
+      },
+      "note": "49.4 on Terminal-Bench 2. Ships MTP layers. Needs the 'halo tune' GTT raise to fit at 4-bit.",
+      "discover": [
+        "Qwen3.5-122B"
+      ]
+    },
+    {
+      "id": "qwen3.8-flash-next",
+      "slot": "reason",
+      "repo": "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF",
+      "params_total": 125,
+      "params_active": 6,
+      "context": 262144,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Newest Qwen, plus a 51B n-gram table; 58.7 on DeepSWE 1.1 (self-reported). The recommended IQ3_XXS (70.6 GiB, 99.4% of full quality per ISTA) exceeds the default budget, so run it alone: HALO_QUANT_BUDGET_GIB=80 HALO_QUANT_reason=IQ3_XXS. Not yet run on this machine.",
+      "discover": [
+        "Qwen3.8-Flash-Next"
+      ]
+    },
+    {
+      "id": "gemma-4-26b",
+      "slot": "reason",
+      "repo": "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
+      "params_total": 26,
+      "params_active": 4,
+      "context": 262144,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Multimodal weights. QAT, so the 4-bit quant is near-lossless.",
+      "discover": [
+        "gemma-4-26B"
+      ]
+    },
+    {
+      "id": "gemma-4-31b",
+      "slot": "reason",
+      "repo": "unsloth/gemma-4-31B-it-qat-GGUF",
+      "params_total": 31,
+      "params_active": 31,
+      "context": 262144,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "QAT, so 4-bit is near-lossless. Multimodal weights; slow decode here.",
+      "discover": [
+        "gemma-4-31B"
+      ]
+    },
+    {
+      "id": "none",
+      "slot": "reason",
+      "repo": null,
+      "params_total": 0,
+      "params_active": 0,
+      "context": 0,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Leave this slot empty.",
+      "discover": []
+    }
+  ]
+}

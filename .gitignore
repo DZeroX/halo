@@ -1,0 +1,7 @@
+# Python bytecode from running the tests
+__pycache__/
+*.pyc
+
+# Local tool state; never part of halo
+.claude/settings.local.json
+.crush/

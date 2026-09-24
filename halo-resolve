@@ -1,0 +1,487 @@
+#!/usr/bin/env python3
+"""
+halo-resolve - talk to the Hugging Face Hub API on behalf of `halo`.
+
+Three commands:
+
+  resolve <repo> <budget_gib> [quant] [ceiling]
+        Pick the best GGUF quant in a repo that fits a memory budget, and list
+        its files. Pass a quant name to pin it, or "-" for automatic. The
+        ceiling caps automatic selection (default UD-Q5_K_XL): quants ranked
+        above it are skipped, because more bytes per parameter means
+        proportionally slower decode on bandwidth-bound hardware.
+        Output: QUANT<tab>name<tab>bytes<tab>reason<tab>count, then one
+        FILE<tab>path per file, then ALT<tab>name<tab>bytes for the rest.
+
+  info <repo> [budget_gib]
+        Report what the Hub knows: parameters, architecture, context length,
+        licence, downloads, gated status, and every quant with whether it
+        fits. Output is KEY<tab>value lines.
+
+  discover <term> [term ...]
+        Find GGUF repos matching search terms, ranked by downloads.
+        Output: REPO<tab>id<tab>downloads<tab>last-modified.
+
+Environment:
+  HF_TOKEN or HUGGING_FACE_HUB_TOKEN   raises the API rate limit and allows
+                                       access to gated repositories.
+  HALO_VERSION                         reported in the User-Agent; halo sets
+                                       this automatically.
+
+Only the standard library is used, so this runs on a bare Arch install.
+Output is tab-separated so the shell side can consume it with `read`.
+
+Examples:
+  halo-resolve resolve unsloth/GLM-4.7-Flash-GGUF 67
+  halo-resolve resolve unsloth/GLM-4.7-Flash-GGUF 67 Q4_K_M
+  halo-resolve info unsloth/gpt-oss-120b-GGUF 67
+  halo-resolve discover qwen3-coder devstral
+"""
+
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+HF_API = "https://huggingface.co/api"
+# halo passes HALO_VERSION so the version is defined in exactly one place.
+# The fallback only applies when this script is run directly.
+USER_AGENT = "halo/%s (+local Strix Halo model manager)" % os.environ.get(
+    "HALO_VERSION", "dev"
+)
+TIMEOUT = 30
+
+# Quantizations we know how to rank, best quality first. A repo usually ships
+# several; we want the highest-quality one that still fits the memory budget.
+QUANT_RANK = [
+    "BF16", "F16", "F32",
+    "UD-Q8_K_XL", "Q8_0",
+    "UD-Q6_K_XL", "Q6_K",
+    "UD-Q5_K_XL", "Q5_K_M", "Q5_K_S",
+    "UD-Q4_K_XL", "Q4_K_M", "Q4_K_S", "Q4_0",
+    "MXFP4",
+    "UD-IQ4_XS", "UD-IQ4_NL", "IQ4_XS", "IQ4_NL",
+    "UD-Q3_K_XL", "UD-Q3_K_M", "Q3_K_M", "UD-IQ3_S", "IQ3_M",
+    "UD-IQ3_XXS", "IQ3_XXS",
+    "UD-Q2_K_XL", "Q2_K", "UD-IQ2_M", "IQ2_M", "IQ2_XS", "Q2_0",
+    "UD-IQ2_XXS", "IQ2_XXS",
+    "UD-IQ1_M", "IQ1_M", "UD-IQ1_S", "IQ1_S",
+]
+
+# "-00001-of-00003" before the extension marks a sharded model.
+SHARD_RE = re.compile(r"-\d{5}-of-\d{5}$", re.IGNORECASE)
+
+# Multimodal projectors ship alongside the weights and are needed by every
+# quant, so they must never be treated as a quant group of their own.
+PROJECTOR_RE = re.compile(r"mmproj", re.IGNORECASE)
+
+# Speculative-decoding sidecars (MTP heads, DSpark and DFlash drafters) are
+# small GGUFs that carry quant labels of their own. Counted as quant groups,
+# a 2.5 GB "Q4_K_M" MTP head wins the budget over a 100 GB model. halo loads
+# embedded MTP layers from the main file, so sidecars are never needed.
+DRAFT_RE = re.compile(r"(?:^|/)(?:mtp|dspark|dflash)(?:[-_/]|$)", re.IGNORECASE)
+
+
+class HubError(Exception):
+    pass
+
+
+def fetch_json(url):
+    """GET a URL and return (parsed_json, next_page_url_or_None)."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            payload = json.load(response)
+            return payload, next_page_url(response.headers.get("Link"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            raise HubError("repository is gated or private; accept its terms on the Hub")
+        if exc.code == 404:
+            raise HubError("repository not found")
+        if exc.code == 429:
+            raise HubError("rate limited by the Hub; set HF_TOKEN or retry later")
+        raise HubError("HTTP %d from the Hub" % exc.code)
+    except urllib.error.URLError as exc:
+        raise HubError("cannot reach the Hub: %s" % exc.reason)
+    except json.JSONDecodeError:
+        raise HubError("the Hub returned something that is not JSON")
+
+
+def next_page_url(link_header):
+    """Extract rel="next" from an RFC 5988 Link header. Big repos paginate."""
+    if not link_header:
+        return None
+    for part in link_header.split(","):
+        segments = part.split(";")
+        if len(segments) < 2:
+            continue
+        url = segments[0].strip().strip("<>")
+        for seg in segments[1:]:
+            seg = seg.strip()
+            if seg == 'rel="next"' or seg == "rel='next'" or seg == "rel=next":
+                return url
+    return None
+
+
+def list_gguf_files(repo):
+    """Return [(path, size_bytes)] for every .gguf file in a repo.
+
+    Tries the 'main' branch first, then 'master', since some repos still use
+    the older default.
+    """
+    files = []
+    main_existed = False
+    truncated = False
+    for branch in ("main", "master"):
+        url = "%s/models/%s/tree/%s?recursive=true" % (
+            HF_API, urllib.parse.quote(repo), urllib.parse.quote(branch)
+        )
+        files = []
+        pages = 0
+        try:
+            while url and pages < 20:
+                entries, url = fetch_json(url)
+                pages += 1
+                if not isinstance(entries, list):
+                    raise HubError("unexpected tree response")
+                for entry in entries:
+                    if entry.get("type") != "file":
+                        continue
+                    path = entry.get("path", "")
+                    if not path.lower().endswith(".gguf"):
+                        continue
+                    lfs = entry.get("lfs") or {}
+                    size = lfs.get("size") or entry.get("size") or 0
+                    files.append((path, int(size)))
+            # Still holding a next-page link here means the cap stopped us.
+            truncated = bool(url)
+        except HubError as exc:
+            if exc.args and "not found" in str(exc).lower() and branch == "main":
+                continue
+            if exc.args and "not found" in str(exc).lower() and branch == "master" and main_existed:
+                break
+            raise
+        main_existed = True
+        if files:
+            break
+    if truncated:
+        sys.stderr.write("warning: %s has more than 20 pages of files; some may be missing\n" % repo)
+    return files
+
+
+def quant_of(path):
+    """Guess the quantization label from a GGUF filename.
+
+    "Qwen3-Coder-Next-UD-Q4_K_XL-00001-of-00002.gguf" -> "UD-Q4_K_XL"
+    Matching is longest-label-first so "UD-Q4_K_XL" wins over "Q4_K".
+
+    Each label is matched as a delimited token (bounded by characters that
+    are not letters, digits, or underscore) so that "Q2_K_S" does not match
+    "Q2_K" and "UD-IQ1_S" does not match "IQ1_S".
+    """
+    stem = os.path.basename(path)
+    stem = re.sub(r"\.gguf$", "", stem, flags=re.IGNORECASE)
+    stem = SHARD_RE.sub("", stem)
+    upper = stem.upper()
+    best = None
+    for quant in sorted(QUANT_RANK, key=len, reverse=True):
+        qu = quant.upper()
+        # Match the quant label as a delimited token, not a substring.
+        # Underscore is part of the token (quant names contain it), so
+        # the delimiter class excludes it.  This prevents "Q2_K" from
+        # matching inside "Q2_K_S", and "IQ1_S" from matching inside
+        # "UD-IQ1_S".
+        # A non-UD label must not be the tail of a UD label ("UD-IQ4_XS"
+        # is not "IQ4_XS"): an unknown UD quant is better unrecognised than
+        # merged into the plain group, which would double its files.
+        guard = "" if qu.startswith("UD-") else r"(?<!UD-)"
+        pat = r"(?:^|[^A-Z0-9_])" + guard + re.escape(qu) + r"(?:[^A-Z0-9_]|$)"
+        if re.search(pat, upper):
+            best = quant
+            break
+    return best
+
+
+def group_by_quant(files):
+    """Collapse a file list into {quant: {"files": [...], "bytes": int}}.
+
+    Shards of one quant are summed, because you need all of them. Projector
+    files are appended to every group, because vision breaks without them.
+    """
+    groups = {}
+    projectors = []
+    for path, size in files:
+        if DRAFT_RE.search(path):
+            continue
+        if PROJECTOR_RE.search(os.path.basename(path)):
+            projectors.append((path, size))
+            continue
+        quant = quant_of(path)
+        if quant is None:
+            continue
+        bucket = groups.setdefault(quant, {"files": [], "bytes": 0})
+        bucket["files"].append(path)
+        bucket["bytes"] += size
+
+    # Attach the smallest projector to every quant.
+    if projectors and groups:
+        projectors.sort(key=lambda item: item[1])
+        proj_path, proj_size = projectors[0]
+        for bucket in groups.values():
+            bucket["files"].append(proj_path)
+            bucket["bytes"] += proj_size
+
+    for bucket in groups.values():
+        bucket["files"].sort()
+    return groups
+
+
+# Unquantized formats are never chosen automatically. Decode on this hardware
+# is bandwidth-bound, so 2 bytes per parameter costs roughly double the time
+# per token for quality gains that are negligible against Q8_0. RADV on Strix
+# Halo also reports no native BF16, so those tensors get converted on the fly.
+# They remain available by pinning: halo-resolve resolve <repo> <gib> BF16
+UNQUANTIZED = ("BF16", "F16", "F32")
+
+# Decode speed here is set by how many bytes per parameter must be read, so
+# quant choice is a direct speed dial: Q8_0 is roughly half the tokens/sec of
+# Q4_K_M. Quality gains above the Q5 class are very small, so automatic
+# selection stops there by default rather than taking the largest thing that
+# fits. Raise or lower with HALO_QUANT_CEILING, or pin a quant outright.
+DEFAULT_CEILING = "UD-Q5_K_XL"
+
+
+def rank_of(quant):
+    try:
+        return QUANT_RANK.index(quant)
+    except ValueError:
+        return len(QUANT_RANK)
+
+
+def choose_quant(groups, budget_bytes, preferred=None, ceiling=None):
+    """Pick the highest-ranked quant that fits, honouring an explicit request.
+
+    Returns (quant, reason). Falls back to the smallest available quant if
+    nothing fits, so the caller can report the overshoot instead of failing.
+    """
+    if preferred and preferred in groups:
+        fits = groups[preferred]["bytes"] <= budget_bytes
+        return preferred, ("pinned" if fits else "pinned, over budget")
+    if preferred:
+        # Falling back quietly would look like the pin was honoured.
+        quant, reason = choose_quant(groups, budget_bytes, None, ceiling)
+        return quant, "pin %s not offered here; %s" % (preferred, reason)
+
+    ranked = [q for q in QUANT_RANK if q in groups]
+    if not ranked:
+        return None, "no recognised quantization"
+
+    quantized = [q for q in ranked if q not in UNQUANTIZED]
+    candidates = quantized or ranked
+
+    # Anything ranked above the ceiling is skipped unless nothing else fits.
+    limit = rank_of(ceiling or DEFAULT_CEILING)
+    at_or_below = [q for q in candidates if rank_of(q) >= limit]
+
+    for quant in (at_or_below or candidates):
+        if groups[quant]["bytes"] <= budget_bytes:
+            if quant in UNQUANTIZED:
+                return quant, "only unquantized available"
+            if not at_or_below:
+                return quant, "above ceiling; nothing smaller offered"
+            return quant, "best fit"
+
+    smallest = min(ranked, key=lambda q: groups[q]["bytes"])
+    return smallest, "nothing fits; smallest shown"
+
+
+def repo_info(repo):
+    """Return a dict of what the Hub knows about a repo. Fields may be absent."""
+    url = "%s/models/%s" % (HF_API, urllib.parse.quote(repo))
+    data, _ = fetch_json(url)
+    if not isinstance(data, dict):
+        raise HubError("unexpected model response")
+
+    gguf = data.get("gguf") or {}
+    card = data.get("cardData") or {}
+    return {
+        "repo": data.get("id") or repo,
+        "downloads": data.get("downloads") or 0,
+        "likes": data.get("likes") or 0,
+        "modified": (data.get("lastModified") or "")[:10],
+        "params": gguf.get("total") or 0,
+        "architecture": gguf.get("architecture") or "",
+        "context": gguf.get("context_length") or 0,
+        "license": card.get("license") or data.get("license") or "",
+        "gated": bool(data.get("gated")),
+    }
+
+
+def human_params(n):
+    """1000000000 -> '1.0B'."""
+    if not n:
+        return ""
+    if n >= 1e9:
+        return "%.0fB" % (n / 1e9)
+    if n >= 1e6:
+        return "%.0fM" % (n / 1e6)
+    return str(n)
+
+
+def cmd_info(argv):
+    if not argv:
+        sys.stderr.write("usage: halo-resolve info <repo> [budget_gib]\n")
+        return 2
+    repo = argv[0]
+    try:
+        budget_bytes = int(float(argv[1]) * (1024 ** 3)) if len(argv) > 1 else None
+    except ValueError:
+        sys.stderr.write("budget must be a number of GiB\n")
+        return 2
+
+    try:
+        info = repo_info(repo)
+    except HubError as exc:
+        sys.stderr.write("error: %s\n" % exc)
+        return 1
+    print("REPO\t%s" % info["repo"])
+    print("PARAMS\t%s" % human_params(info["params"]))
+    print("ARCH\t%s" % info["architecture"])
+    print("CONTEXT\t%d" % info["context"])
+    print("LICENSE\t%s" % info["license"])
+    print("DOWNLOADS\t%d" % info["downloads"])
+    print("MODIFIED\t%s" % info["modified"])
+    print("GATED\t%s" % ("yes" if info["gated"] else "no"))
+
+    # Quant sizes, and whether anything fits the budget.
+    try:
+        groups = group_by_quant(list_gguf_files(repo))
+    except HubError as exc:
+        print("QUANTERR\t%s" % exc)
+        return 0
+
+    fits_any = False
+    for quant in QUANT_RANK:
+        if quant not in groups:
+            continue
+        size = groups[quant]["bytes"]
+        fits = "-" if budget_bytes is None else ("yes" if size <= budget_bytes else "no")
+        if fits == "yes":
+            fits_any = True
+        print("QUANT\t%s\t%d\t%s" % (quant, size, fits))
+    if budget_bytes is not None:
+        print("FITS\t%s" % ("yes" if fits_any else "no"))
+    return 0
+
+
+def cmd_resolve(argv):
+    if len(argv) < 2:
+        sys.stderr.write("usage: halo-resolve resolve <repo> <budget_gib> [quant]\n")
+        return 2
+    repo = argv[0]
+    try:
+        budget_bytes = int(float(argv[1]) * (1024 ** 3))
+    except ValueError:
+        sys.stderr.write("budget must be a number of GiB\n")
+        return 2
+    preferred = argv[2] if len(argv) > 2 and argv[2] != "-" else None
+    ceiling = argv[3] if len(argv) > 3 and argv[3] != "-" else None
+    # A misspelled name cannot match anything: an unknown ceiling ranks below
+    # every quant and silently disables the limit, and an unknown pin could
+    # never be honoured. Refuse both before touching the network.
+    for kind, name in (("pinned quant", preferred), ("quant ceiling", ceiling)):
+        if name and name not in QUANT_RANK:
+            sys.stderr.write("error: unknown %s '%s'; known: %s\n"
+                             % (kind, name, " ".join(QUANT_RANK)))
+            return 2
+
+    files = list_gguf_files(repo)
+    if not files:
+        sys.stderr.write("no .gguf files in %s\n" % repo)
+        return 1
+
+    groups = group_by_quant(files)
+    quant, reason = choose_quant(groups, budget_bytes, preferred, ceiling)
+    if quant is None:
+        sys.stderr.write("no recognised quantization in %s\n" % repo)
+        return 1
+
+    chosen = groups[quant]
+    # Line 1: summary. Lines 2+: one file path each.
+    print("QUANT\t%s\t%d\t%s\t%d" % (quant, chosen["bytes"], reason, len(groups)))
+    for path in chosen["files"]:
+        print("FILE\t%s" % path)
+    for other in sorted(groups, key=lambda q: groups[q]["bytes"]):
+        if other != quant:
+            print("ALT\t%s\t%d" % (other, groups[other]["bytes"]))
+    return 0
+
+
+def cmd_discover(argv):
+    if not argv:
+        sys.stderr.write("usage: halo-resolve discover <term> [term ...]\n")
+        return 2
+    seen = set()
+    for term in argv:
+        query = urllib.parse.urlencode({
+            "search": term,
+            "filter": "gguf",
+            "sort": "downloads",
+            "direction": "-1",
+            "limit": "20",
+        })
+        try:
+            models, _ = fetch_json("%s/models?%s" % (HF_API, query))
+        except HubError as exc:
+            sys.stderr.write("search for %r failed: %s\n" % (term, exc))
+            continue
+        if not isinstance(models, list):
+            continue
+        for model in models:
+            repo = model.get("id") or model.get("modelId")
+            if not repo or repo in seen:
+                continue
+            seen.add(repo)
+            print("REPO\t%s\t%d\t%s" % (
+                repo,
+                model.get("downloads") or 0,
+                (model.get("lastModified") or "")[:10],
+            ))
+    return 0
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.stderr.write(__doc__)
+        return 2
+    command, argv = sys.argv[1], sys.argv[2:]
+    if command in ("-h", "--help", "help"):
+        sys.stdout.write(__doc__)
+        return 0
+    try:
+        if command == "resolve":
+            return cmd_resolve(argv)
+        if command == "discover":
+            return cmd_discover(argv)
+        if command == "info":
+            return cmd_info(argv)
+    except HubError as exc:
+        sys.stderr.write("error: %s\n" % exc)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:
+        sys.stderr.write("error: unexpected: %s\n" % exc)
+        return 1
+    sys.stderr.write("unknown command: %s\n" % command)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
