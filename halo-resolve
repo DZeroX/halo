@@ -22,9 +22,24 @@ Three commands:
         Find GGUF repos matching search terms, ranked by downloads.
         Output: REPO<tab>id<tab>downloads<tab>last-modified.
 
+  readme <repo>
+        Print the repository's model card (README.md) as Markdown.
+
+  ggufinfo <file.gguf>
+        Read a local GGUF header (no network) and print what the memory
+        planner needs as JSON: architecture, layers, attention heads, KV
+        heads, head sizes, context length, and how many layers keep a KV
+        cache (hybrid models keep one only every few layers).
+
+  quants
+        Every quant name this script can rank, best quality first, one per
+        line. halo validates quant pins and the ceiling against it.
+
 Environment:
   HF_TOKEN or HUGGING_FACE_HUB_TOKEN   raises the API rate limit and allows
-                                       access to gated repositories.
+                                       access to gated repositories. Without
+                                       either, the token saved by
+                                       `hf auth login` is used if present.
   HALO_VERSION                         reported in the User-Agent; halo sets
                                        this automatically.
 
@@ -89,10 +104,24 @@ class HubError(Exception):
     pass
 
 
+def hf_token():
+    """The token from the environment, else the one `hf auth login` saved."""
+    token = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
+    if token:
+        return token
+    home = os.environ.get("HF_HOME") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "huggingface")
+    try:
+        with open(os.path.join(home, "token"), encoding="utf-8") as fh:
+            return fh.read().strip() or None
+    except OSError:
+        return None
+
+
 def fetch_json(url):
     """GET a URL and return (parsed_json, next_page_url_or_None)."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    token = hf_token()
     if token:
         request.add_header("Authorization", "Bearer " + token)
     try:
@@ -101,7 +130,11 @@ def fetch_json(url):
             return payload, next_page_url(response.headers.get("Link"))
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
-            raise HubError("repository is gated or private; accept its terms on the Hub")
+            # Anonymous requests get 401 for a repo that does not exist, too.
+            raise HubError("repository not found, or private (log in with 'hf auth login' or set HF_TOKEN)"
+                           if not hf_token() else "repository not found, or your token cannot see it")
+        if exc.code == 403:
+            raise HubError("repository is gated: accept its terms on its Hugging Face page first")
         if exc.code == 404:
             raise HubError("repository not found")
         if exc.code == 429:
@@ -324,13 +357,15 @@ def repo_info(repo):
 
 
 def human_params(n):
-    """1000000000 -> '1.0B'."""
+    """1.5e9 -> '1.5B', 35e9 -> '35B', 137e6 -> '137M'. One decimal below 10."""
     if not n:
         return ""
-    if n >= 1e9:
-        return "%.0fB" % (n / 1e9)
-    if n >= 1e6:
-        return "%.0fM" % (n / 1e6)
+    for scale, unit in ((1e9, "B"), (1e6, "M")):
+        if n >= scale * 0.9995 or (unit == "M" and n >= 1e6):
+            v = n / scale
+            if unit == "M" and v >= 999.5:
+                return "%.1fB" % (n / 1e9)
+            return ("%.1f%s" if v < 9.95 else "%.0f%s") % (v, unit)
     return str(n)
 
 
@@ -423,6 +458,157 @@ def cmd_resolve(argv):
     return 0
 
 
+def fetch_text(url):
+    """GET a URL and return its body as text."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    token = hf_token()
+    if token:
+        request.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise HubError("cannot read the model card: the repository is gated, private or missing")
+        if exc.code == 404:
+            raise HubError("no model card found")
+        raise HubError("HTTP %d from the Hub" % exc.code)
+    except urllib.error.URLError as exc:
+        raise HubError("cannot reach the Hub: %s" % exc.reason)
+
+
+def cmd_readme(argv):
+    if not argv:
+        sys.stderr.write("usage: halo-resolve readme <repo>\n")
+        return 2
+    repo = argv[0]
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        sys.stderr.write("error: not a repository name: %s\n" % repo)
+        return 2
+    text = None
+    for branch in ("main", "master"):
+        try:
+            text = fetch_text("https://huggingface.co/%s/raw/%s/README.md" % (repo, branch))
+            break
+        except HubError as exc:
+            if "no model card" in str(exc) and branch == "main":
+                continue
+            raise
+    sys.stdout.write(text or "")
+    return 0
+
+
+GGUF_SCALARS = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q",
+                12: "<d"}
+
+
+def read_gguf_metadata(path, wanted_suffixes=None):
+    """Key/value metadata from a GGUF file's header. Arrays are skipped, not kept."""
+    import struct
+
+    with open(path, "rb") as fh:
+        def take(n):
+            data = fh.read(n)
+            if len(data) != n:
+                raise ValueError("truncated GGUF header")
+            return data
+
+        def scalar(t):
+            fmt = GGUF_SCALARS[t]
+            return struct.unpack(fmt, take(struct.calcsize(fmt)))[0]
+
+        def string():
+            n = struct.unpack("<Q", take(8))[0]
+            return take(n).decode("utf-8", "replace")
+
+        def value(t, keep=True, want_list=False):
+            if t == 8:
+                return string() if keep else (fh.seek(struct.unpack("<Q", take(8))[0], 1) and None)
+            if t == 9:
+                inner = struct.unpack("<I", take(4))[0]
+                count = struct.unpack("<Q", take(8))[0]
+                if want_list and inner in GGUF_SCALARS and inner != 7 and count <= 4096:
+                    # Small per-layer lists (head counts on hybrid models) are kept.
+                    return [scalar(inner) for _ in range(count)]
+                if inner in GGUF_SCALARS:
+                    fh.seek(count * struct.calcsize(GGUF_SCALARS[inner]), 1)
+                else:
+                    for _ in range(count):
+                        value(inner, keep=False)
+                return None
+            if t in GGUF_SCALARS:
+                return scalar(t)
+            raise ValueError("unknown GGUF value type %d" % t)
+
+        if take(4) != b"GGUF":
+            raise ValueError("not a GGUF file")
+        version = struct.unpack("<I", take(4))[0]
+        if version < 2:
+            raise ValueError("GGUF version %d is too old" % version)
+        _tensors, kv_count = struct.unpack("<QQ", take(16))
+        meta = {}
+        for _ in range(kv_count):
+            key = string()
+            t = struct.unpack("<I", take(4))[0]
+            val = value(t, want_list=key.endswith((".head_count", ".head_count_kv")))
+            if val is not None:
+                meta[key] = val
+        return meta
+
+
+def cmd_ggufinfo(argv):
+    if not argv:
+        sys.stderr.write("usage: halo-resolve ggufinfo <file.gguf>\n")
+        return 2
+    try:
+        meta = read_gguf_metadata(argv[0])
+    except (OSError, ValueError) as exc:
+        sys.stderr.write("error: %s\n" % exc)
+        return 1
+    arch = meta.get("general.architecture", "")
+
+    def g(key, default=None):
+        return meta.get("%s.%s" % (arch, key), default)
+
+    layers = int(g("block_count", 0) or 0)
+    heads = g("attention.head_count", 0) or 0
+    kv_heads = g("attention.head_count_kv", heads)
+    if kv_heads is None:
+        kv_heads = heads
+    # Hybrid models (Nemotron-H, Granite-H) give per-layer lists: layers with
+    # 0 KV heads keep no cache at all.
+    per_layer_kv = isinstance(kv_heads, list)
+    if isinstance(heads, list):
+        heads = max(heads) if heads else 0
+    if per_layer_kv:
+        kv_counts = [h for h in kv_heads if h > 0]
+        kv_heads = max(kv_counts) if kv_counts else 0
+    embd = int(g("embedding_length", 0) or 0)
+    key_len = int(g("attention.key_length", 0) or (embd // heads if heads else 0))
+    val_len = int(g("attention.value_length", 0) or key_len)
+    interval = int(g("full_attention_interval", 0) or 0)
+    if per_layer_kv:
+        kv_layers = len(kv_counts)
+    else:
+        kv_layers = layers // interval if interval > 1 else layers
+    print(json.dumps({
+        "arch": arch,
+        "name": meta.get("general.name"),
+        "layers": layers,
+        "kv_layers": kv_layers,
+        "heads": heads,
+        "kv_heads": kv_heads,
+        "key_length": key_len,
+        "value_length": val_len,
+        "embedding_length": embd,
+        "context_length": int(g("context_length", 0) or 0),
+        "experts": int(g("expert_count", 0) or 0),
+        "experts_used": int(g("expert_used_count", 0) or 0),
+        "sliding_window": int(g("attention.sliding_window", 0) or 0),
+    }))
+    return 0
+
+
 def cmd_discover(argv):
     if not argv:
         sys.stderr.write("usage: halo-resolve discover <term> [term ...]\n")
@@ -471,6 +657,13 @@ def main():
             return cmd_discover(argv)
         if command == "info":
             return cmd_info(argv)
+        if command == "ggufinfo":
+            return cmd_ggufinfo(argv)
+        if command == "readme":
+            return cmd_readme(argv)
+        if command == "quants":
+            sys.stdout.write("".join(q + "\n" for q in QUANT_RANK))
+            return 0
     except HubError as exc:
         sys.stderr.write("error: %s\n" % exc)
         return 1

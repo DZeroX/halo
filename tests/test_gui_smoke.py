@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+"""Smoke test for the halo GUI, run headless against a sandboxed halo.
+
+  QT_QPA_PLATFORM=offscreen python3 tests/test_gui_smoke.py
+
+The real `halo` script runs underneath, with XDG_CONFIG_HOME and
+XDG_DATA_HOME pointed at a throwaway directory, so the GUI's clicks really go
+through the CLI. Nothing touches your own config or weights. Hub access is
+never needed, and nothing starts or stops your router.
+
+HOME points into the sandbox too, so Integrations → Apply writes there. A
+fake OpenAI-compatible router (streamed chat, images, /running) stands in for
+llama-swap.
+
+Checks:
+  * every page builds and shows without an exception
+  * every halo command and models subcommand is mapped in parity.PARITY
+  * selecting a model, changing a setting, cleaning up and removing weights
+    from the GUI produce exactly the CLI's effect on disk
+  * chat (profile and custom sampling, saved privately), compare, images
+  * Integrations: destination, steps, Apply (create, merge, refuse YAML)
+  * Access (keys, exposure, the GUI authenticating), profiles, slot dialogs,
+    the memory plan, the request log's real llama-swap fields
+"""
+
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "gui"))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+passed = failed = 0
+
+
+def t(name, ok, detail=""):
+    global passed, failed
+    if ok:
+        passed += 1
+        print("  PASS  %s" % name)
+    else:
+        failed += 1
+        print("  FAIL  %s %s" % (name, detail))
+
+
+# --- sandbox --------------------------------------------------------------------
+sb = tempfile.mkdtemp(prefix="halo-gui-test.")
+cfg = os.path.join(sb, "cfg", "halo")
+data = os.path.join(sb, "data", "halo")
+os.makedirs(cfg)
+os.makedirs(os.path.join(data, "models", "coder"))
+os.makedirs(os.path.join(data, "models", "reason"))
+shutil.copy(os.path.join(REPO, "models.json"), os.path.join(cfg, "models.json"))
+with open(os.path.join(cfg, "slots.conf"), "w") as fh:
+    fh.write('SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"\n')
+for f in ("coder/q.gguf", "reason/stale.gguf"):
+    with open(os.path.join(data, "models", f), "w") as fh:
+        fh.write("x")
+with open(os.path.join(cfg, "resolved.json"), "w") as fh:
+    json.dump({"qwen3.6-35b": {"quant": "UD-Q5_K_XL", "bytes": 1, "files": ["q.gguf"]}}, fh)
+# A fake OpenAI-compatible router: streams a chat answer with llama-server's
+# timings, and records what each request asked for.
+import http.server  # noqa: E402
+import socket  # noqa: E402
+import threading  # noqa: E402
+
+seen_requests = []
+
+
+class FakeRouter(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/running"):
+            self._json({"running": []})
+        elif self.path.startswith("/api/metrics/stats"):
+            self._json({"total_requests": len(seen_requests)})
+        else:
+            self._json({"data": []})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        seen_requests.append({"path": self.path, "body": body, "auth": self.headers.get("Authorization")})
+        if self.path.startswith("/v1/images/generations"):
+            # A real 2x2 PNG, as many times as asked for.
+            png = ("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==")
+            self._json({"data": [{"b64_json": png}] * int(body.get("n") or 1)})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        chunks = [{"choices": [{"delta": {"reasoning_content": "Let me think."}}]},
+                  {"choices": [{"delta": {"content": "Hello "}}]},
+                  {"choices": [{"delta": {"content": "from **%s**." % body.get("model")}}]},
+                  {"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 4},
+                   "timings": {"predicted_per_second": 42.5, "prompt_per_second": 300}}]
+        for c in chunks:
+            self.wfile.write(b"data: " + json.dumps(c).encode() + b"\n\n")
+            self.wfile.flush()
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+sock = socket.socket()
+sock.bind(("127.0.0.1", 0))
+fake_port = sock.getsockname()[1]
+sock.close()
+fake = http.server.ThreadingHTTPServer(("127.0.0.1", fake_port), FakeRouter)
+threading.Thread(target=fake.serve_forever, daemon=True).start()
+
+os.makedirs(os.path.join(sb, "home"))
+# Cut the link to your session's systemd: without these, `systemctl --user`
+# cannot reach your user manager, so nothing here can start, stop or restart
+# your real halo service (halo expose / apikey restart a running router).
+for var in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
+    os.environ.pop(var, None)
+for var in [v for v in os.environ if v.startswith("HALO_")]:
+    os.environ.pop(var)       # your own settings must not change the test
+import subprocess  # noqa: E402
+_probe = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True,
+                        env=dict(os.environ, HOME=os.path.join(sb, "home")))
+if _probe.returncode == 0 or _probe.stdout.strip() in ("running", "degraded", "starting"):
+    sys.exit("refusing to run: this test can still reach your systemd user manager")
+os.environ.update({
+    # A sandbox HOME too: Integrations → Apply writes client configs there.
+    "HOME": os.path.join(sb, "home"),
+    "XDG_CONFIG_HOME": os.path.join(sb, "cfg"), "XDG_DATA_HOME": os.path.join(sb, "data"),
+    "HALO_GTT_GIB": "112", "HALO_THREADS": "16", "HALO_PORT": str(fake_port),
+    "HALO_BIN": os.path.join(REPO, "halo"),
+})
+
+from PyQt6.QtCore import QTimer  # noqa: E402
+from PyQt6.QtTest import QTest  # noqa: E402
+from PyQt6.QtWidgets import QApplication  # noqa: E402
+
+errors = []
+sys.excepthook = lambda k, v, tb: errors.append("".join(traceback.format_exception(k, v, tb)))
+
+app = QApplication(sys.argv[:1])
+from halo_gui import app as A  # noqa: E402
+from halo_gui import widgets as W  # noqa: E402
+from halo_gui.cli import HaloCli  # noqa: E402
+from halo_gui.parity import INTERNAL, PARITY  # noqa: E402
+from halo_gui.router import Router  # noqa: E402
+from halo_gui.state import StateStore  # noqa: E402
+from halo_gui.telemetry import Telemetry  # noqa: E402
+
+# Dialogs would block a headless run: answer yes, record what was asked.
+asked = []
+W.confirm = lambda parent, title, text, **kw: asked.append(title) or True
+W.info = lambda *a, **kw: None
+W.error = lambda parent, title, text: errors.append("error dialog: %s: %s" % (title, text))
+
+
+def wait_for(cond, ms=20000):
+    """Process events until cond() is true or ms pass (PyQt6 lacks qWaitFor)."""
+    import time
+    end = time.monotonic() + ms / 1000
+    while time.monotonic() < end:
+        if cond():
+            return True
+        QTest.qWait(50)
+    return bool(cond())
+
+
+def idle(ctx):
+    return wait_for(lambda: not any(j.running for j in ctx.cli.jobs if j.queued))
+
+
+try:
+    cli = HaloCli()
+    store = StateStore(cli)
+    router = Router(store)
+    telemetry = Telemetry()
+    ctx = A.Ctx(cli, store, router, telemetry)
+    tray = A.Tray(ctx)
+    win = A.MainWindow(ctx, tray)
+    win.job_failed = lambda job: errors.append("job failed: %s: %s" % (job.title, job.error_text()))
+    win.show()
+    store.refresh_all()
+
+    print("State loads")
+    t("state arrives", wait_for(lambda: store.state is not None and store.options is not None
+                                and store.config is not None))
+    t("three slots", len(store.slots()) == 3, store.slots())
+
+    print("Every page shows")
+    for pid in win.order:
+        before = len(errors)
+        win.show_page(pid)
+        QTest.qWait(300)
+        t("page %s" % pid, len(errors) == before, errors[before:])
+
+    print("Parity with the CLI")
+    script = open(os.path.join(REPO, "halo")).read()
+    dispatch = script[script.rindex('case "${1:-help}" in'):]
+    top = set(re.findall(r"^  ([a-z_][a-z0-9-]*)(?:\|[^)]*)?\)", dispatch, re.M))
+    cm = script[script.index("cmd_models() {"):]
+    cm = cm[cm.index('    list)'):cm.index("    *) die_usage")]
+    subs = set(re.findall(r"^    ([a-z]+)\)", cm, re.M))
+    missing = sorted(c for c in top if c not in PARITY and c not in INTERNAL and c not in ("help", "version"))
+    missing += sorted("models " + s for s in subs if "models " + s not in PARITY)
+    t("found the dispatch tables", len(top) > 15 and len(subs) > 10, (len(top), len(subs)))
+    t("every command has a place in the GUI", not missing, missing)
+    t("parity names real pages", all(p in win.pages for p, _w in PARITY.values()),
+      [p for p, _w in PARITY.values() if p not in win.pages])
+
+    print("Clicks go through the CLI")
+    slots_page = win.pages["slots"]
+    win.show_page("slots")
+    wait_for(lambda: slots_page.table.rowCount() == 3)
+    combo = slots_page.table.cellWidget(0, 2)
+    target = combo.findData("nemotron-3.5-lightning")
+    t("model menu lists other models", target >= 0)
+    combo.setCurrentIndex(target)
+    idle(ctx)
+    conf = open(os.path.join(cfg, "slots.conf")).read()
+    t("selecting a model writes slots.conf", 'SLOT_coder="nemotron-3.5-lightning"' in conf, conf)
+
+    config_page = win.pages["config"]
+    win.show_page("config")
+    wait_for(lambda: "HALO_UBATCH" in config_page.fields)
+    config_page.fields["HALO_UBATCH"].w.setEditText("1024")
+    config_page.apply()
+    idle(ctx)
+    env = open(os.path.join(cfg, "config.env")).read()
+    t("applying settings writes config.env", "HALO_UBATCH=1024" in env, env)
+    swap = open(os.path.join(cfg, "llama-swap.yaml")).read()
+    t("and regenerates the router config", "--ubatch-size 1024" in swap)
+    wait_for(lambda: (config_page.fields.get("HALO_UBATCH") or None) is not None
+             and config_page.fields["HALO_UBATCH"].s.get("source") == "file")
+    config_page.reset("HALO_UBATCH")
+    idle(ctx)
+    t("reset removes the setting", "HALO_UBATCH" not in open(os.path.join(cfg, "config.env")).read())
+
+    disk = win.pages["disk"]
+    win.show_page("disk")
+    disk.clean()
+    wait_for(lambda: not os.path.exists(os.path.join(data, "models", "reason", "stale.gguf")))
+    idle(ctx)
+    t("clean up asks first", "Clean up" in asked, asked)
+    t("clean up deletes the leftover", not os.path.exists(os.path.join(data, "models", "reason", "stale.gguf")))
+
+    store.refresh()
+    wait_for(lambda: True, 500)
+    slots_page.remove("coder")
+    wait_for(lambda: not os.path.exists(os.path.join(data, "models", "coder")))
+    idle(ctx)
+    t("remove weights asks first", "Remove weights" in asked, asked)
+    t("remove weights deletes the directory", not os.path.exists(os.path.join(data, "models", "coder")))
+
+    print("New pages")
+    # Restore a downloaded coder for the remaining checks.
+    os.makedirs(os.path.join(data, "models", "coder"), exist_ok=True)
+    open(os.path.join(data, "models", "coder", "q.gguf"), "w").write("x")
+    # Coder back on the shared model, whose process has its own name.
+    ctx.run(["models", "select", "--set", "coder=qwen3.6-35b"], "select")
+    idle(ctx)
+    store.refresh_all()
+    t("coder is back on the shared model",
+      wait_for(lambda: any(s.get("slot") == "coder" and s.get("status") == "downloaded" and
+                           s.get("swap_key") == "qwen3.6-35b" for s in store.slots()), 90000),
+      [(s.get("slot"), s.get("swap_key"), s.get("status")) for s in store.slots()])
+
+    chat = win.pages["chat"]
+    win.show_page("chat", slot="coder")
+    wait_for(lambda: chat.chat.slot.count() > 0)
+    chat.chat.input.setPlainText("hi there")
+    chat.chat.send()
+    t("chat streams an answer", wait_for(lambda: chat.chat.stream is None and len(chat.chat.messages) == 2, 10000),
+      chat.chat.messages)
+    last = chat.chat.messages[-1] if chat.chat.messages else {}
+    t("answer text", last.get("content") == "Hello from **coder**.", last)
+    t("reasoning kept apart", last.get("reasoning") == "Let me think.", last)
+    t("speed reported", "42.5 t/s" in (last.get("stats") or ""), last.get("stats"))
+    t("profile mode asks for the slot", seen_requests and seen_requests[-1]["body"]["model"] == "coder")
+    chat.chat.sampling.mode.setCurrentIndex(1)
+    chat.chat.sampling.temp.setValue(0.3)
+    chat.chat.input.setPlainText("again")
+    chat.chat.send()
+    wait_for(lambda: chat.chat.stream is None and len(chat.chat.messages) == 4, 10000)
+    body = seen_requests[-1]["body"]
+    t("custom mode asks the serving process", body["model"] == "qwen3.6-35b", body["model"])
+    t("custom mode sends the sliders", abs(body.get("temperature", 0) - 0.3) < 1e-6, body)
+    t("whole conversation sent", len([m for m in body["messages"] if m["role"] == "user"]) == 2)
+    chats = os.path.join(data, "chats")
+    t("chat saved privately", os.path.isdir(chats) and oct(os.stat(chats).st_mode)[-3:] == "700")
+
+    chat.tabs.setCurrentIndex(1)
+    chat.compare.fill_slots()
+    chat.compare.prompt.setPlainText("compare me")
+    for n, cb in chat.compare.checks.items():
+        cb.setChecked(n in ("coder", "fast"))
+    chat.compare.run()
+    t("compare runs each slot", wait_for(lambda: chat.compare.stream is None and chat.compare.go.isEnabled(), 10000))
+    t("compare asked both", [r["body"]["model"] for r in seen_requests[-2:]] == ["coder", "fast"],
+      [r["body"]["model"] for r in seen_requests[-2:]])
+
+    integ = win.pages["integrations"]
+    win.show_page("integrations")
+    for i in range(integ.target.count()):
+        integ.target.setCurrentIndex(i)
+        wait_for(lambda: integ.text.toPlainText().strip() != "", 8000)
+        t("export %s" % integ.target.currentText(), integ.text.toPlainText().strip() != "", integ.hint.text())
+        integ.text.clear()
+
+    # Where it goes, and Apply.
+    integ.target.setCurrentIndex([t for _l, t in integ.TARGETS].index("fish"))
+    wait_for(lambda: integ.doc.get("target") == "fish", 8000)
+    t("destination shown", "~/.config/fish/conf.d/halo.fish" in integ.dest.text(), integ.dest.text())
+    t("steps shown", "fish loads" in integ.steps.text(), integ.steps.text()[:80])
+    t("apply says what it will do", integ.apply_btn.text() == "Create ~/.config/fish/conf.d/halo.fish",
+      integ.apply_btn.text())
+    infos = []
+    W.info = lambda parent, title, text: infos.append(text)
+    integ.apply()
+    idle(ctx)
+    fish = os.path.join(sb, "home", ".config", "fish", "conf.d", "halo.fish")
+    t("apply writes the file", os.path.isfile(fish) and "OPENAI_BASE_URL" in open(fish).read())
+    t("and the page now says it exists", wait_for(lambda: integ.doc.get("exists") is True, 8000))
+    crush_dir = os.path.join(sb, "home", ".config", "crush")
+    os.makedirs(crush_dir)
+    with open(os.path.join(crush_dir, "crush.json"), "w") as fh:
+        json.dump({"options": {"debug": True}}, fh)
+    integ.target.setCurrentIndex([t for _l, t in integ.TARGETS].index("crush"))
+    wait_for(lambda: integ.doc.get("target") == "crush", 8000)
+    t("an existing JSON config is merged", integ.apply_btn.text().startswith("Add halo to"), integ.apply_btn.text())
+    integ.apply()
+    idle(ctx)
+    merged = json.load(open(os.path.join(crush_dir, "crush.json")))
+    t("merge keeps your settings and adds halo", merged.get("options", {}).get("debug") is True
+      and "halo" in merged.get("providers", {}), merged)
+    with open(os.path.join(sb, "home", ".aider.conf.yml"), "w") as fh:
+        fh.write("model: mine\n")
+    integ.target.setCurrentIndex([t for _l, t in integ.TARGETS].index("aider"))
+    wait_for(lambda: integ.doc.get("target") == "aider", 8000)
+    t("an existing YAML config is never rewritten", not integ.apply_btn.isEnabled())
+
+    access = win.pages["access"]
+    win.show_page("access")
+    wait_for(lambda: access.group.checkedButton() is not None)
+    t("access shows local only", access.group.checkedButton().property("mode") == "local")
+    infos = []
+    W.info = lambda parent, title, text: infos.append(text)
+    access.group.button(1).setChecked(True)   # my network
+    access.apply()
+    idle(ctx)
+    unit = open(os.path.join(sb, "cfg", "systemd", "user", "halo-swap.service")).read()
+    t("lan needs and gets a key first", any("sk-" in x for x in infos), infos)
+    t("lan applied to the unit", "--listen 0.0.0.0:" in unit)
+    access.load()
+    wait_for(lambda: len(access.keys) == 1)
+    t("key listed", len(access.keys) == 1, access.keys)
+    seen_requests.clear()
+    chat.chat.sampling.mode.setCurrentIndex(0)
+    win.show_page("chat")
+    chat.tabs.setCurrentIndex(0)
+    chat.chat.input.setPlainText("with a key")
+    chat.chat.send()
+    wait_for(lambda: chat.chat.stream is None and seen_requests, 10000)
+    t("the GUI authenticates to the router", seen_requests and (seen_requests[-1]["auth"] or "").startswith("Bearer sk-"))
+    access.group.button(0).setChecked(True)
+    access.apply()
+    idle(ctx)
+    t("back to local", "--listen 127.0.0.1:" in open(os.path.join(sb, "cfg", "systemd", "user", "halo-swap.service")).read())
+
+    prof = win.pages["profiles"]
+    win.show_page("profiles")
+    ctx.run(["profile", "save", "test-profile", "--note", "from the GUI test"], "save")
+    idle(ctx)
+    prof.reload()
+    t("profile listed", wait_for(lambda: prof.table.rowCount() >= 1, 5000))
+    prof.table.selectRow(0)
+    t("profile diff shown", wait_for(lambda: prof.diff.toPlainText() != "", 5000))
+
+    win.show_page("slots")
+    wait_for(lambda: slots_page.plan_label.text() != "", 8000)
+    t("memory plan line", "GPU memory" in slots_page.plan_label.text(), slots_page.plan_label.text())
+    ctx.run(["models", "spec", "coder", "ngram-mod"], "spec")
+    idle(ctx)
+    slots_page.refresh_extras()
+    t("spec column follows", wait_for(lambda: slots_page.table.rowCount() and
+                                      slots_page.table.item(0, 7) and
+                                      slots_page.table.item(0, 7).text() == "ngram-mod", 8000))
+    from halo_gui import dialogs as D
+    fd = D.FlagsDialog("qwen3.6-35b", {"ctx": "65536"})
+    fd.ctx.setValue(32768)
+    fd.ck.setCurrentIndex(fd.ck.findData("q8_0"))
+    t("flags dialog builds the CLI arguments", fd.args() == ["--set", "ctx=32768", "--set", "cache_type_k=q8_0"],
+      fd.args())
+    asd = D.AddSlotDialog()
+    asd.name.setText("embed")
+    asd.kind.setCurrentIndex(1)
+    ctx.run(asd.args(), "add slot")
+    idle(ctx)
+    store.refresh_all()
+    t("slot added from the dialog", wait_for(lambda: "embed" in store.slot_names(), 8000), store.slot_names())
+
+    # Images: an image slot, then the Images tab against the fake router.
+    os.makedirs(os.path.join(data, "models", "paint"), exist_ok=True)
+    open(os.path.join(data, "models", "paint", "sd_turbo-f16-q8_0.gguf"), "w").write("x")
+    for args in (["slots", "add", "paint", "--kind", "image"], ["models", "select", "paint", "sd-turbo"],
+                 ["models", "refresh", "paint"]):
+        ctx.run(args, "image slot")
+        idle(ctx)
+    store.refresh_all()
+    wait_for(lambda: any(x.get("kind") == "image" and x.get("status") == "downloaded" for x in store.slots()))
+    win.show_page("chat")
+    chat.tabs.setCurrentIndex(2)
+    chat.refresh()
+    t("images tab offers the image slot", chat.images.slot.currentText() == "paint", chat.images.slot.currentText())
+    # Without stable-diffusion.cpp built, say so instead of failing on Generate.
+    t("a missing sd-server is explained", chat.images.setup_btn.isVisibleTo(chat.images)
+      and not chat.images.go.isEnabled() and "stable-diffusion.cpp" in chat.images.status.text(),
+      chat.images.status.text())
+    slots_page.rebuild()
+    row = next((i for i, x in enumerate(slots_page.rows) if x["slot"] == "paint"), None)
+    t("the Slots page shows what is missing", row is not None and
+      slots_page.table.item(row, 5).text() == "needs sd-server",
+      row is not None and slots_page.table.item(row, 5).text())
+    os.makedirs(os.path.join(data, "bin"), exist_ok=True)
+    sd = os.path.join(data, "bin", "sd-server")
+    open(sd, "w").write("#!/bin/sh\n")
+    os.chmod(sd, 0o755)
+    store.refresh()
+    wait_for(lambda: not next(x for x in store.slots() if x["slot"] == "paint").get("server_missing"))
+    chat.refresh()
+    t("once built, Generate is enabled", chat.images.go.isEnabled() and not chat.images.setup_btn.isVisibleTo(
+        chat.images))
+    chat.images.prompt.setPlainText("a red fox")
+    chat.images.count.setValue(2)
+    chat.images.generate()
+    t("images generated and shown", wait_for(lambda: len(chat.images.images) == 2, 10000), chat.images.status.text())
+    body = seen_requests[-1]["body"]
+    t("images request", body.get("model") == "paint" and body.get("n") == 2 and body.get("response_format") == "b64_json",
+      body)
+    t("images decode as PNG", all(img[:8] == b"\x89PNG\r\n\x1a\n" for img in chat.images.images))
+
+    # Setup: the extras build only what is ticked, without rebuilding llama.cpp.
+    setup = win.pages["setup"]
+    ran = []
+    real_run = ctx.run
+    ctx.run = lambda args, title=None, **kw: ran.append(args) or real_run(["version"], title, **kw)
+    setup.with_whisper.setChecked(True)
+    setup.with_sd.setChecked(True)
+    setup.run_extras()
+    ctx.run = real_run
+    idle(ctx)
+    t("setup builds the ticked extras", ran == [["setup", "--whisper-only", "--sd-only"]], ran)
+
+    # The Requests tab, fed a record exactly as llama-swap v257 returns it.
+    logs = win.pages["logs"]
+    sample = {"data": [{"id": 6, "timestamp": "2026-10-01T23:18:15-05:00", "src": "ip:127.0.0.1", "model": "coder",
+                        "req_path": "/v1/chat/completions", "resp_content_type": "text/event-stream",
+                        "resp_status_code": 200,
+                        "tokens": {"cache_tokens": 3, "draft_tokens": 304, "draft_acc_tokens": 90, "input_tokens": 10,
+                                   "output_tokens": 107, "prompt_per_second": 340.9, "tokens_per_second": 53.33},
+                        "duration_ms": 2054, "has_capture": True}]}
+    logs.show_requests(sample)
+    row = [logs.requests.item(0, c).text() if logs.requests.item(0, c) else "" for c in range(10)]
+    t("requests tab maps the real fields", row == ["23:18:15", "coder", "200", "10", "107", "3", "53.3", "30%",
+                                                   "2.1s", "/v1/chat/completions"], row)
+
+    print("Review fixes")
+    # Custom sampling survives the state refresh.
+    win.show_page("chat")
+    chat.tabs.setCurrentIndex(0)
+    chat.chat.sampling.mode.setCurrentIndex(1)
+    chat.chat.sampling.temp.setValue(1.7)
+    store.state_changed.emit(store.state)
+    QTest.qWait(100)
+    t("custom sliders survive a refresh", abs(chat.chat.sampling.temp.value() - 1.7) < 1e-6,
+      chat.chat.sampling.temp.value())
+    chat.chat.sampling.mode.setCurrentIndex(0)
+
+    # The Slots table is not rebuilt when nothing changed.
+    win.show_page("slots")
+    QTest.qWait(300)
+    before = slots_page.table.cellWidget(0, 2)
+    store.state_changed.emit(store.state)
+    QTest.qWait(100)
+    t("unchanged state keeps the table", slots_page.table.cellWidget(0, 2) is before)
+
+    # Meters copy the shared colours instead of changing them.
+    red_alpha = W.RED.alpha()
+    m = W.Meter()
+    m.set(0.95, "x")
+    m.grab()
+    t("a meter does not change the shared red", W.RED.alpha() == red_alpha, W.RED.alpha())
+
+    # "Run again" does not repeat a confirmation.
+    from halo_gui.cli import Job
+    seen = []
+    old_job = Job(["models", "rm", "coder", "--yes"], queued=True)
+    old_job.dispatch = lambda args: seen.append(args)
+    ctx.cli.retry(old_job)
+    t("run again drops --yes", seen == [["models", "rm", "coder"]], seen)
+    ctx.cli.retry(old_job, keep_yes=True)
+    t("run when free keeps it", seen[-1][-1] == "--yes", seen)
+
+    # Profile import lets halo ask before replacing.
+    ran = []
+    real_run = ctx.run
+    ctx.run = lambda args, title=None, **kw: ran.append(args)
+    from PyQt6.QtWidgets import QFileDialog
+    real_open = QFileDialog.getOpenFileName
+    QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: ("/tmp/x.tar.gz", ""))
+    win.pages["profiles"].import_()
+    QFileDialog.getOpenFileName = real_open
+    t("import passes no --yes", ran and "--yes" not in ran[-1], ran)
+
+    # Bench starts only after the unload finished.
+    bench = win.pages["bench"]
+    bench.loaded = lambda slot: True
+    ran.clear()
+    pending = []
+    ctx.run = lambda args, title=None, **kw: (ran.append(args), pending.append(kw.get("on_done")), Job(args))[2]
+    bench.slot.clear(); bench.slot.addItem("coder")
+    bench.run_bench()
+    t("bench waits for the unload", ran == [["unload", "coder"]], ran)
+
+    class Done:
+        rc = 0
+    pending[0](Done())
+    t("then runs", ran[-1][:2] == ["bench", "coder"], ran)
+
+    # "Add and select" selects only after a successful add.
+    ran.clear(); pending.clear()
+    hub_tab = win.pages["hub"].search
+    from halo_gui.pages import hub as hubmod
+    class FakeDlg:
+        def __init__(self, *a):
+            from PyQt6.QtWidgets import QLineEdit, QComboBox
+            self.repo = QLineEdit("org/Model-GGUF"); self.mid = QLineEdit(""); self.slot = QComboBox()
+            self.slot.addItem("coder"); self.select = QComboBox(); self.select.addItem("a")
+        def exec(self):
+            return True
+        def derived_id(self):
+            return "model"
+    real_dlg = hubmod.AddDialog
+    hubmod.AddDialog = FakeDlg
+    hub_tab.repos = [{"repo": "org/Model-GGUF"}]
+    hub_tab.table.setRowCount(1); hub_tab.table.selectRow(0)
+    hub_tab.current = lambda: {"repo": "org/Model-GGUF"}
+    hub_tab.add_repo()
+    hubmod.AddDialog = real_dlg
+
+    class Failed:
+        rc = 1
+        title = "add"
+        def error_text(self):
+            return "exists"
+    real_error = W.error
+    W.error = lambda *a: None
+    pending[0](Failed())
+    W.error = real_error
+    t("a failed add selects nothing", len(ran) == 1, ran)
+    ctx.run = real_run
+
+    # The log filter works on received lines; no new process per keystroke.
+    logs = win.pages["logs"]
+    win.show_page("logs")
+    QTest.qWait(300)
+    job_before = logs.job
+    logs.filter.setText("abc")
+    QTest.qWait(400)
+    t("filtering does not restart the follower", logs.job is job_before)
+
+    # Quitting asks while a change is pending.
+    asked_before = len(asked)
+    real_confirm = W.confirm
+    W.confirm = lambda parent, title, text, **kw: asked.append(title) or False
+    ctx.cli.pending = lambda: [old_job]
+    ctx.quit()
+    W.confirm = real_confirm
+    del ctx.cli.pending
+    t("quit asks while work is pending", asked[asked_before:] == ["Quit halo"], asked[asked_before:])
+
+    # One window per setup: the instance name carries the config folder.
+    srv = A.single_instance(None)
+    import hashlib
+    from halo_gui import paths as gp
+    t("instance name is per setup", srv is not None and
+      srv.serverName().endswith(hashlib.sha1(gp.config_dir().encode()).hexdigest()[:8]), srv and srv.serverName())
+    if srv:
+        srv.close()
+
+    # A confirming --yes goes before "--"; a note that reads "--yes" stays the note.
+    from halo_gui.cli import split_yes
+    t("trailing --yes becomes the global option", split_yes(["models", "clean", "--yes"]) == (True, ["models", "clean"]))
+    t("a note reading --yes stays an argument",
+      split_yes(["profile", "save", "p", "--note", "--yes"]) == (False, ["profile", "save", "p", "--note", "--yes"]))
+    t("a note then the confirmation",
+      split_yes(["profile", "save", "p", "--note", "--yes", "--yes"]) == (True, ["profile", "save", "p", "--note", "--yes"]))
+
+    activity = win.pages["activity"]
+    win.show_page("activity")
+    QTest.qWait(300)
+    t("activity lists the changes", activity.table.rowCount() >= 4, activity.table.rowCount())
+
+    t("no errors anywhere", not errors, "\n".join(errors))
+except Exception:
+    failed += 1
+    print("  FAIL  test crashed:\n" + traceback.format_exc())
+finally:
+    fake.shutdown()
+    if errors and failed:
+        print("errors:\n" + "\n".join(errors))
+    QTimer.singleShot(0, app.quit)
+    shutil.rmtree(sb, ignore_errors=True)
+
+print()
+print("passed=%d failed=%d" % (passed, failed))
+sys.exit(1 if failed else 0)

@@ -1,0 +1,612 @@
+#!/usr/bin/env python3
+"""
+halo-metrics - read this machine's telemetry for `halo` and its GUI.
+
+Commands:
+
+  sample
+        One reading as JSON: GPU busy %, GTT and VRAM use, GPU power, clock
+        and temperature, CPU temperature, fans, AC and battery, platform
+        profile, memory and load.
+
+  watch [--interval S]
+        A reading every S seconds (default 1) as JSON Lines, until stopped.
+
+  record [--interval S] [--db PATH] [--port N] [--guard]
+        Store a reading every S seconds (default 5) in an SQLite database
+        (default ~/.local/share/halo/telemetry.sqlite), with the router's
+        request totals when it answers on 127.0.0.1. The port is HALO_PORT
+        from halo's config.env, re-read on every reading so a change applies
+        at once; --port only sets the fallback (default 8080). Old rows are thinned
+        out: full resolution for a day, one per minute for a month. With
+        --guard, also run the thermal and battery guard (see `guard`).
+
+  history [--since SECONDS] [--db PATH] [--points N]
+        Recorded readings from the last SECONDS (default 3600) as JSON,
+        averaged down to at most N points (default 600).
+
+  guard [--port N] [--once]
+        Unload models through the router when the GPU stays too hot or the
+        machine runs on battery, as configured in halo's config.env:
+          HALO_GUARD_TEMP_C        unload when the GPU stays above this
+          HALO_GUARD_SUSTAIN_S     for this many seconds (default 30)
+          HALO_GUARD_ON_BATTERY    none | unload-heavy | unload-all
+          HALO_GUARD_BATTERY_PCT   act on battery at or below this level
+          HALO_PROFILE_ON_AC       halo profile to load when AC returns
+          HALO_PROFILE_ON_BATTERY  halo profile to load when AC goes away
+        Profiles are loaded with `halo profile load`, then a running router
+        is restarted so they apply.
+        It never changes power profiles or anything else system-wide: it
+        only asks the router to unload, and tells you with notify-send.
+
+Every reading comes from /sys and /proc, readable without root. Devices are
+found by vendor and hwmon name, never by number. HALO_SYSFS_ROOT prefixes
+every path, so tests can point it at a fake tree.
+
+Requests to the router use halo's settings: the port and listen address from
+config.env (re-read each time, so changes apply without a restart), and the
+first API key from apikeys.env when keys are configured.
+
+Only the standard library is used.
+"""
+
+import glob
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.request
+
+ROOT = os.environ.get("HALO_SYSFS_ROOT", "")
+AMD_VENDOR = "0x1002"
+
+
+def p(path):
+    return ROOT + path
+
+
+def read(path, default=None):
+    try:
+        with open(p(path), encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
+def read_int(path, default=None):
+    value = read(path)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def find_gpu():
+    """The sysfs device directory of the first AMD GPU, e.g. /sys/class/drm/card1/device."""
+    for card in sorted(glob.glob(p("/sys/class/drm/card[0-9]*"))):
+        name = os.path.basename(card)
+        if "-" in name:  # connectors such as card1-eDP-1
+            continue
+        dev = card[len(ROOT):] + "/device"
+        if read(dev + "/vendor") == AMD_VENDOR:
+            return dev
+    return None
+
+
+def hwmons():
+    """{name: [paths]} for every hwmon device."""
+    found = {}
+    for h in sorted(glob.glob(p("/sys/class/hwmon/hwmon*"))):
+        path = h[len(ROOT):]
+        name = read(path + "/name")
+        if name:
+            found.setdefault(name, []).append(path)
+    return found
+
+
+def first(mons, name):
+    paths = mons.get(name) or []
+    return paths[0] if paths else None
+
+
+def milli(value, scale):
+    return None if value is None else round(value / scale, 2)
+
+
+def sample():
+    mons = hwmons()
+    gpu = {}
+    dev = find_gpu()
+    if dev:
+        gpu = {
+            "device": dev,
+            "busy_pct": read_int(dev + "/gpu_busy_percent"),
+            "gtt_used": read_int(dev + "/mem_info_gtt_used"),
+            "gtt_total": read_int(dev + "/mem_info_gtt_total"),
+            "vram_used": read_int(dev + "/mem_info_vram_used"),
+            "vram_total": read_int(dev + "/mem_info_vram_total"),
+        }
+    amdgpu = first(mons, "amdgpu")
+    if amdgpu:
+        gpu["power_w"] = milli(read_int(amdgpu + "/power1_input")
+                               or read_int(amdgpu + "/power1_average"), 1e6)
+        gpu["temp_c"] = milli(read_int(amdgpu + "/temp1_input"), 1000)
+        gpu["sclk_mhz"] = milli(read_int(amdgpu + "/freq1_input"), 1e6)
+
+    cpu = {}
+    k10 = first(mons, "k10temp")
+    if k10:
+        cpu["temp_c"] = milli(read_int(k10 + "/temp1_input"), 1000)
+
+    fans = []
+    for name in ("asus", "acpi_fan", "thinkpad", "dell_smm"):
+        for mon in mons.get(name, []):
+            for fan in sorted(glob.glob(p(mon + "/fan[0-9]_input"))):
+                fpath = fan[len(ROOT):]
+                label = read(fpath.replace("_input", "_label")) or "%s %s" % (name, os.path.basename(fpath)[:4])
+                fans.append({"name": label, "rpm": read_int(fpath)})
+
+    power = {"ac_online": None, "battery_pct": None, "battery_w": None, "battery_status": None}
+    for supply in sorted(glob.glob(p("/sys/class/power_supply/*"))):
+        path = supply[len(ROOT):]
+        kind = read(path + "/type")
+        if kind == "Mains" or (kind or "").startswith("USB"):
+            online = read_int(path + "/online")
+            if online is not None and (kind == "Mains" or online):
+                power["ac_online"] = bool(online) or bool(power["ac_online"])
+        elif kind == "Battery" and read(path + "/scope") != "Device" and power["battery_pct"] is None:
+            power["battery_pct"] = read_int(path + "/capacity")
+            power["battery_status"] = read(path + "/status")
+            watts = read_int(path + "/power_now")
+            if watts is None:
+                amps, volts = read_int(path + "/current_now"), read_int(path + "/voltage_now")
+                if amps is not None and volts is not None:
+                    watts = amps * volts // 1000000
+            power["battery_w"] = milli(watts, 1e6)
+
+    mem = {}
+    meminfo = read("/proc/meminfo", "") or ""
+    for line in meminfo.splitlines():
+        key, _, rest = line.partition(":")
+        if key in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+            try:
+                mem[key] = int(rest.split()[0]) * 1024
+            except (IndexError, ValueError):
+                pass
+    load = (read("/proc/loadavg", "") or "").split()[:3]
+
+    return {
+        "ts": round(time.time(), 3),
+        "gpu": gpu,
+        "cpu": cpu,
+        "fans": fans,
+        "power": power,
+        "platform_profile": read("/sys/firmware/acpi/platform_profile"),
+        "mem": {
+            "total": mem.get("MemTotal"),
+            "available": mem.get("MemAvailable"),
+            "swap_used": (mem["SwapTotal"] - mem["SwapFree"]) if "SwapTotal" in mem and "SwapFree" in mem else None,
+        },
+        "load": [float(x) for x in load] if len(load) == 3 else None,
+    }
+
+
+# --- recording -------------------------------------------------------------
+
+def default_db():
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(base, "halo", "telemetry.sqlite")
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS samples (
+  ts REAL PRIMARY KEY,
+  gpu_busy REAL, gtt_used REAL, gpu_power REAL, gpu_temp REAL, sclk REAL,
+  cpu_temp REAL, fan_rpm REAL, battery_pct REAL, battery_w REAL, ac INTEGER,
+  mem_avail REAL, requests INTEGER, tokens_in INTEGER, tokens_out INTEGER
+);
+"""
+
+
+def open_db(path):
+    if os.path.dirname(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    db = sqlite3.connect(path, timeout=10)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript(SCHEMA)
+    return db
+
+
+def api_key():
+    """The first key from halo's apikeys.env, when the router requires one."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    try:
+        with open(os.path.join(base, "halo", "apikeys.env"), encoding="utf-8") as fh:
+            for line in fh:
+                key, _, value = line.strip().partition("=")
+                if key.startswith("HALO_KEY_") and value:
+                    return value
+    except OSError:
+        pass
+    return None
+
+
+def router_host():
+    """Loopback, unless halo serves on one specific other address (Tailscale)."""
+    listen = halo_config().get("HALO_LISTEN") or "127.0.0.1"
+    return "127.0.0.1" if listen in ("127.0.0.1", "0.0.0.0", "localhost") else listen
+
+
+def router(path, port, method="GET", timeout=2):
+    """Open a router URL, authenticated when keys are configured."""
+    req = urllib.request.Request("http://%s:%d%s" % (router_host(), port, path), method=method)
+    key = api_key()
+    if key:
+        req.add_header("Authorization", "Bearer " + key)
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def router_stats(port):
+    try:
+        with router("/api/metrics/stats", port) as r:
+            return json.load(r)
+    except Exception:
+        return None
+
+
+def row_of(s, stats):
+    g, pw = s.get("gpu", {}), s.get("power", {})
+    fans = [f["rpm"] for f in s.get("fans", []) if f.get("rpm") is not None]
+    return (
+        s["ts"], g.get("busy_pct"), g.get("gtt_used"), g.get("power_w"), g.get("temp_c"),
+        g.get("sclk_mhz"), s.get("cpu", {}).get("temp_c"), max(fans) if fans else None,
+        pw.get("battery_pct"), pw.get("battery_w"),
+        None if pw.get("ac_online") is None else int(pw["ac_online"]),
+        s.get("mem", {}).get("available"),
+        stats.get("total_requests") if stats else None,
+        stats.get("total_input_tokens") if stats else None,
+        stats.get("total_output_tokens") if stats else None,
+    )
+
+
+def thin(db, now):
+    """Keep full resolution for a day, one row per minute for 30 days."""
+    db.execute("DELETE FROM samples WHERE ts < ?", (now - 30 * 86400,))
+    db.execute("""DELETE FROM samples WHERE ts < ? AND rowid NOT IN (
+                    SELECT MIN(rowid) FROM samples WHERE ts < ? GROUP BY CAST(ts / 60 AS INTEGER))""",
+               (now - 86400, now - 86400))
+
+
+def cmd_record(args):
+    interval = float(opt(args, "--interval", "5"))
+    db = open_db(opt(args, "--db", default_db()))
+    port = int(opt(args, "--port", os.environ.get("HALO_PORT", "8080")))
+    guard = Guard(port) if "--guard" in args else None
+    last_thin = 0
+    while True:
+        # One bad reading, a locked database or a guard error must not stop
+        # the recorder; log it and carry on.
+        try:
+            s = sample()
+            db.execute("INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       row_of(s, router_stats(router_port(port))))
+            if s["ts"] - last_thin > 3600:
+                thin(db, s["ts"])
+                last_thin = s["ts"]
+            db.commit()
+            if guard:
+                guard.check(s)
+        except Exception as exc:
+            sys.stderr.write("record: %s\n" % exc)
+        time.sleep(interval)
+
+
+COLUMNS = ["ts", "gpu_busy", "gtt_used", "gpu_power", "gpu_temp", "sclk", "cpu_temp", "fan_rpm",
+           "battery_pct", "battery_w", "ac", "mem_avail", "requests", "tokens_in", "tokens_out"]
+
+
+def cmd_history(args):
+    since = float(opt(args, "--since", "3600"))
+    points = max(1, int(opt(args, "--points", "600")))
+    path = opt(args, "--db", default_db())
+    if not os.path.exists(path):
+        print(json.dumps({"columns": COLUMNS, "rows": [], "recording": False}))
+        return 0
+    db = sqlite3.connect(path, timeout=10)
+    now = time.time()
+    bucket = max(1.0, since / points)
+    avg = ", ".join("AVG(%s)" % c for c in COLUMNS[1:11]) + ", MIN(mem_avail), MAX(requests), MAX(tokens_in), MAX(tokens_out)"
+    rows = db.execute(
+        "SELECT MIN(ts), %s FROM samples WHERE ts >= ? GROUP BY CAST(ts / ? AS INTEGER) ORDER BY 1" % avg,
+        (now - since, bucket)).fetchall()
+    # Recording means the recorder is writing now (it samples every 5 s), not
+    # merely that a history file exists.
+    last = db.execute("SELECT MAX(ts) FROM samples").fetchone()[0]
+    print(json.dumps({"columns": COLUMNS, "rows": [[None if v is None else round(v, 3) for v in r] for r in rows],
+                      "recording": last is not None and now - last < 30}))
+    return 0
+
+
+# --- guard -----------------------------------------------------------------
+
+def parse_env_value(raw):
+    """A config.env value the way bash reads a simple assignment: optional
+    'export ', single or double quotes, and a trailing comment."""
+    v = raw.strip()
+    if v[:1] in ("'", '"'):
+        q = v[0]
+        end = v.find(q, 1)
+        return v[1:end] if end > 0 else v[1:]
+    return v.split(" #", 1)[0].split("\t#", 1)[0].strip()
+
+
+def halo_config():
+    """Settings from halo's config.env (KEY=value lines; nothing is executed).
+    The environment wins, as it does for halo itself."""
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    values = {}
+    try:
+        with open(os.path.join(base, "halo", "config.env"), encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith("export "):
+                    line = line[7:].strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                values[key.strip()] = parse_env_value(value)
+    except OSError:
+        pass
+    for key, value in os.environ.items():
+        if key.startswith(("HALO_GUARD_", "HALO_PROFILE_ON_", "HALO_PORT", "HALO_LISTEN")):
+            values[key] = value
+    return values
+
+
+def setting(cfg, key, default, kind=int):
+    """A number from config.env, or the default when it is missing or malformed
+    (a hand edit must not crash-loop the recorder)."""
+    try:
+        return kind(str(cfg.get(key) or default).strip())
+    except ValueError:
+        return kind(default)
+
+
+def router_port(fallback):
+    """HALO_PORT from config.env (re-read each time), else the fallback."""
+    value = halo_config().get("HALO_PORT") or ""
+    return int(value) if value.isdigit() else fallback
+
+
+class Guard:
+    """Unloads models through the router under sustained heat or on battery,
+    and switches profiles when the power source changes."""
+
+    def __init__(self, port, notify=True, once=False):
+        self.fallback_port = port
+        self.notify = notify
+        self.once = once            # one check: act on what is true now, no sustain window
+        self.hot_since = None
+        self.acted_hot = False
+        self.acted_battery = False
+        self.last_ac = None         # the power source the current profile matches
+        self.pending_profile = None
+
+    @property
+    def port(self):
+        return router_port(self.fallback_port)
+
+    def running(self):
+        try:
+            with router("/running", self.port) as r:
+                return [m["model"] for m in json.load(r).get("running", []) if m.get("state") == "ready"]
+        except Exception:
+            return []
+
+    def busy(self, models=None):
+        """True while any loaded model is generating; never unload mid-answer.
+
+        Asks each loaded llama-server for its slots (llama-swap passes
+        /upstream/<model>/ through to a model that is already running).
+        Models that have no slots endpoint (whisper, stable-diffusion) cannot
+        say, and are treated as idle; a router that does not answer at all
+        counts as busy, so the guard waits rather than guesses."""
+        models = self.running() if models is None else models
+        for m in models:
+            try:
+                with router("/upstream/%s/slots" % urllib.request.quote(m, safe=""), self.port, timeout=3) as r:
+                    slots = json.load(r)
+            except urllib.error.HTTPError:
+                continue
+            except Exception:
+                return True
+            if isinstance(slots, list) and any(sl.get("is_processing") for sl in slots if isinstance(sl, dict)):
+                return True
+        return False
+
+    def heavy_models(self):
+        try:
+            path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                                "halo", "llama-swap.yaml")
+            members, group = [], None
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    s = line.strip()
+                    if line.startswith("  ") and not line.startswith("    ") and s.endswith(":"):
+                        group = s[:-1]
+                    elif group == "heavy" and s.startswith("- "):
+                        members.append(s[2:].strip('"'))
+            return members
+        except OSError:
+            return []
+
+    def unload(self, models, why):
+        done = []
+        for m in models:
+            try:
+                with router("/api/models/unload/%s" % urllib.request.quote(m, safe=""), self.port,
+                            method="POST", timeout=10) as r:
+                    r.read()
+                done.append(m)
+            except Exception:
+                pass
+        if done:
+            msg = "halo guard unloaded %s: %s" % (", ".join(done), why)
+            print(json.dumps({"ts": time.time(), "guard": "unload", "models": done, "why": why}), flush=True)
+            if self.notify:
+                subprocess.run(["notify-send", "-a", "halo", "-i", "dialog-warning", "halo guard", msg],
+                               check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return done
+
+    def switch_profile(self, s, cfg):
+        """Load HALO_PROFILE_ON_AC / _ON_BATTERY when the power source changes.
+
+        Waits while a model is answering (the restart would cut it off), and
+        keeps trying until the load succeeds (another halo command may hold
+        the lock for a while)."""
+        ac = (s.get("power") or {}).get("ac_online")
+        if ac is None:
+            return None
+        if self.last_ac is None:
+            self.last_ac = ac       # the first reading only records where we are
+            return None
+        if self.last_ac == ac:
+            return None
+        name = cfg.get("HALO_PROFILE_ON_AC" if ac else "HALO_PROFILE_ON_BATTERY") or ""
+        if not name:
+            self.last_ac = ac
+            return None
+        if self.running_router() and self.busy():
+            return None             # try again on the next check
+        halo = os.environ.get("HALO_BIN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "halo")
+        loaded = subprocess.run([halo, "profile", "load", name, "--yes"], capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL)
+        ok = loaded.returncode == 0
+        if not ok:
+            print(json.dumps({"ts": time.time(), "guard": "profile", "profile": name, "ok": False,
+                              "error": (loaded.stderr or loaded.stdout).strip()[-200:]}), flush=True)
+            return None             # last_ac unchanged: retried next time
+        self.last_ac = ac
+        if self.running_router():
+            subprocess.run([halo, "restart"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        print(json.dumps({"ts": time.time(), "guard": "profile", "profile": name, "ok": True}), flush=True)
+        if self.notify:
+            subprocess.run(["notify-send", "-a", "halo", "halo",
+                            "loaded profile '%s' (%s)" % (name, "on AC" if ac else "on battery")],
+                           check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return name
+
+    def running_router(self):
+        try:
+            with router("/running", self.port) as r:
+                r.read()
+            return True
+        except Exception:
+            return False
+
+    def check(self, s):
+        cfg = halo_config()
+        self.switch_profile(s, cfg)
+        acted = []
+
+        # Heat: the GPU above the limit for the whole sustain window, with a
+        # 5-degree hysteresis before it can act again. Tracked even while
+        # nothing is loaded, so a cool-down then still re-arms it.
+        limit = setting(cfg, "HALO_GUARD_TEMP_C", 0)
+        sustain = 0.0 if self.once else setting(cfg, "HALO_GUARD_SUSTAIN_S", 30, float)
+        temp = (s.get("gpu") or {}).get("temp_c")
+        hot = bool(limit) and temp is not None and temp >= limit
+        if limit and temp is not None and not hot:
+            # Any dip below the limit restarts the sustain window; acting
+            # again needs a real cool-down of 5 degrees.
+            self.hot_since = None
+            if temp < limit - 5:
+                self.acted_hot = False
+        if hot:
+            if self.hot_since is None:
+                self.hot_since = s["ts"]
+
+        loaded = self.running()
+        if not loaded:
+            return acted
+
+        if hot and not self.acted_hot and s["ts"] - self.hot_since >= sustain and not self.busy(loaded):
+            done = self.unload(loaded, "GPU at %.0f C for %ds" % (temp, sustain))
+            acted += done
+            # Only a successful unload counts; a refused request is retried.
+            self.acted_hot = bool(done)
+
+        # Battery.
+        action = cfg.get("HALO_GUARD_ON_BATTERY") or "none"
+        threshold = setting(cfg, "HALO_GUARD_BATTERY_PCT", 20)
+        pw = s.get("power") or {}
+        pct = pw.get("battery_pct")
+        on_battery = pw.get("ac_online") is False
+        if action != "none" and on_battery and pct is not None and pct <= threshold:
+            targets = loaded if action == "unload-all" else [m for m in loaded if m in self.heavy_models()]
+            # Nothing to unload yet stays armed: a heavy model may load later.
+            if targets and not self.acted_battery and not self.busy(targets):
+                done = self.unload(targets, "on battery at %s%%" % pct)
+                acted += done
+                self.acted_battery = bool(done)
+        elif not on_battery:
+            self.acted_battery = False
+        return acted
+
+
+def cmd_guard(args):
+    port = int(opt(args, "--port", os.environ.get("HALO_PORT", "8080")))
+    if "--once" in args:
+        print(json.dumps({"acted": Guard(port, once=True).check(sample())}))
+        return 0
+    guard = Guard(port)
+    while True:
+        try:
+            guard.check(sample())
+        except Exception as exc:  # keep guarding through a bad reading
+            sys.stderr.write("guard: %s\n" % exc)
+        time.sleep(5)
+
+
+# --- entry -----------------------------------------------------------------
+
+def opt(args, name, default):
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            return args[i + 1]
+    return default
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help", "help"):
+        sys.stdout.write(__doc__)
+        return 0 if len(sys.argv) >= 2 else 2
+    cmd, args = sys.argv[1], sys.argv[2:]
+    try:
+        if cmd == "sample":
+            print(json.dumps(sample()))
+            return 0
+        if cmd == "watch":
+            interval = float(opt(args, "--interval", "1"))
+            while True:
+                print(json.dumps(sample()), flush=True)
+                time.sleep(interval)
+        if cmd == "record":
+            return cmd_record(args)
+        if cmd == "history":
+            return cmd_history(args)
+        if cmd == "guard":
+            return cmd_guard(args)
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        return 0
+    sys.stderr.write("unknown command: %s\n" % cmd)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -109,7 +109,9 @@ t("above-ceiling-only is explicit",
   "above ceiling; nothing smaller offered")
 
 # --- human_params ---
-t("human_params 1B", hr.human_params(1000000000), "1B")
+t("human_params 1B", hr.human_params(1000000000), "1.0B")
+t("human_params 1.5B keeps the decimal", hr.human_params(1500000000), "1.5B")
+t("human_params 35B", hr.human_params(35500000000), "36B")
 t("human_params 500M", hr.human_params(500000000), "500M")
 t("human_params zero", hr.human_params(0), "")
 t("human_params small", hr.human_params(42), "42")
@@ -211,6 +213,34 @@ files, err = run_quiet(hr.list_gguf_files, "x/huge")
 t("really truncated listing still warns", "more than 20 pages" in err, True)
 t("truncated listing keeps what it read", len(files), 20)
 hr.fetch_json = _real_fetch
+
+# --- ggufinfo on a hybrid model with per-layer KV heads ---
+import json as _json
+import struct as _struct
+import subprocess as _sp
+import tempfile as _tf
+
+
+def _gguf(path, kv):
+    def st(x):
+        b = x.encode()
+        return _struct.pack("<Q", len(b)) + b
+    out = b"GGUF" + _struct.pack("<IQQ", 3, 0, len(kv))
+    for k, t, v in kv:
+        out += st(k) + _struct.pack("<I", t) + v
+    open(path, "wb").write(out)
+
+
+with _tf.TemporaryDirectory() as _d:
+    _p = _d + "/h.gguf"
+    _gguf(_p, [("general.architecture", 8, _struct.pack("<Q", 6) + b"hybrid"),
+               ("hybrid.block_count", 4, _struct.pack("<I", 4)),
+               ("hybrid.attention.head_count", 4, _struct.pack("<I", 32)),
+               ("hybrid.attention.head_count_kv", 9, _struct.pack("<IQ", 4, 4) + _struct.pack("<4I", 0, 0, 0, 8)),
+               ("hybrid.attention.key_length", 4, _struct.pack("<I", 128))])
+    _out = _json.loads(_sp.run(["./halo-resolve", "ggufinfo", _p], capture_output=True, text=True).stdout)
+    t("ggufinfo: only layers with KV heads keep a cache", _out["kv_layers"], 1)
+    t("ggufinfo: per-layer KV heads", _out["kv_heads"], 8)
 
 print(f"\npassed={p} failed={f}")
 sys.exit(1 if f else 0)

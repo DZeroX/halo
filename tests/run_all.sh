@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Run every halo test suite. Exit code is non-zero if any fails.
+#   bash tests/run_all.sh
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+cd "$(dirname "$here")"
+rc=0
+run() {
+  echo "== $*"
+  "$@" | tail -n 1
+  [ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
+}
+run bash tests/test_config.sh
+run bash tests/test_json.sh
+run bash tests/test_features.sh
+run python3 tests/test_resolve.py
+run python3 tests/test_metrics.py
+if /usr/bin/python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
+  run env QT_QPA_PLATFORM=offscreen /usr/bin/python3 tests/test_gui_smoke.py
+else
+  echo "== GUI smoke test skipped (no PyQt6)"
+fi
+exit "$rc"

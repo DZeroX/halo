@@ -40,7 +40,7 @@ stage() {
 render() {
   env -i PATH="$PATH" HOME="$sb/home" \
       XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-      HALO_GTT_GIB=112 HALO_THREADS=16 EDITOR=true "$@" \
+      HALO_GTT_GIB=112 HALO_PORT=18999 HALO_THREADS=16 EDITOR=true "$@" \
       bash "$halo" config --edit >/dev/null 2>"$sb/stderr" || return 1
   sed "s#$sb#SB#g" "$sb/cfg/halo/llama-swap.yaml"
 }
@@ -124,12 +124,12 @@ resolve() {
 # run_halo <args...> -> halo's combined output, in the sandbox
 run_halo() {
   env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-      HALO_GTT_GIB=112 HALO_THREADS=16 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1
+      HALO_GTT_GIB=112 HALO_PORT=18999 HALO_THREADS=16 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1
 }
 # doomed -> sorted paths `clean --dry-run` would remove, relative to models/
 doomed() {
   env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-      HALO_GTT_GIB=112 bash "$halo" models clean --dry-run 2>/dev/null \
+      HALO_GTT_GIB=112 HALO_PORT=18999 bash "$halo" models clean --dry-run 2>/dev/null \
     | awk '$1 ~ /^[0-9.]+[BKMG]$/ && NF == 2 { print $2 }' | LC_ALL=C sort | tr '\n' ' '
 }
 expect() {
@@ -199,7 +199,7 @@ case "$out" in
   *"served from fast"*"halo models rm fast"*) echo "  PASS  rm names the slot holding the copy"; pass=$(( pass + 1 )) ;;
   *) echo "  FAIL  rm names the slot holding the copy: $out"; fail=$(( fail + 1 )) ;;
 esac
-out=$(run_halo models rm fast)
+out=$(run_halo models rm fast --yes)
 case "$out" in
   *"also used by: coder reason"*) echo "  PASS  rm warns about every slot it strands"; pass=$(( pass + 1 )) ;;
   *) echo "  FAIL  rm warns about every slot it strands: $out"; fail=$(( fail + 1 )) ;;
@@ -245,7 +245,7 @@ expect "select shows a cross-slot pick as current" "$(grep -c 'nemotron-3.5-ligh
 stage "$SHARED" coder/q.gguf
 printf '#!/bin/sh\necho HALO_UBATCH=2048 >>"$1"\n' >"$sb/bin/editor"; chmod +x "$sb/bin/editor"
 env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-    HALO_GTT_GIB=112 EDITOR="$sb/bin/editor" bash "$halo" config --edit >/dev/null 2>&1
+    HALO_GTT_GIB=112 HALO_PORT=18999 EDITOR="$sb/bin/editor" bash "$halo" config --edit >/dev/null 2>&1
 if grep -q -- '--ubatch-size 2048' "$sb/cfg/halo/llama-swap.yaml"; then
   echo "  PASS  config --edit applies the edited values"; pass=$(( pass + 1 ))
 else

@@ -1,7 +1,7 @@
 {
-  "schema": 1,
-  "updated": "2026-09-24",
-  "note": "Curated facts that need judgement. Everything mechanical (which quants exist, what they weigh) is resolved live from the Hugging Face API by 'halo models refresh'. Scores are as published by each model's authors unless marked otherwise; they are NOT official SWE-bench leaderboard submissions. Treat them as vendor claims. This list is a starting point, not a limit: use 'halo models search <name>' to find and add any GGUF repo on the Hub.",
+  "schema": 2,
+  "updated": "2026-10-01",
+  "note": "Curated facts that need judgement. Everything mechanical (which quants exist, what they weigh) is resolved live from the Hugging Face API by 'halo models refresh'; entries with 'files' (speech and image models) name their files directly, and 'args' carries server defaults such as an image model's step count. Scores are as published by each model's authors unless marked otherwise; they are NOT official SWE-bench leaderboard submissions. Treat them as vendor claims. Models filed under 'embed', 'rerank', 'stt', 'image' and 'draft' are for slots you add ('halo slots add') and for speculative decoding ('halo models spec'). This list is a starting point, not a limit: use 'halo models search <name>' to find and add any GGUF repo on the Hub.",
   "slots": {
     "coder": {
       "purpose": "where real coding work goes; thinks first",
@@ -352,6 +352,146 @@
       "needs_fork": false,
       "note": "Leave this slot empty.",
       "discover": []
+    },
+    {
+      "id": "nomic-embed-1.5",
+      "slot": "embed",
+      "repo": "nomic-ai/nomic-embed-text-v1.5-GGUF",
+      "params_total": 0.14,
+      "params_active": 0.14,
+      "context": 8192,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Embeddings for search and RAG; 768 dimensions, small and fast. For a slot of kind embedding (halo slots add embed --kind embedding).",
+      "discover": [
+        "nomic-embed"
+      ]
+    },
+    {
+      "id": "qwen3-embedding-0.6b",
+      "slot": "embed",
+      "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      "params_total": 0.6,
+      "params_active": 0.6,
+      "context": 32768,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Multilingual embeddings with a long context. For a slot of kind embedding.",
+      "discover": [
+        "qwen3-embedding"
+      ]
+    },
+    {
+      "id": "bge-reranker-v2-m3",
+      "slot": "rerank",
+      "repo": "gpustack/bge-reranker-v2-m3-GGUF",
+      "params_total": 0.57,
+      "params_active": 0.57,
+      "context": 8192,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Reranks search results by relevance (/v1/rerank). For a slot of kind rerank.",
+      "discover": [
+        "bge-reranker"
+      ]
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "slot": "stt",
+      "repo": "ggerganov/whisper.cpp",
+      "params_total": 0.81,
+      "params_active": 0.81,
+      "context": 0,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Speech to text, multilingual, near large-v3 accuracy at several times the speed. Needs halo setup --with-whisper and a slot of kind stt.",
+      "discover": [],
+      "files": [
+        "ggml-large-v3-turbo.bin"
+      ],
+      "bytes": 1624555275,
+      "quant": "ggml-f16"
+    },
+    {
+      "id": "whisper-base-en",
+      "slot": "stt",
+      "repo": "ggerganov/whisper.cpp",
+      "params_total": 0.074,
+      "params_active": 0.074,
+      "context": 0,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Small English-only speech to text; quick to download and test with.",
+      "discover": [],
+      "files": [
+        "ggml-base.en.bin"
+      ],
+      "bytes": 147964211,
+      "quant": "ggml-f16"
+    },
+    {
+      "id": "qwen3-0.6b-draft",
+      "slot": "draft",
+      "repo": "unsloth/Qwen3-0.6B-GGUF",
+      "params_total": 0.6,
+      "params_active": 0.6,
+      "context": 40960,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Draft model for speculative decoding of Qwen3-tokenizer models (halo models spec <slot> draft:qwen3-0.6b-draft). Not for Qwen3.5/3.6, which ship MTP instead.",
+      "discover": []
+    },
+    {
+      "id": "sd-turbo",
+      "slot": "image",
+      "repo": "Green-Sky/SD-Turbo-GGUF",
+      "params_total": 0.87,
+      "params_active": 0.87,
+      "context": 0,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Fast 512x512 images in a few steps. Needs halo setup --sd-only and a slot of kind image.",
+      "discover": [],
+      "files": [
+        "sd_turbo-f16-q8_0.gguf"
+      ],
+      "bytes": 2023745376,
+      "quant": "q8_0",
+      "args": "--steps 4 --cfg-scale 1.0"
+    },
+    {
+      "id": "sdxl-turbo",
+      "slot": "image",
+      "repo": "OlegSkutte/sdxl-turbo-GGUF",
+      "params_total": 2.6,
+      "params_active": 2.6,
+      "context": 0,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Better 512x512 images than sd-turbo, still in a few steps. Needs halo setup --sd-only and a slot of kind image.",
+      "discover": [],
+      "files": [
+        "sd_xl_turbo_1.0.q8_0.gguf"
+      ],
+      "bytes": 4098988672,
+      "quant": "q8_0",
+      "args": "--steps 4 --cfg-scale 1.0"
     }
   ]
 }

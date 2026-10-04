@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""
+halo-mcp - a Model Context Protocol server for halo, over stdio.
+
+Lets an MCP client (Claude Code, Crush, ...) see the local stack and ask the
+local models questions. Every tool runs the `halo` CLI with --json, so the
+same checks and locks apply as on the command line.
+
+  halo mcp                      read-only tools
+  halo mcp --allow-mutations    also start/stop the router, switch models,
+                                load and unload
+
+Register with Claude Code:   claude mcp add halo -- halo mcp
+
+Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout. Only the standard
+library is used.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+PROTOCOL = "2025-06-18"
+SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
+SLOT_RE = re.compile(r"^[a-z][a-z0-9_]{0,15}$")
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+class ToolError(Exception):
+    """A bad tool argument: reported to the client as a tool error."""
+HALO = os.environ.get("HALO_BIN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "halo")
+ALLOW = "--allow-mutations" in sys.argv[1:]
+
+
+def halo(args, stdin=None, timeout=1800):
+    """Run halo --json; return (ok, parsed output or text)."""
+    try:
+        # "--" first: an argument that happens to read "--yes" stays an argument.
+        # No stdin unless given: halo must never read the JSON-RPC stream.
+        kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+        p = subprocess.run([HALO, "--json", "--"] + args, capture_output=True, text=True, timeout=timeout, **kw)
+    except subprocess.TimeoutExpired:
+        return False, "timed out after %ds" % timeout
+    except OSError as exc:
+        return False, "could not run halo: %s" % exc
+    out = p.stdout.strip()
+    try:
+        doc = json.loads(out)
+    except ValueError:
+        # An event stream: keep the events, report the error if there was one.
+        events = []
+        for line in out.splitlines():
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                events.append({"ev": "text", "msg": line})
+        doc = events
+    if p.returncode != 0:
+        err = next((e.get("msg") for e in (doc if isinstance(doc, list) else [doc])
+                    if isinstance(e, dict) and e.get("ev") == "error"), None)
+        return False, err or p.stderr.strip() or "halo exited with %d" % p.returncode
+    return True, doc
+
+
+def summarize_events(events):
+    if not isinstance(events, list):
+        return events
+    return [e.get("msg") for e in events if isinstance(e, dict) and e.get("ev") in ("ok", "warn", "bad", "say")]
+
+
+def t_status(_a):
+    ok, st = halo(["state"])
+    if not ok:
+        return ok, st
+    return ok, {
+        "router": st.get("service"),
+        "loaded": [m.get("model") for m in (st.get("running") or {}).get("running", [])],
+        "slots": [{k: s.get(k) for k in ("slot", "selected", "quant", "status", "kind")} for s in st.get("slots", [])],
+        "gtt_gib": st.get("gtt_gib"),
+        "busy": st.get("lock"),
+    }
+
+
+def t_list_slots(_a):
+    return halo(["models", "list"])
+
+
+def t_catalog(a):
+    ok, doc = halo(["models", "options"])
+    if not ok:
+        return ok, doc
+    slot = slot_arg(a) if a.get("slot") else None
+    models = doc.get("models", [])
+    if slot:
+        menu = set((doc.get("slots", {}).get(slot) or {}).get("menu") or [])
+        models = [m for m in models if m["id"] in menu]
+    keep = ("id", "slot", "params_total", "params_active", "context", "measured_ts", "swebench", "note", "selected_by")
+    return True, [{k: m.get(k) for k in keep} for m in models]
+
+
+def slot_arg(a, allow_all=False):
+    v = a.get("slot")
+    if allow_all and v in (None, "", "all"):
+        return "all"
+    if not isinstance(v, str) or not SLOT_RE.match(v):
+        raise ToolError("slot must be a slot name such as coder, fast or reason")
+    return v
+
+
+def int_arg(a, key, lo, hi, default=None):
+    v = a.get(key, default)
+    if v is None:
+        return None
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        raise ToolError("%s must be a whole number" % key)
+    if not lo <= v <= hi:
+        raise ToolError("%s must be between %d and %d" % (key, lo, hi))
+    return v
+
+
+def t_ask(a):
+    slot = slot_arg(a)
+    if not isinstance(a.get("prompt"), str) or not a["prompt"].strip():
+        raise ToolError("prompt is required")
+    args = ["ask", slot]
+    if a.get("system"):
+        args += ["--system", str(a["system"])]
+    mt = int_arg(a, "max_tokens", 1, 131072)
+    if mt:
+        args += ["--max-tokens", str(mt)]
+    return halo(args, stdin=a["prompt"])
+
+
+def t_telemetry(_a):
+    return halo(["telemetry"])
+
+
+def t_plan(_a):
+    return halo(["plan"])
+
+
+def t_bench_history(a):
+    return halo(["bench", "history"] + ([slot_arg(a)] if a.get("slot") else []))
+
+
+def t_logs(a):
+    n = str(int_arg(a, "lines", 1, 5000, 50))
+    ok, doc = halo(["logs", n, "--no-follow"], timeout=30)
+    if ok and isinstance(doc, list):
+        doc = [e.get("msg") for e in doc if isinstance(e, dict)]
+    return ok, doc
+
+
+def model_arg(a):
+    v = a.get("model")
+    if not isinstance(v, str) or not ID_RE.match(v):
+        raise ToolError("model must be a catalog model id")
+    return v
+
+
+def mutating(args):
+    ok, doc = halo(args)
+    return ok, summarize_events(doc) if ok else doc
+
+
+TOOLS = [
+    ("halo_status", "Router state, loaded models, each slot's model and download status.", {}, t_status, False),
+    ("list_slots", "Each slot (API model name) with its model, quant, size, status and speed.", {}, t_list_slots, False),
+    ("catalog", "Models halo knows, optionally only those offered for one slot.",
+     {"slot": {"type": "string", "description": "only models offered for this slot"}}, t_catalog, False),
+    ("ask_slot", "Ask a local model a question through the router and return its answer.",
+     {"slot": {"type": "string", "description": "slot name, e.g. coder, fast, reason"},
+      "prompt": {"type": "string"},
+      "system": {"type": "string", "description": "optional system prompt"},
+      "max_tokens": {"type": "integer"}}, t_ask, False),
+    ("telemetry", "GPU busy, power, temperature, GTT in use, battery and memory right now.", {}, t_telemetry, False),
+    ("memory_plan", "Whether the selected models fit in GPU memory together, with KV cache estimates.", {},
+     t_plan, False),
+    ("bench_history", "Recorded benchmark results.", {"slot": {"type": "string"}}, t_bench_history, False),
+    ("router_logs", "Recent lines of the router's journal.", {"lines": {"type": "integer"}}, t_logs, False),
+    ("start_router", "Start the router.", {}, lambda a: mutating(["start"]), True),
+    ("stop_router", "Stop the router, freeing all GPU memory.", {}, lambda a: mutating(["stop"]), True),
+    ("select_model", "Choose the model a slot serves (takes effect at the next router restart).",
+     {"slot": {"type": "string"}, "model": {"type": "string", "description": "catalog model id"}},
+     lambda a: mutating(["models", "select", "--set", "%s=%s" % (slot_arg(a), model_arg(a))]), True),
+    ("load_slot", "Load a slot's model now.", {"slot": {"type": "string"}},
+     lambda a: mutating(["load", slot_arg(a)]), True),
+    ("unload", "Unload one slot's model, or every model with 'all'.", {"slot": {"type": "string"}},
+     lambda a: mutating(["unload", slot_arg(a, allow_all=True)]), True),
+]
+
+REQUIRED = {"ask_slot": ["slot", "prompt"], "select_model": ["slot", "model"], "load_slot": ["slot"]}
+
+
+def tool_list():
+    out = []
+    for name, desc, props, _fn, mut in TOOLS:
+        if mut and not ALLOW:
+            continue
+        out.append({
+            "name": name, "description": desc,
+            "inputSchema": {"type": "object", "properties": props, "required": REQUIRED.get(name, [])},
+            "annotations": {"readOnlyHint": not mut, "destructiveHint": mut},
+        })
+    return out
+
+
+class UnknownTool(Exception):
+    pass
+
+
+def call_tool(name, args):
+    for tname, _d, _p, fn, mut in TOOLS:
+        if tname != name:
+            continue
+        if mut and not ALLOW:
+            break
+        if args is not None and not isinstance(args, dict):
+            return {"content": [{"type": "text", "text": "arguments must be an object"}], "isError": True}
+        try:
+            ok, result = fn(args or {})
+        except ToolError as exc:
+            ok, result = False, str(exc)
+        except Exception as exc:  # a bug in a tool is that tool's error, not "unknown tool"
+            ok, result = False, "%s: %s" % (type(exc).__name__, exc)
+        text = result if isinstance(result, str) else json.dumps(result, indent=1)
+        return {"content": [{"type": "text", "text": text}], "isError": not ok}
+    raise UnknownTool(name)
+
+
+def handle(msg):
+    method = msg.get("method")
+    params = msg.get("params") or {}
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        return {"protocolVersion": asked if asked in SUPPORTED else PROTOCOL,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "halo", "version": os.environ.get("HALO_VERSION", "2.0")},
+                "instructions": "Local LLM stack on this machine. Slot names (coder, fast, reason, ...) are the "
+                                "model names to pass to ask_slot."}
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": tool_list()}
+    if method == "tools/call":
+        try:
+            return call_tool(params.get("name"), params.get("arguments"))
+        except UnknownTool:
+            raise RpcError(-32602, "unknown tool: %s" % params.get("name"))
+    raise RpcError(-32601, "method not found: %s" % method)
+
+
+class RpcError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
+            print(json.dumps(reply), flush=True)
+            continue
+        if not isinstance(msg, dict):
+            print(json.dumps({"jsonrpc": "2.0", "id": None,
+                              "error": {"code": -32600, "message": "invalid request"}}), flush=True)
+            continue
+        if "id" not in msg or "method" not in msg:
+            continue  # a notification, or a client's reply to us: nothing to answer
+        try:
+            reply = {"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)}
+        except RpcError as exc:
+            reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": exc.code, "message": str(exc)}}
+        except Exception as exc:  # never die on one bad call
+            reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": str(exc)}}
+        print(json.dumps(reply), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

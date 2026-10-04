@@ -1,0 +1,554 @@
+"""Main window, system tray, and the context every page shares."""
+
+import os
+import sys
+
+from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPixmap
+from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtWidgets import (
+    QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+    QProgressBar, QStackedWidget, QSystemTrayIcon, QWidget,
+)
+
+from . import __version__, paths
+from . import widgets as W
+from .cli import EXIT_CONFIRM, HaloCli
+from .pages.activity import ActivityPage
+from .pages.bench import BenchPage
+from .pages.catalog import CatalogPage
+from .pages.config import ConfigPage
+from .pages.dashboard import DashboardPage
+from .pages.disk import DiskPage
+from .pages.doctor import DoctorPage
+from .pages.help import HelpPage
+from .pages.hub import HubPage
+from .pages.integrations import IntegrationsPage
+from .pages.logs import LogsPage
+from .pages.setup import SetupPage
+from .pages.telemetry import TelemetryPage
+from .pages.tune import TunePage
+from .router import Router
+from .state import StateStore
+from .telemetry import Telemetry
+
+from .pages.slots import SlotsPage
+from .pages.chat import ChatPage
+from .pages.access import AccessPage
+from .pages.profiles import ProfilesPage
+
+PAGES = [DashboardPage, SlotsPage, ChatPage, CatalogPage, HubPage, ActivityPage, DiskPage, LogsPage, ConfigPage,
+         ProfilesPage, AccessPage, TelemetryPage, BenchPage, DoctorPage, TunePage, SetupPage, IntegrationsPage,
+         HelpPage]
+
+
+def page_classes():
+    return PAGES
+
+
+def app_icon():
+    path = paths.resource("halo.svg")
+    return QIcon(path) if os.path.exists(path) else QIcon.fromTheme("applications-science")
+
+
+def status_icon(color, busy=False):
+    """The app icon with a coloured status dot."""
+    base = app_icon().pixmap(QSize(64, 64))
+    pm = QPixmap(base)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QColor("white"))
+    p.setBrush(QColor(color))
+    p.drawEllipse(36, 36, 26, 26)
+    if busy:
+        p.setBrush(QColor("white"))
+        p.drawEllipse(45, 45, 8, 8)
+    p.end()
+    return QIcon(pm)
+
+
+class Ctx:
+    """What every page gets: the CLI runner, state, router and telemetry."""
+
+    def __init__(self, cli, store, router, telemetry):
+        self.cli = cli
+        self.store = store
+        self.router = router
+        self.telemetry = telemetry
+        self.window = None
+
+    def run(self, args, title=None, queued=True, on_done=None, quiet=False):
+        """Run a halo command. Failures are reported unless the caller handles them."""
+
+        def finished(job):
+            if job.rc == EXIT_CONFIRM and job.state != "cancelled":
+                # halo wanted a yes we did not give; ask the person, then retry.
+                if W.confirm(self.window, job.title, job.error_text().replace(" -- confirmation needed; "
+                                                                                "re-run with --yes", "")):
+                    self.run(job.args + ["--yes"], job.title, job.queued, on_done, quiet)
+                elif on_done:
+                    on_done(job)       # declined: let the page refresh to what is really there
+                return
+            if job.state == "busy":
+                # Another halo command holds the lock; the window offers to run
+                # this when it is free, and that run reports back here.
+                return
+            if on_done:
+                on_done(job)
+            elif job.state == "failed" and not quiet and self.window:
+                self.window.job_failed(job)
+
+        job = self.cli.run(args, title=title, queued=queued, on_done=finished, quiet=quiet)
+        # Retries ("Run again", "Run when free") come back through here, with
+        # the same confirmation, on_done and error handling.
+        job.dispatch = lambda new_args: self.run(new_args, title, queued, on_done, quiet)
+        return job
+
+    def quit(self):
+        """Quit, asking first when a change is still running or queued."""
+        pending = self.cli.pending()
+        if pending and self.window:
+            names = "\n".join("• " + j.title for j in pending)
+            if not W.confirm(self.window, "Quit halo", "These are still running or waiting:\n\n%s\n\nQuitting "
+                             "stops them; a download resumes the next time you start it." % names,
+                             ok_text="Stop them and quit"):
+                return
+        self.cli.shutdown()
+        QApplication.quit()
+
+    def go(self, page_id, **kw):
+        if self.window:
+            self.window.show_page(page_id, **kw)
+
+    def page(self, page_id):
+        return self.window.pages.get(page_id) if self.window else None
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, ctx, tray):
+        super().__init__()
+        self.ctx = ctx
+        self.tray = tray
+        ctx.window = self
+        self.setWindowTitle("halo")
+        self.setWindowIcon(app_icon())
+        self.resize(1240, 820)
+
+        central = QWidget()
+        lay = QHBoxLayout(central)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.nav = QListWidget()
+        self.nav.setFixedWidth(196)
+        self.nav.setIconSize(QSize(22, 22))
+        self.nav.setSpacing(1)
+        self.stack = QStackedWidget()
+        lay.addWidget(self.nav)
+        lay.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
+
+        self.pages = {}
+        self.order = []
+        for cls in page_classes():
+            page = cls(ctx)
+            self.pages[cls.id] = page
+            self.order.append(cls.id)
+            self.stack.addWidget(page)
+            item = QListWidgetItem(QIcon.fromTheme(cls.icon), cls.title)
+            item.setData(Qt.ItemDataRole.UserRole, cls.id)
+            self.nav.addItem(item)
+        self.nav.currentRowChanged.connect(self._on_nav)
+        self.current = None
+
+        # Status bar: service, current job, lock holder.
+        sb = self.statusBar()
+        self.sb_service = W.Badge()
+        self.sb_job = QLabel()
+        self.sb_progress = QProgressBar()
+        self.sb_progress.setFixedWidth(160)
+        self.sb_progress.setVisible(False)
+        sb.addWidget(self.sb_service)
+        sb.addWidget(self.sb_job, 1)
+        sb.addPermanentWidget(self.sb_progress)
+        sb.addPermanentWidget(QLabel("halo %s" % __version__))
+
+        # Shortcuts: Ctrl+1..9 for pages, F5 to refresh, Ctrl+Q to quit.
+        for i in range(min(9, len(self.order))):
+            a = QAction(self)
+            a.setShortcut(QKeySequence("Ctrl+%d" % (i + 1)))
+            a.triggered.connect(lambda _=False, n=i: self.nav.setCurrentRow(n))
+            self.addAction(a)
+        refresh = QAction(self)
+        refresh.setShortcut(QKeySequence("F5"))
+        refresh.triggered.connect(self.refresh_current)
+        self.addAction(refresh)
+        quit_ = QAction(self)
+        quit_.setShortcut(QKeySequence("Ctrl+Q"))
+        quit_.triggered.connect(ctx.quit)
+        self.addAction(quit_)
+
+        ctx.store.state_changed.connect(self.on_state)
+        ctx.store.error.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
+        ctx.cli.busy.connect(self.on_busy)
+        ctx.cli.job_added.connect(lambda _j: self.update_job_status())
+        ctx.cli.job_finished.connect(self.on_job_finished)
+        self.job_timer = QTimer(self, interval=1000)
+        self.job_timer.timeout.connect(self.update_job_status)
+        self.job_timer.start()
+        self.nav.setCurrentRow(0)
+
+    # -- navigation ------------------------------------------------------------
+    def _on_nav(self, row):
+        if row < 0:
+            return
+        pid = self.order[row]
+        page = self.pages[pid]
+        if self.current and self.current is not page:
+            self.current.on_hide()
+        self.stack.setCurrentWidget(page)
+        self.current = page
+        page.on_show()
+
+    def show_page(self, page_id, **kw):
+        if page_id not in self.pages:
+            return
+        from .cli import debug
+        debug("show page", page_id)
+        row = self.order.index(page_id)
+        if self.nav.currentRow() == row:
+            if kw:
+                self.pages[page_id].on_show(**kw)
+        else:
+            self.nav.blockSignals(True)
+            self.nav.setCurrentRow(row)
+            self.nav.blockSignals(False)
+            page = self.pages[page_id]
+            if self.current and self.current is not page:
+                self.current.on_hide()
+            self.stack.setCurrentWidget(page)
+            self.current = page
+            page.on_show(**kw)
+        self.bring_up()
+
+    def refresh_current(self):
+        self.ctx.store.refresh_all()
+        if self.current:
+            self.current.on_show()
+
+    def bring_up(self):
+        self.show()
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.raise_()
+        self.activateWindow()
+
+    # -- status ------------------------------------------------------------------
+    def on_state(self, st):
+        svc = st.get("service") or {}
+        if svc.get("failed"):
+            self.sb_service.set("router failed", W.RED)
+        elif svc.get("active"):
+            self.sb_service.set("router running", W.GREEN)
+        else:
+            self.sb_service.set("router stopped", W.GREY)
+        self.update_job_status()
+
+    def update_job_status(self):
+        job = self.ctx.cli.running_job()
+        lock = (self.ctx.store.state or {}).get("lock") or {}
+        if job:
+            self.sb_job.setText("%s · %s" % (job.title, W.human_duration(job.elapsed)))
+            if job.progress and job.progress[1]:
+                self.sb_progress.setVisible(True)
+                self.sb_progress.setRange(0, 1000)
+                self.sb_progress.setValue(int(1000 * min(job.progress[0], job.progress[1]) / job.progress[1]))
+            else:
+                self.sb_progress.setVisible(True)
+                self.sb_progress.setRange(0, 0)
+        else:
+            self.sb_progress.setVisible(False)
+            if lock.get("held"):
+                self.sb_job.setText("Busy elsewhere: halo %s (pid %s)" % (lock.get("command"), lock.get("pid")))
+            else:
+                pending = sum(1 for j in self.ctx.cli.jobs if j.state == "queued")
+                self.sb_job.setText("%d queued" % pending if pending else "")
+
+    def job_failed(self, job):
+        msg = job.error_text() or "exited with code %s" % job.rc
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(job.title)
+        box.setText("%s failed." % job.title)
+        box.setInformativeText(msg)
+        box.setDetailedText("\n".join(e.get("msg", str(e)) for e in job.events[-40:]) + "\n" + "\n".join(
+            job.stderr[-20:]))
+        show = box.addButton("Show activity", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        wanted = box.clickedButton() is show
+        box.deleteLater()
+        if wanted:
+            self.show_page("activity")
+
+    def on_busy(self, job):
+        lock = (self.ctx.store.state or {}).get("lock") or {}
+        who = "halo %s (pid %s)" % (lock.get("command"), lock.get("pid")) if lock.get("held") else \
+            "another halo command"
+        if W.confirm(self, "halo is busy", "%s could not start: %s is running. Run it when that finishes?" % (
+                job.title, who), danger=False, ok_text="Run when free"):
+            self.ctx.cli.retry_when_free(job, self.ctx.store)
+
+    def on_job_finished(self, job):
+        self.update_job_status()
+        if job.quiet or not job.queued:
+            return
+        long_job = job.elapsed > 20 or job.progress is not None
+        if long_job and (not self.isVisible() or not self.isActiveWindow()):
+            ok = job.state == "done"
+            self.tray.notify(job.title, "finished" if ok else "failed: %s" % job.error_text(), ok)
+
+    # -- window lifecycle ---------------------------------------------------------
+    def update_intervals(self):
+        """Poll fast while the window is on screen, slowly from the tray."""
+        visible = self.isVisible() and not self.isMinimized()
+        self.ctx.store.set_interval(5000 if visible else 30000)
+        self.ctx.router.set_interval(2000 if visible else 10000)
+        self.ctx.telemetry.set_interval(1000 if visible else 10000)
+
+    def changeEvent(self, ev):
+        super().changeEvent(ev)
+        self.update_intervals()
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self.update_intervals()
+        if self.current and not ev.spontaneous():
+            self.current.on_show()
+
+    def hideEvent(self, ev):
+        super().hideEvent(ev)
+        self.update_intervals()
+        # In the tray, pages stop their followers (the log stream, for one).
+        if self.current and not ev.spontaneous():
+            self.current.on_hide()
+
+    def closeEvent(self, ev):
+        if self.tray.available:
+            self.tray.hint_once()
+            ev.ignore()
+            self.hide()
+        else:
+            ev.ignore()
+            self.ctx.quit()
+
+
+class Tray:
+    """System tray icon: status at a glance, quick actions, notifications."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.available = QSystemTrayIcon.isSystemTrayAvailable()
+        self.icon = None
+        self.hinted = False
+        if not self.available:
+            return
+        self.icon = QSystemTrayIcon(status_icon("#7f8c8d"))
+        self.icon.setToolTip("halo")
+        self.menu = QMenu()
+        self.menu.aboutToShow.connect(self.build_menu)
+        self.icon.setContextMenu(self.menu)
+        self.icon.activated.connect(self.activated)
+        self.icon.show()
+        self.last_failed = False
+        ctx.store.state_changed.connect(self.on_state)
+        ctx.router.running_changed.connect(lambda _r: self.on_state(ctx.store.state or {}))
+        ctx.telemetry.sampled.connect(self.on_sample)
+
+    def activated(self, reason):
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            w = self.ctx.window
+            if w.isVisible() and w.isActiveWindow():
+                w.hide()
+            else:
+                w.bring_up()
+
+    def notify(self, title, text, ok=True):
+        if self.icon:
+            self.icon.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information if ok else
+                                  QSystemTrayIcon.MessageIcon.Warning, 6000)
+
+    def hint_once(self):
+        if not self.hinted:
+            self.hinted = True
+            self.notify("halo is still running", "halo keeps running in the system tray. Quit it from the tray menu.")
+
+    def on_state(self, st):
+        if not self.icon:
+            return
+        svc = st.get("service") or {}
+        busy = bool((st.get("lock") or {}).get("held")) or self.ctx.cli.running_job() is not None
+        loaded = bool(self.ctx.router.loaded_keys())
+        if svc.get("failed"):
+            color = "#da4453"
+        elif svc.get("active"):
+            color = "#27ae60" if loaded else "#3daee9"
+        else:
+            color = "#7f8c8d"
+        self.icon.setIcon(status_icon(color, busy))
+        if svc.get("failed") and not self.last_failed:
+            self.notify("halo router failed", "The router stopped with an error. Open Logs for details.", False)
+        self.last_failed = bool(svc.get("failed"))
+
+    def on_sample(self, s):
+        if not self.icon:
+            return
+        g = s.get("gpu") or {}
+        st = self.ctx.store.state or {}
+        svc = st.get("service") or {}
+        loaded = ", ".join(self.ctx.router.loaded_keys()) or "nothing loaded"
+        self.icon.setToolTip("halo — %s\n%s\nGPU %s%% · %.1f W · %.0f °C · GTT %s" % (
+            "running" if svc.get("active") else "stopped", loaded if svc.get("active") else "",
+            g.get("busy_pct", "?"), g.get("power_w") or 0, g.get("temp_c") or 0, W.human_bytes(g.get("gtt_used"))))
+
+    def build_menu(self):
+        m = self.menu
+        m.clear()
+        ctx = self.ctx
+        st = ctx.store.state or {}
+        svc = st.get("service") or {}
+        head = m.addAction("halo — router %s" % ("running" if svc.get("active") else "stopped"))
+        head.setEnabled(False)
+        for key in ctx.router.loaded_keys():
+            a = m.addAction("   loaded: %s" % key)
+            a.setEnabled(False)
+        job = ctx.cli.running_job()
+        if job:
+            a = m.addAction("   working: %s" % job.title)
+            a.setEnabled(False)
+        m.addSeparator()
+        m.addAction(QIcon.fromTheme("window"), "Open halo", lambda: ctx.go("dashboard"))
+        if svc.get("active"):
+            m.addAction(QIcon.fromTheme("media-playback-stop"), "Stop router", lambda: ctx.run(["stop"], "Stop the router"))
+            m.addAction(QIcon.fromTheme("view-refresh"), "Restart router",
+                        lambda: ctx.run(["restart"], "Restart the router"))
+            m.addAction(QIcon.fromTheme("media-eject"), "Unload all models",
+                        lambda: ctx.run(["unload", "all"], "Unload every model", queued=False))
+        elif svc.get("installed"):
+            m.addAction(QIcon.fromTheme("media-playback-start"), "Start router",
+                        lambda: ctx.run(["start"], "Start the router"))
+        # Slot switching.
+        slots = m.addMenu(QIcon.fromTheme("view-list-details"), "Slots")
+        opts = (ctx.store.options or {}).get("slots") or {}
+        for s in ctx.store.slots():
+            sub = slots.addMenu("%s: %s" % (s["slot"], s.get("selected") or "none"))
+            for mid in (opts.get(s["slot"]) or {}).get("menu") or []:
+                a = sub.addAction(mid, lambda sl=s["slot"], i=mid: ctx.run(
+                    ["models", "select", "--set", "%s=%s" % (sl, i)], "Select %s for %s" % (i, sl)))
+                a.setCheckable(True)
+                a.setChecked(mid == s.get("selected"))
+            if svc.get("active") and s.get("status") == "downloaded" and not s.get("empty"):
+                sub.addSeparator()
+                sub.addAction("Load now", lambda sl=s["slot"]: ctx.run(["load", sl], "Load %s" % sl, queued=False))
+        m.addSeparator()
+        for pid, label in (("activity", "Activity"), ("telemetry", "Telemetry"), ("logs", "Logs"),
+                           ("config", "Settings")):
+            m.addAction(label, lambda p=pid: ctx.go(p))
+        m.addSeparator()
+        m.addAction(QIcon.fromTheme("application-exit"), "Quit halo GUI", ctx.quit)
+
+
+def single_instance(page):
+    """Return a server if this is the first instance; otherwise poke it and return None."""
+    # One window per halo setup: a second launch against the same config
+    # brings it forward, one against a different config (a test sandbox,
+    # another XDG_CONFIG_HOME) gets its own.
+    import hashlib
+    tag = hashlib.sha1(paths.config_dir().encode()).hexdigest()[:8]
+    name = "halo-gui-%d-%s" % (os.getuid(), tag)
+    sock = QLocalSocket()
+    sock.connectToServer(name)
+    if sock.waitForConnected(300):
+        sock.write(("show %s\n" % (page or "")).encode())
+        sock.waitForBytesWritten(300)
+        sock.disconnectFromServer()
+        return None
+    QLocalServer.removeServer(name)
+    server = QLocalServer()
+    server.listen(name)
+    return server
+
+
+def desktop_entry_installed():
+    dirs = [os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")]
+    dirs += (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+    return any(os.path.isfile(os.path.join(d, "applications", "halo.desktop")) for d in dirs if d)
+
+
+def install_excepthook():
+    """Report errors in slots instead of letting PyQt6 abort the process."""
+    import traceback
+
+    shown = []
+
+    def hook(kind, value, tb):
+        text = "".join(traceback.format_exception(kind, value, tb))
+        sys.stderr.write(text)
+        app = QApplication.instance()
+        if app and not shown:
+            shown.append(True)
+            box = QMessageBox(QMessageBox.Icon.Critical, "halo GUI error",
+                              "Something went wrong in the halo GUI. halo itself is unaffected.")
+            box.setDetailedText(text)
+            box.exec()
+            shown.clear()
+
+    sys.excepthook = hook
+
+
+def main(args):
+    install_excepthook()
+    QApplication.setApplicationName("halo")
+    # Claim the desktop entry only when it exists: on Plasma, Qt registers the
+    # name with the desktop portal, which rejects an app ID it cannot find
+    # ("App info not found for 'halo'"). halo gui --install-desktop adds it.
+    if desktop_entry_installed():
+        QApplication.setDesktopFileName("halo")
+    app = QApplication(sys.argv[:1])
+    app.setWindowIcon(app_icon())
+    app.setQuitOnLastWindowClosed(False)
+
+    server = single_instance(args.page)
+    if server is None:
+        return 0
+
+    cli = HaloCli(app)
+    store = StateStore(cli)
+    router = Router(store)
+    telemetry = Telemetry()
+    ctx = Ctx(cli, store, router, telemetry)
+    tray = Tray(ctx)
+    window = MainWindow(ctx, tray)
+
+    def on_connection():
+        conn = server.nextPendingConnection()
+        conn.waitForReadyRead(300)
+        msg = bytes(conn.readAll()).decode().split()
+        page = msg[1] if len(msg) > 1 else None
+        from .cli import debug
+        debug("second launch asked for", page or "the window")
+        if page:
+            window.show_page(page)
+        else:
+            window.bring_up()
+
+    server.newConnection.connect(on_connection)
+    # Anything still running when Qt quits for another reason (session end)
+    # is stopped cleanly rather than SIGKILLed when the objects go away.
+    app.aboutToQuit.connect(cli.shutdown)
+    store.refresh_all()
+    if args.tray and tray.available:
+        window.update_intervals()
+    else:
+        window.show()
+        if args.page:
+            window.show_page(args.page)
+    return app.exec()

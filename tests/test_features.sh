@@ -1,0 +1,644 @@
+#!/usr/bin/env bash
+# halo 2.0 features: speculative decoding, per-model flags, slot kinds
+# (embedding, rerank, speech, image), the memory plan, API keys and exposure
+# (including a router on a non-loopback address), export with destinations
+# and --write, profiles and their import checks, MCP, update --check and
+# --rollback (with stub builds; test_e2e_rollback.sh does real ones).
+#
+#   bash tests/test_features.sh
+#
+# No network and nothing outside a sandbox. When llama-swap is installed, the
+# generated router configs are also checked with `llama-swap -validate`.
+set -uo pipefail
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+SWAP_BIN="${SWAP_BIN:-$HOME/.local/share/halo/bin/llama-swap}"
+SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
+CODER_ONLY=$'SLOT_coder="qwen3-coder-next"\nSLOT_fast="none-fast"\nSLOT_reason="none"'
+cfg() { cat "$sb/cfg/halo/llama-swap.yaml"; }
+# jqe <filter> <json>: passes when the filter is truthy for that JSON
+jqe() { jq -e "$1" >/dev/null 2>&1 <<<"$2"; }
+has() { grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
+validate() {
+  [ -x "$SWAP_BIN" ] || return 0
+  env HALO_KEY_test=sk-x HALO_KEY_second=sk-y "$SWAP_BIN" -validate --config "$sb/cfg/halo/llama-swap.yaml" >/dev/null 2>&1
+}
+golden() {
+  local name="$1" out
+  out=$(sed "s#$sb#SB#g" "$sb/cfg/halo/llama-swap.yaml")
+  if [ "${UPDATE:-0}" = "1" ]; then printf '%s\n' "$out" >"$here/golden/$name.yaml"; echo "  UPDATED $name"; return; fi
+  if diff -u "$here/golden/$name.yaml" <(printf '%s\n' "$out") >"$sb/diff"; then
+    echo "  PASS  golden $name"; pass=$(( pass + 1 ))
+  else
+    echo "  FAIL  golden $name"; sed 's/^/        /' "$sb/diff"; fail=$(( fail + 1 ))
+  fi
+}
+
+echo "Speculative decoding"
+stage "$CODER_ONLY" coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf
+resolve qwen3-coder-next c.gguf
+resolve qwen3-0.6b-draft Qwen3-0.6B-Q8_0.gguf
+run _regen
+check "default has no spec flags for a non-MTP model" bash -c "! grep -q -- '--spec-type' '$sb/cfg/halo/llama-swap.yaml'"
+check "the draft file is not served as the model" bash -c "grep -q \"models/coder/c.gguf\" '$sb/cfg/halo/llama-swap.yaml'"
+out=$(run models spec coder draft:qwen3-0.6b-draft --json)
+check "spec streams" jqe 'select(.ev == "done" and .rc == 0)' "$out"
+expect "spec saved" "$(grep -c '^SPEC_coder="draft:qwen3-0.6b-draft"$' "$sb/cfg/halo/slots.conf")" "1"
+check "draft model on the command line" has "--spec-draft-model '$sb/data/halo/models/coder/draft/Qwen3-0.6B-Q8_0.gguf'"
+check "draft offloaded" has "--spec-draft-ngl 99"
+check "draft config validates" validate
+golden spec-draft
+run models spec coder ngram-mod >/dev/null
+check "ngram mode" has "--spec-type ngram-mod"
+golden spec-ngram
+run models spec coder none >/dev/null
+check "none removes spec flags" bash -c "! grep -q -- '--spec-type' '$sb/cfg/halo/llama-swap.yaml'"
+run models spec coder bogus >/dev/null; rc=$?
+expect "unknown mode exits 2" "$rc" "2"
+run models spec coder draft:no-such-model >/dev/null; rc=$?
+expect "unknown draft exits 2" "$rc" "2"
+run models spec coder auto >/dev/null
+expect "auto drops the line" "$(grep -c '^SPEC_coder' "$sb/cfg/halo/slots.conf")" "0"
+stage "$SHARED" coder/q.gguf
+run models spec fast none >/dev/null
+check "a shared process takes the first explicit choice" bash -c "! grep -q -- '--spec-type' '$sb/cfg/halo/llama-swap.yaml'"
+out=$(run models spec --json)
+expect "spec lists every slot" "$(jq '.slots | length' <<<"$out")" "3"
+
+echo "Clean keeps draft models"
+stage "$CODER_ONLY" coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf
+for f in coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf; do printf x >"$sb/data/halo/models/$f"; done
+resolve qwen3-coder-next c.gguf
+resolve qwen3-0.6b-draft Qwen3-0.6B-Q8_0.gguf
+printf 'SPEC_coder="draft:qwen3-0.6b-draft"\n' >>"$sb/cfg/halo/slots.conf"
+out=$(run models clean --dry-run --json)
+expect "only the stale file is doomed" "$(jq -r '[.doomed[].path] | join(",")' <<<"$out")" "coder/old.gguf"
+
+echo "Per-model server flags"
+stage "$SHARED" coder/q.gguf
+run models flags qwen3.6-35b --set ctx=32768 --set cache_type_k=q8_0 --set cache_type_v=q8_0 \
+  --set parallel=2 --set "extra=--top-k 20 --no-warmup" >/dev/null
+check "ctx override" has "--ctx-size 32768"
+check "cache type override" has "--cache-type-k q8_0"
+check "parallel override" has "--parallel 2"
+check "extra flags" has "--top-k 20 --no-warmup"
+check "overrides config validates" validate
+golden overrides
+out=$(run models flags qwen3.6-35b --json)
+expect "flags shows the overrides" "$(jq -r '.overrides.ctx' <<<"$out")" "32768"
+for bad in "ctx=100" "cache_type_k=q3" "parallel=0" "nope=1" "extra=--x; rm -rf /" "extra=\$(id)" "extra=-x"; do
+  run models flags qwen3.6-35b --set "$bad" >/dev/null; rc=$?
+  expect "rejects $bad" "$rc" "2"
+done
+cp "$sb/cfg/halo/models.user.json" "$sb/before"
+run models flags qwen3.6-35b --unset ctx --unset cache_type_k --unset cache_type_v --unset parallel --unset extra >/dev/null
+check "unset all removes the entry" bash -c "! jq -e '.overrides[\"qwen3.6-35b\"]' '$sb/cfg/halo/models.user.json' >/dev/null"
+check "defaults are back" has "--ctx-size 131072"
+# A hand-edited override that breaks the rules is ignored, not passed on.
+jq '.overrides["qwen3.6-35b"] = {extra: "--a; touch /tmp/pwned", ctx: "x"}' "$sb/cfg/halo/models.user.json" >"$sb/u" && mv "$sb/u" "$sb/cfg/halo/models.user.json"
+run _regen
+check "invalid hand edits never reach the command" bash -c "! grep -q 'pwned' '$sb/cfg/halo/llama-swap.yaml'"
+
+echo "HALO_METRICS"
+stage "$SHARED" coder/q.gguf
+run config --set HALO_METRICS=1 >/dev/null
+golden metrics-on
+
+echo "Slot kinds"
+stage "$SHARED" coder/q.gguf embed/nomic-embed-text-v1.5.Q8_0.gguf rr/bge.gguf ears/ggml-base.en.bin
+run slots add embed --kind embedding >/dev/null
+run slots add rr --kind rerank --purpose "rerank search results" >/dev/null
+run slots add ears --kind stt >/dev/null
+out=$(run slots --json)
+expect "three new slots" "$(jq '[.slots[] | select(.user)] | length' <<<"$out")" "3"
+expect "kind recorded" "$(jq -r '.slots[] | select(.name == "rr") | .kind' <<<"$out")" "rerank"
+run slots add coder >/dev/null; rc=$?
+expect "existing name refused" "$rc" "2"
+run slots add Bad-Name >/dev/null; rc=$?
+expect "bad name refused" "$rc" "2"
+resolve nomic-embed-1.5 nomic-embed-text-v1.5.Q8_0.gguf
+resolve bge-reranker-v2-m3 bge.gguf
+run models select --set embed=nomic-embed-1.5 --set rr=bge-reranker-v2-m3 --set ears=whisper-base-en >/dev/null
+out=$(run models refresh ears --json)
+check "catalog-listed files resolve without the Hub" jqe 'select(.ev == "ok") | select(.msg | test("fixed files"))' "$out"
+run _regen
+check "embedding flag" has "--embeddings"
+check "rerank flag" has "--rerank"
+check "whisper server for stt" has "whisper-server"
+check "stt path is the .bin" has "models/ears/ggml-base.en.bin"
+check "aux group" has "  aux:"
+check "kinds config validates" validate
+golden aux-kinds
+out=$(run models list --json)
+expect "list reports kinds" "$(jq -r '.slots[] | select(.slot == "embed") | .kind' <<<"$out")" "embedding"
+run slots rm coder --yes >/dev/null; rc=$?
+expect "built-in slot cannot be removed" "$rc" "1"
+run slots rm rr --yes >/dev/null
+check "removed slot leaves slots.conf" bash -c "! grep -q SLOT_rr '$sb/cfg/halo/slots.conf'"
+check "and the router config" bash -c "! grep -q -- '--rerank' '$sb/cfg/halo/llama-swap.yaml'"
+
+echo "Image slots"
+stage "$SHARED" coder/q.gguf paint/sd_turbo-f16-q8_0.gguf
+run slots add paint --kind image >/dev/null
+expect "image slots go in aux" "$(run slots --json | jq -r '.slots[] | select(.name == "paint") | .group')" "aux"
+run models select paint sd-turbo >/dev/null
+out=$(run models refresh paint --json)
+check "image model resolves from the catalog" jqe 'select(.ev == "ok") | .msg | test("fixed files")' "$out"
+run _regen
+check "sd-server serves it" has "/bin/sd-server"
+check "turbo defaults from the catalog" has "--steps 4 --cfg-scale 1.0"
+check "image config validates" validate
+golden image-kind
+out=$(run models list --json)
+expect "a missing sd-server is reported" "$(jq -r '.slots[] | select(.slot == "paint") | .server_missing' <<<"$out")" "sd-server"
+out=$(run models list)
+check "models list says what it needs" grep -q "needs sd-server" <<<"$out"
+check "and how to build it" grep -q "halo setup --sd-only" <<<"$out"
+out=$(run doctor --json)
+check "doctor flags it" jqe 'select(.ev == "bad") | .msg | test("sd-server is not built")' "$out"
+mkdir -p "$sb/data/halo/bin" && printf '#!/bin/sh\n' >"$sb/data/halo/bin/sd-server" && chmod +x "$sb/data/halo/bin/sd-server"
+expect "built: nothing missing" "$(run models list --json | jq -r '.slots[] | select(.slot == "paint") | .server_missing')" "null"
+rm -f "$sb/data/halo/bin/sd-server"
+out=$(run export crush --json | jq -r .content)
+expect "crush skips image slots" "$(jq -r '[.providers.halo.models[].id] | join(",")' <<<"$out")" "coder,fast,reason"
+out=$(run export continue --json | jq -r .content)
+check "continue skips image slots" bash -c "! grep -q 'model: paint' <<<'$out'"
+jq '(.models[] | select(.id == "sd-turbo") | .args) = "--steps 4; rm -rf /"' "$sb/cfg/halo/models.json" >"$sb/m" && mv "$sb/m" "$sb/cfg/halo/models.json"
+run _regen
+check "unsafe catalog args never reach the command" bash -c "! grep -q 'rm -rf' '$sb/cfg/halo/llama-swap.yaml'"
+
+echo "Memory plan"
+stage "$SHARED" coder/q.gguf
+python3 - "$sb/data/halo/models/coder/q.gguf" <<'PY'
+# A minimal GGUF header: a hybrid model with 40 layers, KV every 4th.
+import struct, sys
+def s(x): b = x.encode(); return struct.pack("<Q", len(b)) + b
+kv = [("general.architecture", 8, s("qwen35moe")), ("qwen35moe.block_count", 4, struct.pack("<I", 40)),
+      ("qwen35moe.attention.head_count", 4, struct.pack("<I", 16)),
+      ("qwen35moe.attention.head_count_kv", 4, struct.pack("<I", 2)),
+      ("qwen35moe.attention.key_length", 4, struct.pack("<I", 256)),
+      ("qwen35moe.attention.value_length", 4, struct.pack("<I", 256)),
+      ("qwen35moe.full_attention_interval", 4, struct.pack("<I", 4)),
+      ("tokenizer.ggml.tokens", 9, struct.pack("<IQ", 8, 2) + s("a") + s("bb"))]
+out = b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv))
+for k, t, v in kv:
+    out += s(k) + struct.pack("<I", t) + v
+open(sys.argv[1], "wb").write(out)
+PY
+info=$("$repo/halo-resolve" ggufinfo "$sb/data/halo/models/coder/q.gguf")
+expect "ggufinfo kv layers" "$(jq .kv_layers <<<"$info")" "10"
+expect "ggufinfo skips arrays" "$(jq -r .arch <<<"$info")" "qwen35moe"
+resolve qwen3.6-35b q.gguf
+out=$(run plan --json)
+# 10 layers x 2 heads x 131072 ctx x (256 + 256) x 2 bytes. The shared process
+# takes the largest context its slots ask for, and sits in the fast group.
+expect "plan KV estimate" "$(jq '.keys[0].kv' <<<"$out")" "$(( 10 * 2 * 131072 * 512 * 2 ))"
+expect "plan takes the largest context of a shared process" "$(jq '.keys[0].ctx' <<<"$out")" "131072"
+expect "plan puts a process serving fast in the fast group" "$(jq -r '.keys[0].group' <<<"$out")" "fast"
+expect "plan fits" "$(jq '.fits' <<<"$out")" "true"
+out=$(run plan --ctx 262144 --json)
+expect "plan --ctx" "$(jq '.keys[0].ctx' <<<"$out")" "262144"
+out=$(HALO_TEST_ENV="HALO_GTT_GIB=1" run plan --json)
+expect "plan reports a misfit" "$(HALO_TEST_ENV= jq '.fits' <<<"$out")" "false"
+
+echo "API keys and exposure"
+stage "$SHARED" coder/q.gguf
+run expose lan >/dev/null; rc=$?
+expect "lan without a key is refused" "$rc" "1"
+run config --set HALO_LISTEN=0.0.0.0 >/dev/null; rc=$?
+expect "and through config --set too" "$rc" "2"
+out=$(run apikey new test --json)
+key=$(jq -r 'select(.ev == "key") | .key' <<<"$out")
+check "key generated" bash -c "[[ '$key' =~ ^sk-[A-Za-z0-9]{40,}$ ]]"
+expect "key file is private" "$(stat -c %a "$sb/cfg/halo/apikeys.env")" "600"
+check "router config uses an env macro" has '${env.HALO_KEY_test}'
+check "the key itself is not in the router config" bash -c "! grep -qF '$key' '$sb/cfg/halo/llama-swap.yaml'"
+check "unit loads the key file" grep -q "EnvironmentFile=-$sb/cfg/halo/apikeys.env" "$sb/cfg/systemd/user/halo-swap.service"
+check "api key config validates" validate
+golden apikeys
+expect "show prints it" "$(run apikey show test)" "$key"
+run apikey new test >/dev/null; rc=$?
+expect "duplicate name refused" "$rc" "2"
+run expose lan >/dev/null
+check "lan listen in the unit" grep -q -- "--listen 0.0.0.0:18999" "$sb/cfg/systemd/user/halo-swap.service"
+out=$(run status --json)
+expect "status reports auth" "$(jq -r '.service.auth' <<<"$out")" "true"
+run apikey revoke test --yes >/dev/null; rc=$?
+expect "the last key cannot go while exposed" "$rc" "1"
+run apikey new second >/dev/null
+run apikey revoke test --yes >/dev/null
+expect "revoked" "$(run apikey list --json | jq -r '.keys | join(",")')" "second"
+run expose local >/dev/null
+check "back to loopback" grep -q -- "--listen 127.0.0.1:18999" "$sb/cfg/systemd/user/halo-swap.service"
+run expose tailscale >/dev/null; rc=$?
+check "tailscale needs tailscale0" bash -c "[ $rc -ne 0 ] || ip -4 addr show tailscale0 >/dev/null 2>&1"
+
+echo "Export"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+for t in crush opencode mcp; do
+  out=$(run export "$t" --json | jq -r .content)
+  check "export $t is valid JSON" jqe . "$out"
+done
+for t in aider continue litellm; do
+  run export "$t" --json | jq -r .content >"$sb/out.yaml"
+  check "export $t is valid YAML" python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" "$sb/out.yaml"
+done
+out=$(run export opencode --json | jq -r .content)
+expect "opencode uses the slots" "$(jq -r '.provider.halo.models | keys | join(",")' <<<"$out")" "coder,fast,reason"
+expect "opencode small model shares the process" "$(jq -r '.small_model' <<<"$out")" "halo/fast"
+out=$(run export aider --json | jq -r .content)
+check "aider points at the endpoint" grep -q "openai-api-base: http://127.0.0.1:18999/v1" <<<"$out"
+run apikey new test >/dev/null
+out=$(run export env --json)
+check "export carries the key" jqe '.content | test("OPENAI_API_KEY=sk-")' "$out"
+check "and warns about it" jqe '.hint | test("API key")' "$out"
+run export nope >/dev/null; rc=$?
+expect "unknown target exits 2" "$rc" "2"
+
+echo "Export: where it goes, and --write"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+H="$sb/home"
+out=$(run export crush --json)
+expect "crush goes in ~/.config/crush/crush.json" "$(jq -r .file <<<"$out")" "~/.config/crush/crush.json"
+expect "with the absolute path" "$(jq -r .path <<<"$out")" "$H/.config/crush/crush.json"
+expect "not there yet" "$(jq -r .exists <<<"$out")" "false"
+check "steps explain it" jqe '.steps | length >= 2' "$out"
+expect "apply says what it does" "$(jq -r .apply <<<"$out")" "Create ~/.config/crush/crush.json"
+for t in crush opencode aider continue openwebui litellm env fish mcp; do
+  out=$(run export "$t" --json)
+  check "export $t has steps and a destination" jqe '(.steps | length > 0) and (.file != null or .command != null)' "$out"
+done
+run export crush --write >/dev/null; rc=$?
+expect "--write needs --yes without a terminal" "$rc" "3"
+check "and writes nothing" test ! -e "$H/.config/crush/crush.json"
+mkdir -p "$H/.config/crush"
+printf '{"options":{"debug":true},"providers":{"other":{"name":"Other"}},"models":{"large":{"model":"x","provider":"other"}}}\n' \
+  >"$H/.config/crush/crush.json"
+expect "apply now merges" "$(run export crush --json | jq -r .apply)" "Add halo to ~/.config/crush/crush.json (backed up first)"
+run export crush --write --yes >/dev/null; rc=$?
+expect "crush merge" "$rc" "0"
+f="$H/.config/crush/crush.json"
+check "your settings are kept" jqe '.options.debug == true and .providers.other.name == "Other"' "$(cat "$f")"
+check "halo is added" jqe '.providers.halo.base_url == "http://127.0.0.1:18999/v1"' "$(cat "$f")"
+check "and is the large model" jqe '.models.large.provider == "halo"' "$(cat "$f")"
+check "a backup was kept" bash -c "ls '$H/.config/crush/' | grep -q 'crush.json.halo-backup-'"
+mkdir -p "$H/.config/opencode"
+printf '{"model":"anthropic/claude","theme":"dark"}\n' >"$H/.config/opencode/opencode.json"
+run export opencode --write --yes >/dev/null
+f="$H/.config/opencode/opencode.json"
+check "opencode keeps your default model" jqe '.model == "anthropic/claude" and .theme == "dark"' "$(cat "$f")"
+check "and gains the halo provider" jqe '.provider.halo.models | has("coder")' "$(cat "$f")"
+run export aider --write --yes >/dev/null
+check "aider config created" grep -q "openai-api-base: http://127.0.0.1:18999/v1" "$H/.aider.conf.yml"
+printf 'model: mine\n' >"$H/.aider.conf.yml"
+run export aider --write --yes >/dev/null; rc=$?
+expect "an existing aider config is never rewritten" "$rc" "2"
+expect "and is untouched" "$(cat "$H/.aider.conf.yml")" "model: mine"
+check "apply is not offered for it" jqe '.apply == null' "$(run export aider --json)"
+run export fish --write --yes >/dev/null
+check "fish conf.d file" grep -q "set -gx OPENAI_BASE_URL http://127.0.0.1:18999/v1" "$H/.config/fish/conf.d/halo.fish"
+run apikey new test >/dev/null
+run export fish --write --yes >/dev/null
+check "rewritten with the key" grep -q "set -gx OPENAI_API_KEY sk-" "$H/.config/fish/conf.d/halo.fish"
+expect "a file with a key is private" "$(stat -c %a "$H/.config/fish/conf.d/halo.fish")" "600"
+run export env --write --yes >/dev/null
+check "env file in halo's config" grep -q "^export OPENAI_API_KEY=sk-" "$sb/cfg/halo/client.env"
+mkdir -p "$sb/claudebin"
+printf '#!/bin/sh\necho "$@" >"%s/claude-args"\n' "$sb" >"$sb/claudebin/claude"
+chmod +x "$sb/claudebin/claude"
+TEST_PATH="$sb/claudebin:$PATH" run export mcp --write --yes >/dev/null
+check "mcp apply runs claude mcp add" grep -q "^mcp add --scope user halo -- .*halo mcp$" "$sb/claude-args"
+# A PATH with no claude on it, whether or not this machine has Claude Code.
+no_claude=$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -x "$d/claude" ] || printf '%s:' "$d"; done)
+TEST_PATH="${no_claude%:}" run export mcp --write --yes >/dev/null; rc=$?
+expect "without claude installed it says so" "$rc" "1"
+
+echo "Profiles"
+stage "$SHARED" coder/q.gguf
+run config --set HALO_CTX_HEAVY=65536 >/dev/null
+run profile save small --note "64K context" >/dev/null
+run config --set HALO_CTX_HEAVY=262144 >/dev/null
+out=$(run profile show small --json)
+check "diff sees the change" jqe '.changes' "$out"
+run profile load small >/dev/null; rc=$?
+expect "load needs --yes without a terminal" "$rc" "3"
+run profile load small --yes >/dev/null
+expect "load restores settings" "$(grep -c '^HALO_CTX_HEAVY=65536$' "$sb/cfg/halo/config.env")" "1"
+check "and regenerates" has "--ctx-size 65536"
+out=$(run profile list --json)
+check "an autosave was made first" jqe '[.profiles[].name] | any(startswith("autosave-"))' "$out"
+expect "note kept" "$(jq -r '.profiles[] | select(.name == "small") | .note' <<<"$out")" "64K context"
+run profile export small "$sb/small.tgz" >/dev/null
+run profile import "$sb/small.tgz" copy >/dev/null
+check "import round-trips" test -f "$sb/cfg/halo/profiles/copy/config.env"
+mkdir -p "$sb/evil/x"; printf 'HALO_PORT=$(touch %s/pwned)\n' "$sb" >"$sb/evil/x/config.env"
+tar -czf "$sb/evil.tgz" -C "$sb/evil" x
+run profile import "$sb/evil.tgz" >/dev/null; rc=$?
+expect "import rejects code in config.env" "$rc" "1"
+run profile list >/dev/null
+check "and nothing ran" test ! -e "$sb/pwned"
+mkdir -p "$sb/evil2/y"; printf 'x\n' >"$sb/evil2/y/notes.sh"
+tar -czf "$sb/evil2.tgz" -C "$sb/evil2" y
+run profile import "$sb/evil2.tgz" >/dev/null; rc=$?
+expect "import rejects unexpected files" "$rc" "1"
+run profile rm copy --yes >/dev/null
+check "rm" test ! -e "$sb/cfg/halo/profiles/copy"
+run profile save "../x" >/dev/null; rc=$?
+expect "bad profile name" "$rc" "2"
+
+echo "MCP"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+mcp() {
+  env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" HALO_GTT_GIB=112 \
+    HALO_PORT=18999 bash "$halo" mcp "$@" 2>/dev/null
+}
+req='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_slots","arguments":{}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"stop_router","arguments":{}}}
+{"jsonrpc":"2.0","id":5,"method":"nope"}
+not json'
+out=$(printf '%s\n' "$req" | mcp)
+expect "one reply per request" "$(wc -l <<<"$out")" "6"
+expect "initialize" "$(jq -r 'select(.id == 1) | .result.serverInfo.name' <<<"$out")" "halo"
+check "read-only tools listed" jqe 'select(.id == 2) | .result.tools | map(.name) | index("ask_slot")' "$out"
+expect "mutating tools hidden" "$(jq -r 'select(.id == 2) | .result.tools | map(.name) | index("stop_router")' <<<"$out")" "null"
+expect "tool call works" "$(jq -r 'select(.id == 3) | .result.content[0].text | fromjson | .slots | length' <<<"$out")" "3"
+expect "hidden tool refused" "$(jq -r 'select(.id == 4) | .error.code' <<<"$out")" "-32602"
+expect "unknown method" "$(jq -r 'select(.id == 5) | .error.code' <<<"$out")" "-32601"
+expect "bad JSON" "$(jq -r 'select(.id == null) | .error.code' <<<"$out")" "-32700"
+out=$(printf '%s\n' 'null' '5' '{"jsonrpc":"2.0","id":7,"method":"ping"}' | mcp)
+expect "non-object JSON is an invalid request" "$(head -n1 <<<"$out" | jq -r .error.code)" "-32600"
+expect "and the server keeps going" "$(jq -r 'select(.id == 7) | .result | type' <<<"$out")" "object"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}' | mcp)
+expect "an unsupported protocol version gets ours" "$(jq -r .result.protocolVersion <<<"$out")" "2025-06-18"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask_slot","arguments":{"slot":"coder","prompt":"x","max_tokens":"lots"}}}' | mcp)
+expect "a bad argument is a tool error" "$(jq -r .result.isError <<<"$out")" "true"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"unload","arguments":{"slot":"--yes"}}}' | mcp --allow-mutations)
+expect "a flag cannot be smuggled in as a slot" "$(jq -r .result.isError <<<"$out")" "true"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":5,"result":{}}' '{"jsonrpc":"2.0","id":6,"method":"ping"}' | mcp)
+expect "a client's reply is not answered" "$(jq -s 'map(.id) | join(",")' <<<"$out")" '"6"'
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | mcp --allow-mutations)
+check "--allow-mutations lists them" jqe '.result.tools | map(.name) | index("stop_router")' "$out"
+
+echo "Review fixes"
+# A fake router: GET /running and a non-streamed chat answer, on any address.
+cat >"$sb/fake_router.py" <<'PY'
+import http.server, json, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send(self, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self): self.send({"running": [{"model": "coder", "state": "ready"}]})
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send({"model": "coder", "choices": [{"message": {"content": "pong"}, "finish_reason": "stop"}],
+                   "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
+http.server.HTTPServer((sys.argv[1], int(sys.argv[2])), H).serve_forever()
+PY
+fport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+
+# expose tailscale: halo must talk to the router where it listens. Any 127.x
+# address works locally, so a stub `ip` reports 127.0.0.2 for tailscale0.
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+mkdir -p "$sb/tsbin"
+printf '#!/bin/sh\necho "5: tailscale0    inet 127.0.0.2/32 scope global tailscale0"\n' >"$sb/tsbin/ip"
+chmod +x "$sb/tsbin/ip"
+run apikey new ts >/dev/null
+TEST_PATH="$sb/tsbin:$PATH" run expose tailscale >/dev/null; rc=$?
+expect "expose tailscale" "$rc" "0"
+check "unit listens on the tailscale address" grep -q -- "--listen 127.0.0.2:18999" "$sb/cfg/systemd/user/halo-swap.service"
+python3 "$sb/fake_router.py" 127.0.0.2 18999 & fake_pid=$!
+sleep 0.5
+out=$(run status --json)
+expect "status reaches a router on the tailscale address" "$(jq -r '.running.running[0].model' <<<"$out")" "coder"
+out=$(run ask coder "ping" 2>/dev/null); rc=$?
+expect "ask reaches it too" "$out" "pong"
+expect "ask exits 0 when stderr is not a terminal" "$rc" "0"
+expect "the guard connects there" \
+  "$(env XDG_CONFIG_HOME="$sb/cfg" python3 -c "import importlib.machinery as m, importlib.util as u
+l=m.SourceFileLoader('hm','$repo/halo-metrics'); s=u.spec_from_loader('hm',l); h=u.module_from_spec(s); l.exec_module(h)
+print(h.router_host())")" "127.0.0.2"
+kill "$fake_pid"; wait "$fake_pid" 2>/dev/null
+run expose local >/dev/null
+
+# bench refuses a loaded model whether or not systemd started the router.
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+cat >"$sb/loaded_router.py" <<'PY'
+import http.server, json, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        b = json.dumps({"running": [{"model": "qwen3.6-35b", "state": "ready"}]}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+python3 "$sb/loaded_router.py" 18999 & lr_pid=$!
+sleep 0.5
+out=$(run bench coder); rc=$?
+expect "bench refuses a model the router has loaded" "$rc" "1"
+check "and says to unload it" grep -q "halo unload coder" <<<"$out"
+kill "$lr_pid"; wait "$lr_pid" 2>/dev/null
+
+# Default key names never collide.
+stage "$SHARED"
+run apikey new >/dev/null; run apikey new >/dev/null
+run apikey revoke key1 --yes >/dev/null
+run apikey new >/dev/null; rc=$?
+expect "a new default key name after a revoke" "$rc" "0"
+expect "keys" "$(run apikey list --json | jq -r '.keys | join(",")')" "key2,key3"
+
+# Crush gets chat models only.
+stage "$SHARED" coder/q.gguf embed/e.gguf
+resolve qwen3.6-35b q.gguf
+resolve nomic-embed-1.5 e.gguf
+run slots add embed --kind embedding >/dev/null
+run models select embed nomic-embed-1.5 >/dev/null
+out=$(run export crush --json | jq -r .content)
+expect "crush lists no embedding slot" "$(jq -r '[.providers.halo.models[].id] | join(",")' <<<"$out")" "coder,fast,reason"
+
+# Profiles may only set halo settings.
+stage "$SHARED"
+for bad in 'MODEL_DIR=/home' 'PATH=/tmp' 'RESOLVER=/tmp/x' 'HALO_NOPE=1' 'BASH_ENV=/tmp/x'; do
+  rm -rf "$sb/p"; mkdir -p "$sb/p/bad"; printf '%s\n' "$bad" >"$sb/p/bad/config.env"
+  tar -czf "$sb/bad.tgz" -C "$sb/p" bad
+  run profile import "$sb/bad.tgz" >/dev/null; rc=$?
+  expect "import refuses $bad" "$rc" "1"
+done
+rm -rf "$sb/p"; mkdir -p "$sb/p/bad"; printf 'SLOT_coder="x"\nMODEL_DIR=/home\n' >"$sb/p/bad/slots.conf"
+tar -czf "$sb/bad.tgz" -C "$sb/p" bad
+run profile import "$sb/bad.tgz" >/dev/null; rc=$?
+expect "import refuses non-slot keys in slots.conf" "$rc" "1"
+rm -rf "$sb/p"; mkdir -p "$sb/p/good"
+printf 'HALO_CTX_HEAVY=65536\nHALO_QUANT_coder=Q6_K\nHALO_CTX_SIZES="32768 65536"\n' >"$sb/p/good/config.env"
+printf 'SLOT_coder="qwen3.6-35b"\nSPEC_coder="ngram-mod"\n' >"$sb/p/good/slots.conf"
+tar -czf "$sb/good.tgz" -C "$sb/p" good
+run profile import "$sb/good.tgz" >/dev/null; rc=$?
+expect "a profile of real settings imports" "$rc" "0"
+check "and is listed" jqe '.profiles | map(.name) | index("good")' "$(run profile list --json)"
+printf 'MODEL_DIR=/home\n' >>"$sb/cfg/halo/profiles/good/config.env"
+run profile load good --yes >/dev/null; rc=$?
+expect "a hand-edited profile is refused at load" "$rc" "1"
+check "and nothing was loaded" bash -c "! grep -q MODEL_DIR '$sb/cfg/halo/config.env' 2>/dev/null"
+run profile save same >/dev/null
+out=$(run profile load same); rc=$?
+expect "loading an identical profile needs no confirmation" "$rc" "0"
+check "and says it already matches" grep -q "already matches" <<<"$out"
+expect "no autosave for a no-op" "$(run profile list --json | jq '[.profiles[] | select(.name | startswith("autosave-"))] | length')" "0"
+
+echo "Code review fixes"
+# Unsafe model ids never reach slots.conf, which bash sources on every run.
+stage "$SHARED"
+run models add coder unsloth/Qwen3-0.6B-GGUF '$(touch PWNED)' >/dev/null; rc=$?
+expect "models add refuses an unsafe id" "$rc" "2"
+rm -rf "$sb/p"; mkdir -p "$sb/p/evilcat"
+printf '{"models":[{"id":"$(touch %s/PWNED2)","slot":"reason"}],"slots":{"reason":{"default":"$(id)"}}}\n' "$sb" \
+  >"$sb/p/evilcat/models.user.json"
+tar -czf "$sb/evilcat.tgz" -C "$sb/p" evilcat
+run profile import "$sb/evilcat.tgz" >/dev/null; rc=$?
+expect "import refuses unsafe ids in models.user.json" "$rc" "1"
+printf 'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\n' >"$sb/cfg/halo/slots.conf"   # reason falls back to its default
+printf '{"models":[],"slots":{"reason":{"purpose":"x","default":"$(touch %s/PWNED3)"}}}\n' "$sb" >"$sb/cfg/halo/models.user.json"
+run models select fast none-fast >/dev/null; rc=$?
+expect "a hand-edited unsafe default is refused when saving" "$rc" "1"
+run version >/dev/null
+check "and nothing ran" bash -c "! ls '$sb'/PWNED* '$sb'/home/PWNED* 2>/dev/null"
+rm -f "$sb/cfg/halo/models.user.json"
+# apikey show checks the name before using it.
+run apikey show "x=//;w $sb/SEDWROTE" >/dev/null; rc=$?
+expect "apikey show refuses a strange name" "$rc" "2"
+check "and wrote nothing" test ! -e "$sb/SEDWROTE"
+# Leading zeros would be read as octal.
+for bad in HALO_GTT_GIB=096 HALO_PORT=08080 HALO_CTX_HEAVY=065536; do
+  run config --set "$bad" >/dev/null; rc=$?
+  expect "rejects $bad" "$rc" "2"
+done
+# The command line wins over config.env.
+run config --set HALO_QUANT_BUDGET_GIB=40 >/dev/null
+out=$(HALO_TEST_ENV="HALO_QUANT_BUDGET_GIB=20" run config --show --json)
+expect "an environment value wins" "$(jq '.quant_budget_gib' <<<"$out")" "20"
+expect "and is reported as env" "$(jq -r '.settings[] | select(.key == "HALO_QUANT_BUDGET_GIB") | .source' <<<"$out")" "env"
+run config --unset HALO_QUANT_BUDGET_GIB >/dev/null
+# Options that need a value say so.
+for cmd in "logs -n" "ask coder --max-tokens" "models flags qwen3.6-35b --set" "slots add foo --kind" "history --since"; do
+  # shellcheck disable=SC2086
+  run $cmd >/dev/null; rc=$?
+  expect "'$cmd' is a usage error" "$rc" "2"
+done
+# A slot whose model is not downloaded is not served another model's file.
+stage $'SLOT_coder="nemotron-3.5-lightning"\nSLOT_fast="none-fast"\nSLOT_reason="none"' coder/old.gguf
+resolve nemotron-3.5-lightning nemo.gguf
+out=$(run models list --json)
+expect "not downloaded, despite a leftover" "$(jq -r '.slots[0].status' <<<"$out")" "not pulled"
+run _regen
+check "and the leftover is not served" bash -c "! grep -q old.gguf '$sb/cfg/halo/llama-swap.yaml'"
+# Shared non-chat slots get their aliases.
+stage "$SHARED" embed/e.gguf
+resolve nomic-embed-1.5 e.gguf
+run slots add embed --kind embedding >/dev/null; run slots add embed2 --kind embedding >/dev/null
+run models select --set embed=nomic-embed-1.5 --set embed2=nomic-embed-1.5 >/dev/null
+check "shared embedding slots are aliases" bash -c "grep -A20 '\"nomic-embed-1.5\":' '$sb/cfg/halo/llama-swap.yaml' | grep -q '\- \"embed2\"'"
+check "that config validates" validate
+# export continue works when the last slot is not a chat slot.
+step_out=$(run export continue --json); rc=$?
+expect "export continue with an embedding slot last" "$rc" "0"
+# Crush follows a per-model context.
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+run models flags qwen3.6-35b --set ctx=32768 >/dev/null
+expect "crush uses the per-model context" "$(run crush-config | jq '.providers.halo.models[0].context_window')" "32768"
+# models spec lists what a shared process really runs, and warns.
+out=$(run models spec fast ngram-mod --json)
+check "setting one shared slot warns about the others" jqe 'select(.ev == "warn") | .msg | test("shares one process")' "$out"
+expect "coder lists the shared process's flags" "$(run models spec --json | jq -r '.slots[] | select(.slot == "coder") | .flags')" "--spec-type ngram-mod"
+# The listing works when slots run different processes too.
+run models select reason none >/dev/null
+out=$(run models spec --json); rc=$?
+expect "models spec lists separate processes" "$rc" "0"
+expect "  every slot" "$(jq '.slots | length' <<<"$out")" "3"
+# config --edit: a deleted line goes back to its default.
+run config --set HALO_CTX_FAST=200000 >/dev/null
+mkdir -p "$sb/bin"
+printf '#!/bin/sh\nsed -i "/HALO_CTX_FAST/d" "$1"\n' >"$sb/bin/deleditor"; chmod +x "$sb/bin/deleditor"
+HALO_TEST_ENV="EDITOR=$sb/bin/deleditor" run config --edit >/dev/null
+check "config --edit: a deleted setting reverts" bash -c "! grep -q 'ctx-size 200000' '$sb/cfg/halo/llama-swap.yaml'"
+# --json: one document or pure JSON Lines, never blank lines or menus.
+out=$(run models select coder qwen3.6-35b --json)
+check "no blank lines in an event stream" bash -c "! grep -q '^\$' <<<'$out'"
+run models select coder --json >/dev/null; rc=$?
+expect "the menu refuses --json" "$rc" "2"
+run config --json >/dev/null; rc=$?
+expect "the guided config refuses --json" "$rc" "2"
+out=$(run models flags qwen3.6-35b --show --json)
+expect "flags --show is one document" "$(jq -s length <<<"$out")" "1"
+# profile show sees a file present on one side only.
+run profile save one >/dev/null
+rm -f "$sb/cfg/halo/config.env"
+check "a missing file is a difference" jqe '.changes' "$(run profile show one --json)"
+# "--" ends the global options.
+expect "a literal --yes after --" "$(run --json -- slots add yesslot --purpose --yes >/dev/null; jq -r '.slots.yesslot.purpose' "$sb/cfg/halo/models.user.json")" "--yes"
+
+# A second router's model ports.
+run config --set HALO_UPSTREAM_PORT=21000 >/dev/null
+check "startPort is written when set" grep -q '^startPort: 21000$' "$sb/cfg/halo/llama-swap.yaml"
+check "that config validates" validate
+run config --unset HALO_UPSTREAM_PORT >/dev/null
+check "and gone when unset" bash -c "! grep -q startPort '$sb/cfg/halo/llama-swap.yaml'"
+
+echo "update --check and --rollback"
+stage "$SHARED"
+src="$sb/src"; mkdir -p "$src" "$sb/fakebin"
+git -C "$src" init -q -b master && git -C "$src" config user.email t@t && git -C "$src" config user.name t
+git -C "$src" config uploadpack.allowAnySHA1InWant true
+echo a >"$src/f" && git -C "$src" add f && git -C "$src" commit -qm A
+shaA=$(git -C "$src" rev-parse HEAD)
+# Stub cmake: the "build" writes binaries that print the commit they came from.
+cat >"$sb/fakebin/cmake" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "--build" ]; then
+  sha=$(git -C "$(dirname "$2")" rev-parse HEAD)
+  mkdir -p "$2/bin"
+  for b in llama-server llama-bench; do printf '#!/bin/sh\necho %s\n' "$sha" >"$2/bin/$b"; chmod +x "$2/bin/$b"; done
+fi
+exit 0
+STUB
+chmod +x "$sb/fakebin/cmake"
+mkdir -p "$sb/rel" && printf '#!/bin/sh\necho "version: v999 (x)"\n' >"$sb/rel/llama-swap" && chmod +x "$sb/rel/llama-swap"
+tar -czf "$sb/llama-swap_999_linux_amd64.tar.gz" -C "$sb/rel" llama-swap
+printf '{"tag_name":"v999","assets":[{"browser_download_url":"file://%s"}]}' "$sb/llama-swap_999_linux_amd64.tar.gz" >"$sb/release.json"
+upd() {
+  env -i PATH="$sb/fakebin:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+    HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" \
+    HALO_LLAMA_SWAP_API="file://$sb/release.json" bash "$halo" "$@" 2>"$sb/stderr" </dev/null
+}
+upd update --json >/dev/null; rc=$?
+expect "first update builds" "$rc" "0"
+expect "binary from commit A" "$("$sb/data/halo/bin/llama-server")" "$shaA"
+echo b >"$src/f" && git -C "$src" commit -qam B
+shaB=$(git -C "$src" rev-parse HEAD)
+out=$(upd update --check --json)
+expect "check sees the new commit" "$(jq -r '.llama_cpp.update' <<<"$out")" "true"
+expect "check sees llama-swap" "$(jq -r '.llama_swap.update' <<<"$out")" "false"
+upd update >/dev/null
+expect "update builds B" "$("$sb/data/halo/bin/llama-server")" "$shaB"
+expect "A recorded for rollback" "$(cat "$sb/data/halo/last-known-good.sha")" "$shaA"
+out=$(upd update --check --json)
+expect "check offers the rollback" "$(jq -r '.llama_cpp.can_rollback' <<<"$out")" "true"
+upd update --rollback >/dev/null; rc=$?
+expect "rollback needs --yes without a terminal" "$rc" "3"
+upd update --rollback --yes >/dev/null; rc=$?
+expect "rollback succeeds" "$rc" "0"
+expect "rolled back to A" "$("$sb/data/halo/bin/llama-server")" "$shaA"
+upd update --rollback --yes >/dev/null
+expect "rolling back again returns to B" "$("$sb/data/halo/bin/llama-server")" "$shaB"
+
+finish

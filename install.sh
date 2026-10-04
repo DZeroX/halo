@@ -7,9 +7,11 @@ case "${1:-}" in
     cat <<'EOF'
 install.sh - put halo on your PATH
 
-Copies halo, halo-resolve, models.json and uninstall.sh into
-~/.local/share/halo, then symlinks ~/.local/bin/halo to it. The four files
-must stay together: halo locates its siblings relative to itself.
+Copies halo, halo-resolve, halo-metrics, halo-mcp, models.json,
+uninstall.sh, the desktop app (gui/) and the tests into ~/.local/share/halo,
+then symlinks ~/.local/bin/halo to it. The files must stay together: halo
+locates its siblings relative to itself. Your settings, models and service
+are not touched, so re-running it upgrades in place.
 
 Touches nothing else. No sudo, no packages, no system files. Safe to re-run;
 it replaces a stale copy cleanly, symlink or not.
@@ -20,6 +22,9 @@ it replaces a stale copy cleanly, symlink or not.
 After installing:
   halo setup               build llama.cpp and install the service
   halo setup --with-hf     also install the Hugging Face CLI in a venv
+  halo gui                 the desktop app (needs python-pyqt6)
+  halo gui --install-desktop   add it to the application menu
+  halo restart             after an upgrade, so the service uses the new unit
   halo help                everything else
 
 To remove later:
@@ -35,32 +40,51 @@ EOF
 esac
 
 here="$(cd "$(dirname "$0")" && pwd)"
-for f in halo halo-resolve models.json uninstall.sh; do
+for f in halo halo-resolve halo-metrics models.json uninstall.sh; do
   [ -f "$here/$f" ] || { echo "error: missing $f beside install.sh" >&2; exit 1; }
 done
-mkdir -p "$HOME/.local/bin" "$HOME/.local/share/halo"
+# Where halo, the uninstaller and halo's own paths all look.
+dest="${XDG_DATA_HOME:-$HOME/.local/share}/halo"
+mkdir -p "$HOME/.local/bin" "$dest"
 # halo locates halo-resolve and models.json beside itself, so keep them together.
-install -m 0755 "$here/halo"         "$HOME/.local/share/halo/halo"
-install -m 0755 "$here/halo-resolve" "$HOME/.local/share/halo/halo-resolve"
-install -m 0644 "$here/models.json"  "$HOME/.local/share/halo/models.json"
+install -m 0755 "$here/halo"         "$dest/halo"
+install -m 0755 "$here/halo-resolve" "$dest/halo-resolve"
+install -m 0755 "$here/halo-metrics" "$dest/halo-metrics"
+for f in halo-mcp; do
+  [ -f "$here/$f" ] && install -m 0755 "$here/$f" "$dest/$f"
+done
+# The desktop app. Replace it whole, so files removed upstream do not linger.
+if [ -d "$here/gui/halo_gui" ]; then
+  rm -rf "$dest/gui"
+  mkdir -p "$dest/gui"
+  (cd "$here/gui" && find halo_gui -type d -name __pycache__ -prune -o -type f -print) |
+    while IFS= read -r f; do
+      install -D -m 0644 "$here/gui/$f" "$dest/gui/$f"
+    done
+fi
+install -m 0644 "$here/models.json"  "$dest/models.json"
 # Keep the uninstaller with the install, so deleting the extracted archive
 # does not leave you without a way to remove halo.
-install -m 0755 "$here/uninstall.sh" "$HOME/.local/share/halo/uninstall.sh"
+install -m 0755 "$here/uninstall.sh" "$dest/uninstall.sh"
 # Install tests so they can be run from the install location.
 if [ -d "$here/tests" ]; then
-  mkdir -p "$HOME/.local/share/halo/tests"
-  install -m 0644 "$here/tests/test_resolve.py" "$HOME/.local/share/halo/tests/test_resolve.py"
-  if [ -f "$here/tests/test_config.sh" ]; then
-    install -m 0644 "$here/tests/test_config.sh" "$HOME/.local/share/halo/tests/test_config.sh"
-    mkdir -p "$HOME/.local/share/halo/tests/golden"
-    install -m 0644 "$here"/tests/golden/*.yaml "$HOME/.local/share/halo/tests/golden/"
+  # Replace it whole, so tests removed or renamed upstream do not linger.
+  rm -rf "$dest/tests"
+  mkdir -p "$dest/tests"
+  for f in "$here"/tests/*.py "$here"/tests/*.sh; do
+    [ -f "$f" ] && install -m 0644 "$f" "$dest/tests/$(basename "$f")"
+  done
+  if [ -d "$here/tests/golden" ]; then
+    mkdir -p "$dest/tests/golden"
+    install -m 0644 "$here"/tests/golden/*.yaml "$dest/tests/golden/"
   fi
 fi
-ln -sf "$HOME/.local/share/halo/halo" "$HOME/.local/bin/halo"
+ln -sf "$dest/halo" "$HOME/.local/bin/halo"
 echo "Installed to $HOME/.local/bin/halo"
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;
   *) echo "Note: add ~/.local/bin to your PATH." ;;
 esac
 echo "Next: halo setup        (add --with-hf to include the Hugging Face CLI)"
-echo "To remove later: bash ~/.local/share/halo/uninstall.sh"
+echo "      halo gui          the desktop app; 'halo gui --install-desktop' adds it to the menu"
+echo "To remove later: bash $dest/uninstall.sh"

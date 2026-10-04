@@ -1,11 +1,57 @@
 # halo
 
-One command to manage a local LLM stack on an AMD Strix Halo machine
-(Ryzen AI Max+ 395 / gfx1151) running CachyOS.
+One command, and a desktop app, to run a local LLM stack on an AMD Strix Halo
+machine (Ryzen AI Max+ 395 / gfx1151) running CachyOS.
 
 ```
-llama.cpp (Vulkan/RADV)  ->  llama-swap  ->  http://127.0.0.1:8080/v1
+llama.cpp (Vulkan/RADV) ─┐
+whisper.cpp (speech)    ─┼─>  llama-swap  ->  http://127.0.0.1:8080/v1
+stable-diffusion.cpp    ─┘    (one OpenAI-compatible endpoint; model names are slot names)
 ```
+
+What it does:
+
+- **Builds and runs the stack**: llama.cpp with Vulkan, llama-swap as a
+  systemd user service, optionally whisper.cpp and stable-diffusion.cpp.
+- **Picks and downloads models**: a curated catalog plus any GGUF repo on
+  Hugging Face, with the quant chosen live to fit your memory.
+- **Serves them under stable names** (*slots*: `coder`, `fast`, `reason`, and
+  any you add for embeddings, reranking, speech or images), so changing the
+  model never breaks a client's config.
+- **Tunes them**: speculative decoding (MTP, n-gram, draft models), per-model
+  server flags, a memory planner, benchmarks with history.
+- **Connects clients**: config for Crush, OpenCode, Aider, Continue, Open
+  WebUI, LiteLLM and your shell, put in place on request; an MCP server; API
+  keys and access from your network or Tailscale.
+- **Watches the machine**: GPU, power, temperatures and memory, a recorder,
+  and a guard that unloads models when the tablet runs hot or on battery.
+- **A desktop app** (`halo gui`) with a tray icon that does all of the above.
+
+## Contents
+
+- [What "userspace only" does and does not mean](#what-userspace-only-does-and-does-not-mean)
+- [What it writes, and where](#what-it-writes-and-where)
+- [Install](#install)
+- [The desktop app](#the-desktop-app)
+- [Slots, not models](#slots-not-models)
+- [How model data is sourced](#how-model-data-is-sourced)
+- [Daily use](#daily-use)
+- [Connecting clients](#connecting-clients)
+- [Using it from other machines](#using-it-from-other-machines)
+- [Getting more out of the hardware](#getting-more-out-of-the-hardware)
+- [More kinds of model](#more-kinds-of-model)
+- [Profiles](#profiles)
+- [Watching the machine](#watching-the-machine)
+- [Configuring](#configuring)
+- [Scripting: --json](#scripting---json)
+- [Freeing disk space](#freeing-disk-space)
+- [Choosing a context size](#choosing-a-context-size)
+- [Running untuned](#running-untuned)
+- [Design notes](#design-notes)
+- [Catastrophic failure modes](#catastrophic-failure-modes)
+- [Getting help](#getting-help)
+- [Tests](#tests)
+- [Version history](#version-history)
 
 ## What "userspace only" does and does not mean
 
@@ -16,17 +62,25 @@ refuses to execute, and checking for files created outside `$HOME`.
 It does **not** mean the script cannot affect your machine. Running as your
 own user, it can still:
 
-- **Fill your disk.** Three models is 100+ GB. There is no free-space check
-  before download.
+- **Fill your disk.** Three models is 100+ GB. `models pull` refuses to start a
+  download that would leave under 5 GiB free, but it does not watch the disk
+  while downloading.
 - **Exhaust memory.** The service has a `MemoryHigh` cgroup brake, but GPU
   allocations through GTT are not reliably accounted against it. A model
   larger than available memory can still push the system into swap or invoke
-  the kernel OOM killer, which kills processes system-wide.
+  the kernel OOM killer, which kills processes system-wide. `halo plan` tells
+  you beforehand whether your models fit.
 - **Overheat a thin tablet.** Sustained inference on a Flow Z13 is a real
-  thermal load. Nothing here limits power or temperature.
+  thermal load. The optional guard (`halo monitor enable` with
+  `HALO_GUARD_TEMP_C`) unloads models under sustained heat; nothing else
+  limits power or temperature, and halo never changes power profiles.
+- **Expose your machine,** if you ask it to. `halo expose lan` or `tailscale`
+  lets other computers make this one load and run models. halo refuses to do
+  that without an API key, but a key is not a firewall.
 - **Execute third-party code.** This is the largest residual risk and it is
   not removable:
-  - `setup` compiles llama.cpp from upstream source and runs it.
+  - `setup` compiles llama.cpp (and, if you ask, whisper.cpp and
+    stable-diffusion.cpp) from upstream source and runs it.
   - `setup` downloads a prebuilt `llama-swap` binary from GitHub releases and
     executes it. There is no signature verification.
   - `models pull` runs the Hugging Face CLI, which is pip-installed code.
@@ -36,19 +90,22 @@ own user, it can still:
   browser profile, your documents. "Userspace" is not a sandbox. If you want
   a real boundary, run the stack as a dedicated user or inside a container.
 
-## It never writes outside $HOME
+## What it writes, and where
 
 Everything lives under `$HOME`. `halo` does not call `sudo`, does not install
-packages, does not write to `/etc`, and does not rebuild your initramfs. There
-is nothing to roll back beyond deleting two directories.
+packages, does not write to `/etc`, and does not rebuild your initramfs.
 
 | Written | |
 |---|---|
-| `~/.local/share/halo/` | the scripts themselves, llama.cpp source and binaries, llama-swap, models, and the optional Hugging Face venv |
-| `~/.config/halo/` | catalog, selections, generated router config |
-| `~/.config/systemd/user/halo-swap.service` | a **user** unit, not a system one |
+| `~/.local/share/halo/` | the scripts (`halo`, `halo-resolve`, `halo-metrics`, `halo-mcp`) and the desktop app; llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private) |
+| `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600), and `client.env` from `halo export env` |
+| `~/.config/systemd/user/halo-swap.service` | the router, a **user** unit, not a system one |
+| `~/.config/systemd/user/halo-monitor.service` | only after `halo monitor enable`: the telemetry recorder and guard |
+| `~/.local/share/applications/halo.desktop`, `~/.local/share/icons/.../halo.svg` | only after `halo gui --install-desktop` |
+| `~/.config/autostart/halo.desktop` | only after `halo gui --autostart on` |
+| other programs' config: `~/.config/crush/crush.json`, `~/.config/opencode/opencode.json`, `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
 
-To remove it completely:
+To remove it:
 
 ```bash
 U=~/.local/share/halo/uninstall.sh
@@ -59,9 +116,12 @@ bash $U --keep-models  # keep the weights, remove everything else
 ```
 
 It deletes only under `$HOME`, only after you confirm, and never calls sudo.
-If it finds system files left by a pre-release build — which did write to
-`/etc` before that behaviour was removed — it reports them with the exact
-revert commands and leaves them alone. Answering nothing, or hitting EOF, counts as "no".
+Client config that `export --write` merged into other programs is listed, not
+deleted (their backups restore the old versions), and it tells you if Claude
+Code still has halo as an MCP server. If it finds system files left by a
+pre-release build — which did write to `/etc` before that behaviour was
+removed — it reports them with the exact revert commands and leaves them
+alone. Answering nothing, or hitting EOF, counts as "no".
 
 System-level tuning is optional and printed, never applied:
 
@@ -69,11 +129,12 @@ System-level tuning is optional and printed, never applied:
 halo tune     # shows what you could change, with rollback for each
 ```
 
-## Confirming which copy you are running
+### Confirming which copy you are running
 
-Some pre-release builds copied the script straight to `~/.local/bin/halo`
-rather than symlinking it, and extracting a new archive does **not** replace a
-copy already on your PATH. If behaviour does not match this README, check:
+`halo` on your PATH is `~/.local/bin/halo`, a link to the installed copy in
+`~/.local/share/halo/`, not to the folder you unpacked or cloned. After
+changing or updating the source, run `bash install.sh` again. If behaviour
+does not match this README, check:
 
 ```bash
 halo version                        # should print the current version
@@ -81,112 +142,89 @@ readlink -f "$(command -v halo)"
 type -a halo                        # more than one line means a stale copy
 ```
 
-`bash install.sh` replaces a stale copy cleanly, symlink or not.
+Some pre-release builds copied the script to `~/.local/bin/halo` instead of
+linking it; `bash install.sh` replaces such a stale copy cleanly.
 
 ## Install
 
 ```bash
-bash install.sh
-halo setup
-halo doctor
-halo models select
-halo models refresh
+bash install.sh              # copies halo into ~/.local/share/halo, links ~/.local/bin/halo
+halo setup --with-hf         # builds llama.cpp, installs the service and the Hugging Face CLI
+                             # add --with-whisper / --with-sd to also build speech and image servers
+halo doctor                  # read-only check of the machine and the stack
+halo models select           # or keep the defaults
+halo models refresh          # which quant of each model fits your memory
 halo models pull all
 halo start
 ```
 
 `halo setup` is idempotent. It checks dependencies and reports missing ones
-with the `pacman` line to run — it will not install them for you.
+with the `pacman` line to run — it will not install them for you. Upgrading
+halo itself is `bash install.sh` again, then `halo restart` so the service
+picks up the new unit.
 
-## Recommended but optional
+Prefer windows to terminals? Everything is also in the desktop app:
 
-Neither is required; both save time.
+```bash
+halo gui                       # needs python-pyqt6
+halo gui --install-desktop     # add it to the application menu
+halo gui --autostart on        # start in the system tray at login
+halo gui --tray                # start hidden in the tray
+```
+
+### Recommended but optional
 
 **`ccache`** — `sudo pacman -S ccache`. The first build takes about ten minutes
-either way, but with ccache every subsequent `halo update` reuses cached object
-files and finishes in well under a minute. `setup` passes `-DGGML_CCACHE=ON` when
-it finds ccache and `OFF` when it does not, so the build is quiet either way.
+either way, but with ccache every later `halo update` reuses cached object
+files and finishes in well under a minute. `setup` passes `-DGGML_CCACHE=ON`
+when it finds ccache and `OFF` when it does not, so the build is quiet either
+way.
 
 **The tuning in `halo tune`** — raises GPU-addressable memory from roughly half
 your RAM to 112 GiB. Without it you can run one large model at a time; with it,
 `coder` and `fast` stay resident together and `qwen3.5-122b` fits at 4-bit.
-See the section below for what running untuned actually costs.
+See [Running untuned](#running-untuned) for what running without it costs.
 
-## Running untuned
+## The desktop app
 
-`halo` reads `/sys/module/ttm/parameters/pages_limit` to learn how much memory
-the GPU can address, rather than assuming a tuned value. On a stock kernel TTM
-defaults to roughly half of RAM, so a 128 GB Flow Z13 reports about **64 GiB**.
+`halo gui` is a PyQt6 app with a system tray icon. It is a thin client: every
+change it makes is a `halo` command, run exactly as you would type it, so the
+same validation, locks and confirmations apply, and a terminal and the app can
+be used side by side. Changes run one at a time, as the CLI's lock requires;
+if a terminal command holds the lock, the app says which one and offers to
+run when it finishes.
 
-That is a real constraint, not a fatal one:
-
-| Model | Size | Untuned (~64 GiB) |
+| Page | What it does | CLI underneath |
 |---|---|---|
-| `qwen3.6-35b` | ~26 GB | comfortable |
-| `qwen3-coder-next` | ~46-55 GB | fits alone |
-| `qwen3.5-122b` | ~58 GB at 4-bit | needs tuning; untuned budget forces a 2-bit quant |
+| Dashboard | router state, start/stop/restart, start at login, what is loaded with load/unload, live GPU busy, power, temperature, GTT, RAM, battery, request totals | `start` `stop` `restart` `enable` `disable` `load` `unload` `state` |
+| Slots | a model drop-down per slot, quant pin, speculative decoding shown per slot, and an Actions menu: resolve, download, compare quants, speculative decoding, server flags, benchmark, chat, remove weights; add or remove slots; the memory plan | `models select` `refresh` `pull` `quants` `spec` `flags` `rm`, `slots`, `plan` |
+| Chat | streaming chat with thinking shown apart, sampling sliders (catalog profile or custom), saved conversations, Markdown export; compare slots side by side; an Images tab for image slots | the router's `/v1/chat/completions` and `/v1/images/generations` (`ask` on the CLI) |
+| Catalog | every model with its numbers, filter, use in a slot, forget your additions | `models options` `models select` `models forget` |
+| Hugging Face Hub | search, discover, upgrades; per-repo quants with fit, the model card, add to a slot | `models search` `discover` `upgrades` `info` `readme` `add` |
+| Activity | every command the app ran, with download progress, speed, ETA, cancel and retry | `models pull --json` progress events |
+| Disk | space per slot, leftovers, free space, clean up with a preview | `models disk` `models clean --dry-run` then `--yes` |
+| Logs | the service journal with follow, level and filter; llama-swap's live log; every request the router served with tokens, speed and how many drafted tokens were accepted | `logs --json`, `/logs/stream`, `/api/metrics/activity` |
+| Settings | a form for every setting, built from `config --schema`, with where each value comes from; a raw `config.env` editor that still validates through halo | `config --show` `--set` `--unset` |
+| Profiles | save, load (with a diff and an autosave first), import, export | `profile` |
+| Access and API keys | this machine, your network, or Tailscale; create, copy and revoke keys | `expose` `apikey` |
+| Telemetry | live charts; hour, day and week history when the recorder runs | `telemetry` `monitor` `history` |
+| Benchmarks | bench and bench-ctx, offering to unload first; history and a per-commit chart | `bench` `bench-ctx` `bench history` |
+| Setup and update | setup (with the HF CLI, whisper.cpp and stable-diffusion.cpp), check for updates, update, roll back | `setup` `update --check` `update` `update --rollback` |
+| Integrations | per client: where its config goes, whether that file exists, the steps, and an Apply button that puts it there | `export`, `export --write` |
+| Doctor, System tuning, Help | the matching commands, with copy buttons where you run things yourself | `doctor` `tune` `help` |
 
-The quant budget defaults to 60% of detected GTT, so `halo models refresh` will
-automatically pick smaller quants on an untuned machine. What you lose is
-co-residency: `coder` and `fast` can no longer both stay loaded, so llama-swap
-unloads one to load the other. Switching costs a model load, not a failure.
+Closing the window keeps the app in the tray. The tray icon is grey when the
+router is stopped, blue when it runs with nothing loaded, green with a model
+loaded, red when it failed; its menu starts, stops and restarts the router,
+switches slot models, loads and unloads, and opens any page. You get a
+notification when a long download or build finishes while the window is
+hidden. Starting `halo gui` again brings the running window forward
+(`halo gui --page slots` opens it on a page); `HALO_GUI_DEBUG=1` logs every
+command the app runs to stderr.
 
-If you later apply the tuning from `halo tune`, re-run `halo models refresh` and
-it will pick larger quants on its own.
-
-## How model data is sourced
-
-Two halves, deliberately split:
-
-**Curated (`models.json`)** — anything needing judgement: parameter counts,
-active parameters, measured tokens/sec on Strix Halo, published scores, and
-whether a model needs a llama.cpp fork. Edit it freely; `halo setup` backs up
-your version as `models.json.bak` before updating.
-
-**Resolved live (Hugging Face API)** — anything mechanical: which quants a repo
-actually ships and what they weigh. `halo models refresh` queries the Hub,
-groups files by quantization, sums shards, and picks a quant that fits your
-budget (60% of GTT by default).
-
-**Two limits shape that choice, and both matter on this hardware.** Decode speed
-is set by how many bytes must be read per parameter, so the quant is a direct
-speed dial rather than only a quality knob.
-
-- Selection stops at `HALO_QUANT_CEILING` (default `UD-Q5_K_XL`) instead of
-  taking the largest quant that happens to fit. Q8_0 is roughly half the
-  tokens/sec of Q4_K_M for quality gains most people cannot detect. Raise it
-  with `HALO_QUANT_CEILING=Q8_0` if you want maximum fidelity.
-- Unquantized formats (BF16, F16, F32) are excluded entirely. They are 2 bytes
-  per parameter, and RADV reports no native BF16 on Strix Halo, so those
-  tensors are converted at runtime as well.
-
-Both are overridden by pinning: `HALO_QUANT_<slot>=BF16`.
-
-```bash
-halo models refresh              # resolve quants for selected models
-HALO_QUANT_coder=Q6_K halo models refresh coder   # pin a specific quant
-halo models discover             # find newer GGUF repos on the Hub
-```
-
-This is why quant filenames changing upstream no longer breaks `pull` — the
-file list comes from the Hub, not a hardcoded glob.
-
-### Why scores are not fetched from a leaderboard
-
-SWE-bench's leaderboard *is* machine-readable — it lives in `data/leaderboards.json`
-in the swe-bench.github.io repo. It is still the wrong input here:
-
-1. **Entries are systems, not models.** The board ranks scaffold+model
-   combinations. No field maps to a GGUF repo.
-2. **Most local models aren't on it.** GLM-4.7-Flash's 59.2 and Laguna XS's
-   70.9 are self-reported model-card figures; official submission requires
-   reasoning traces that open-weight labs mostly skip.
-3. **Score is the wrong sort key for this box.** Ranking by SWE-bench puts
-   GLM-5.2 (744B) and Kimi K3 (2.8T) on top — neither fits 128 GB. What decides
-   your experience is *active* parameters and quantized footprint.
-
-So scores live in `models.json`, marked with their source, and are shown with
-an asterisk. They inform your choice; they do not drive it.
+A test (`tests/test_gui_smoke.py`) reads the command list out of the `halo`
+script and fails if any command has no place in the app, so the two cannot
+drift.
 
 ## Slots, not models
 
@@ -198,20 +236,24 @@ an asterisk. They inform your choice; they do not drive it.
 | `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen3.6-35B-A3B (MTP) |
 | `reason` | Harder problems; thinks at length | Qwen3.6-35B-A3B (MTP) |
 
-By default all three slots are one model, loaded once. See "Speed-first
-layout" below for why, and how the slots still behave differently.
+You can add your own, including embedding, rerank, speech-to-text and image
+slots ([More kinds of model](#more-kinds-of-model)). By default all three chat
+slots are one model, loaded once. See "Speed-first layout" below for why, and
+how the slots still behave differently.
 
 Swap any of them:
 
 ```bash
-halo models options       # every choice with size and measured speed
-halo models select        # walk all three slots
-halo models select fast   # just one
+halo models options                      # every choice with size and measured speed
+halo models select                       # walk all three slots
+halo models select fast                  # just one
+halo models select coder qwen3-coder-next   # without prompts
 ```
 
 Your choice is saved to `~/.config/halo/slots.conf` and the router config
-regenerates automatically. The API model name is always the *slot* name, so
-changing the underlying model never breaks your editor config.
+regenerates automatically (`halo restart` applies it). The API model name is
+always the *slot* name, so changing the underlying model never breaks your
+editor config.
 
 ### Speed-first layout
 
@@ -233,7 +275,8 @@ The default is built for tokens per second at a 256K context:
   (`temperature: 0`, which some clients send) makes these models loop while
   thinking. To control sampling yourself, request the model id
   (`qwen3.6-35b`), which passes your parameters through, or set
-  `HALO_SLOT_PARAMS=0`.
+  `HALO_SLOT_PARAMS=0`. The app's Chat page does the former in its "Custom"
+  sampling mode.
 - **Why Qwen3.6-35B-A3B.** It activates 3B parameters per token and only 10
   of its 40 layers use full attention, so the KV cache at 256K is about 5 GiB
   and it keeps its speed deep into the context. It embeds MTP layers:
@@ -247,6 +290,11 @@ The default is built for tokens per second at a 256K context:
 
 Selecting different models per slot still works exactly as before: a model
 used by one slot, without profiles, gets its own process under the slot name.
+llama-swap then loads and unloads on demand: `coder` and `reason` share the
+`heavy` group, so only one is resident, `fast` can stay loaded alongside
+either, and embedding, rerank, speech and image slots sit in an `aux` group
+that stays loaded beside everything. Idle models unload after
+`HALO_IDLE_TTL` seconds (15 minutes by default).
 
 ### Keeping the catalog current
 
@@ -275,7 +323,8 @@ The shipped catalog is a starting point, not a limit. Any GGUF repo on Hugging
 Face can be added:
 
 ```bash
-halo models search devstral        # search by name, then pick one to add
+halo models search devstral        # search by name; on a terminal, pick one to add
+halo models info unsloth/Some-Model-GGUF     # what the Hub knows; 'models readme' prints its card
 halo models add coder unsloth/Some-Model-GGUF
 halo models forget some-model      # remove one you added
 ```
@@ -286,7 +335,8 @@ fits your budget — or a warning when nothing does. Gated repos are flagged so
 you know to accept their terms first. Details cost one API call per result, so
 only the first 8 are enriched (`HALO_SEARCH_DETAIL` changes that). `add` verifies the repo
 resolves to a usable quant before writing anything, so a typo fails immediately
-rather than at download time.
+rather than at download time. Set `HF_TOKEN`, or log in once with
+`hf auth login`, to raise the Hub's rate limit and reach gated repos.
 
 Your additions live in `~/.config/halo/models.user.json`, which `halo setup`
 never touches — the shipped `models.json` can be replaced without losing them.
@@ -297,11 +347,11 @@ as "size unknown" until you run `halo bench` on them.
 
 ### Available options
 
-The shipped catalog is a starting point, not a limit. Run `halo models options`
-for the full, up-to-date list with parameters, speeds, and scores. A summary:
+Run `halo models options` for the full, up-to-date list with parameters,
+speeds, and scores. A summary:
 
-Every shipped option takes at least a 256K context. Entries that could not
-(gpt-oss, GLM-4.7-Flash, Qwen3-14B) or that newer releases superseded
+Every shipped chat option takes at least a 256K context. Entries that could
+not (gpt-oss, GLM-4.7-Flash, Qwen3-14B) or that newer releases superseded
 (Qwen3-Coder-30B, Qwen3-30B-2507, Qwen3-Next-80B) were removed in September
 2026; `halo models add` brings any of them back.
 
@@ -317,6 +367,12 @@ Every shipped option takes at least a 256K context. Entries that could not
 `qwen3.8-flash-next` (125B-A6B, needs the IQ3_XXS pin and a higher budget; run
 it alone) · `gemma-4-26b` (14G, QAT) · `gemma-4-31b` (17G, dense, QAT) · `none`
 
+**For slots you add** — embeddings: `nomic-embed-1.5` (768 dimensions, tiny),
+`qwen3-embedding-0.6b` (multilingual, 32K) · rerank: `bge-reranker-v2-m3` ·
+speech to text: `whisper-large-v3-turbo`, `whisper-base-en` (small, for
+testing) · images: `sdxl-turbo`, `sd-turbo` · speculative decoding drafts:
+`qwen3-0.6b-draft` (for Qwen3-tokenizer models)
+
 Options marked "NEEDS FORK" will not load on the stock Vulkan build, and
 `halo` warns you when you pick one. None of the shipped options need a fork
 now: Laguna's base support is in upstream llama.cpp, and only its DFlash
@@ -327,13 +383,264 @@ Speeds are decode tokens/sec measured on an ASUS ROG Flow Z13 (Strix Halo,
 server numbers with MTP where a model has it. Models without a speed have not
 been run on it yet. A cooled mini-PC will be somewhat faster.
 
+## How model data is sourced
+
+Two halves, deliberately split:
+
+**Curated (`models.json`)** — anything needing judgement: parameter counts,
+active parameters, measured tokens/sec on Strix Halo, published scores,
+sampling profiles, MTP draft lengths, and whether a model needs a llama.cpp
+fork. Edit it freely; `halo setup` saves your version with a timestamp
+(`models.json.<date>.bak`) before replacing it.
+
+**Resolved live (Hugging Face API)** — anything mechanical: which quants a repo
+actually ships and what they weigh. `halo models refresh` queries the Hub,
+groups files by quantization, sums shards, and picks a quant that fits your
+budget (60% of GTT by default). Models that are not GGUF quant sets — whisper's
+`.bin` files, single-file image models — have their files named in the catalog
+instead and need no lookup.
+
+**Two limits shape that choice, and both matter on this hardware.** Decode speed
+is set by how many bytes must be read per parameter, so the quant is a direct
+speed dial rather than only a quality knob.
+
+- Selection stops at `HALO_QUANT_CEILING` (default `UD-Q5_K_XL`) instead of
+  taking the largest quant that happens to fit. Q8_0 is roughly half the
+  tokens/sec of Q4_K_M for quality gains most people cannot detect. Raise it
+  with `halo config --set HALO_QUANT_CEILING=Q8_0` if you want maximum
+  fidelity.
+- Unquantized formats (BF16, F16, F32) are excluded entirely. They are 2 bytes
+  per parameter, and RADV reports no native BF16 on Strix Halo, so those
+  tensors are converted at runtime as well.
+
+Both are overridden by pinning a quant per slot.
+
+```bash
+halo models refresh                       # resolve quants for selected models
+halo models quants coder                  # compare every quant: size, fit, decode speed
+halo config --set HALO_QUANT_coder=Q6_K   # pin one, then:
+halo models refresh coder
+halo models discover                      # find newer GGUF repos on the Hub
+```
+
+This is why quant filenames changing upstream do not break `pull` — the file
+list comes from the Hub, not a hardcoded glob.
+
+### Why scores are not fetched from a leaderboard
+
+SWE-bench's leaderboard *is* machine-readable — it lives in `data/leaderboards.json`
+in the swe-bench.github.io repo. It is still the wrong input here:
+
+1. **Entries are systems, not models.** The board ranks scaffold+model
+   combinations. No field maps to a GGUF repo.
+2. **Most local models aren't on it.** GLM-4.7-Flash's 59.2 and Laguna XS's
+   70.9 are self-reported model-card figures; official submission requires
+   reasoning traces that open-weight labs mostly skip.
+3. **Score is the wrong sort key for this box.** Ranking by SWE-bench puts
+   GLM-5.2 (744B) and Kimi K3 (2.8T) on top — neither fits 128 GB. What decides
+   your experience is *active* parameters and quantized footprint.
+
+So scores live in `models.json`, marked with their source, and are shown with
+an asterisk. They inform your choice; they do not drive it.
+
+## Daily use
+
+```bash
+halo start / stop / restart
+halo status        # service, slots, what is loaded, memory
+halo load coder    # warm a model now; 'halo unload [slot|all]' frees memory
+halo logs          # follow the service journal (--no-follow, --since today)
+halo bench coder   # tokens/sec at the current context
+halo bench-ctx     # compare 32K / 64K / 128K / 256K
+halo bench history # every run, with model, quant and llama.cpp commit
+halo enable        # start at login (prints the lingering command)
+halo update        # rebuild llama.cpp, refresh llama-swap ('--check' first, '--rollback' to undo)
+```
+
+## Connecting clients
+
+Any OpenAI-compatible client works with `http://127.0.0.1:8080/v1`, using a
+slot name as the model. Without API keys any key string is accepted; with them
+(see [Using it from other machines](#using-it-from-other-machines)) send one.
+
+Ask from the terminal:
+
+```bash
+halo ask fast "one-line summary of what MTP is"
+git diff | halo ask coder --system "Review this diff. Be brief."
+```
+
+Client configuration, generated from your actual slots, contexts and API key.
+Each export says which file it belongs in and what to do next; `--write` puts
+it there after asking:
+
+```bash
+halo export opencode              # the config, where it goes, and the steps
+halo export opencode --write      # merge it into ~/.config/opencode/opencode.json
+halo export fish --write          # OPENAI_* variables for every new fish shell
+```
+
+| Client | Goes in | `--write` |
+|---|---|---|
+| `crush` | `~/.config/crush/crush.json` | merges the `halo` provider into your file and makes halo Crush's large and small model; everything else is kept |
+| `opencode` | `~/.config/opencode/opencode.json` | merges the `halo` provider; your default model is kept if you have one |
+| `aider` | `~/.aider.conf.yml` | creates it; an existing one is never rewritten, add the printed lines yourself |
+| `continue` | `~/.continue/config.yaml` | creates it; an existing one is never rewritten |
+| `openwebui` | `~/open-webui.env` (for `docker run --env-file`) | writes it; or add the connection in Open WebUI's admin settings instead |
+| `litellm` | `~/.config/litellm/halo.yaml` | creates it; an existing one is never rewritten |
+| `env` | `~/.config/halo/client.env` | writes it; source it from `~/.bashrc` or `~/.zshrc` |
+| `fish` | `~/.config/fish/conf.d/halo.fish` | writes it; fish loads it in every new shell |
+| `mcp` | Claude Code's user settings | runs `claude mcp add --scope user halo -- halo mcp` |
+
+Anything `--write` changes is copied to `<file>.halo-backup-<date>` first, and
+a file holding an API key is made readable only by you. The app's
+Integrations page shows the same destination, steps and an Apply button.
+`halo crush-config` still prints Crush's block on its own; don't redirect it
+over an existing `crush.json`, which would replace your other settings.
+
+halo is also an MCP server, so Claude Code (or any MCP client) can check the
+stack and ask the local models:
+
+```bash
+claude mcp add halo -- halo mcp                     # read-only tools, plus ask_slot
+claude mcp add halo -- halo mcp --allow-mutations   # also start/stop, switch, load/unload
+halo mcp --print-config                             # print the line above, and the JSON for other clients
+```
+
+Its tools: `halo_status`, `list_slots`, `catalog`, `ask_slot`, `telemetry`,
+`memory_plan`, `bench_history`, `router_logs`, and with `--allow-mutations`
+`start_router`, `stop_router`, `select_model`, `load_slot`, `unload`. Every
+tool runs the `halo` CLI, so the same checks and locks apply.
+
+## Using it from other machines
+
+The router listens on 127.0.0.1. To use the models from a phone or another
+computer, create an API key, then choose who can reach it:
+
+```bash
+halo apikey new phone        # prints the key; 'halo apikey show phone' again later
+halo expose lan              # or: halo expose tailscale
+halo expose local            # back to this machine only
+```
+
+halo refuses to listen beyond this machine without a key: llama-swap starts
+processes on request, so an open port lets anyone load models here. Keys are
+kept in `~/.config/halo/apikeys.env` (mode 600) and reach llama-swap as
+environment variables, so `llama-swap.yaml` never contains them. halo itself,
+the app, the guard and `halo export` use the first key automatically, and
+connect to wherever the router listens (a Tailscale-only router refuses
+loopback). Changes restart a running router so they apply at once. Firewall
+rules are printed, never applied; Tailscale must be installed and up.
+
+## Getting more out of the hardware
+
+```bash
+halo plan                    # do the selected models fit together? KV cache from each GGUF header
+halo models quants coder     # every quant: size, fits, decode speed (measured or estimated)
+halo models spec coder ngram-mod          # speculative decoding: auto|mtp|ngram-*|draft:<id>|none
+halo models flags qwen3.6-35b --set cache_type_k=q8_0 --set cache_type_v=q8_0
+halo update --check          # anything new? 'halo update --rollback' undoes a bad one
+```
+
+- **The memory plan** reads each model's GGUF header for its layers and KV
+  heads, so the KV cache estimate is right for hybrid models (Qwen3.6 keeps a
+  cache on only 10 of its 40 layers). Heavy models swap with each other, so
+  the worst case is one heavy, one fast and every aux model at once.
+- **Speculative decoding** guesses a few tokens cheaply and has the model
+  check them in one pass. `auto` uses MTP layers when a model ships them.
+  `ngram-mod` reuses text already in the context, costs no memory, and helps
+  most when editing code. `draft:<id>` uses a small model of the same family
+  (the same tokenizer); `halo models pull <slot>` downloads it into the slot's
+  `draft/` folder, and `models clean` keeps it. The app's request log shows
+  how many drafted tokens were accepted.
+- **Server flags** per model: context, KV cache type (q8_0 halves the cache),
+  micro-batch, parallel slots, threads, and extra `--flag value` items, all
+  validated before they reach the command llama-swap runs. They are stored in
+  `models.user.json`, so they survive catalog updates.
+- **Update and rollback.** `halo update` records the commit it replaces;
+  `halo update --rollback` rebuilds that commit, and running it again returns.
+
+## More kinds of model
+
+Slots are not only for chat:
+
+```bash
+halo slots add embed --kind embedding && halo models select embed nomic-embed-1.5
+halo slots add rerank --kind rerank   && halo models select rerank bge-reranker-v2-m3
+halo setup --whisper-only             # builds whisper.cpp's server with Vulkan
+halo slots add ears --kind stt        && halo models select ears whisper-large-v3-turbo
+halo setup --sd-only                  # builds stable-diffusion.cpp's server with Vulkan
+halo slots add paint --kind image     && halo models select paint sdxl-turbo
+halo models pull all && halo restart
+```
+
+They live in an `aux` group that stays loaded beside your chat models, and are
+served under their slot names at `/v1/embeddings`, `/v1/rerank`,
+`/v1/audio/transcriptions` and `/v1/images/generations`. The desktop app's
+Chat page has an Images tab for the last one. `halo slots` lists every slot,
+and `halo slots rm <name>` removes one you added.
+
+## Profiles
+
+```bash
+halo profile save docked --note "256K context, big coder"
+halo profile save battery --note "32K, small model"
+halo profile show battery        # the difference from the current setup
+halo profile load battery        # shows the difference, asks, autosaves first
+halo config --set HALO_PROFILE_ON_BATTERY=battery --set HALO_PROFILE_ON_AC=docked
+```
+
+A profile holds `config.env`, slot choices (with speculative decoding), your
+catalog additions and resolved quants. With the recorder running (`halo
+monitor enable`), the last line makes halo switch profiles when you unplug and
+plug back in, restarting a running router so the profile applies.
+
+Profiles can be shared (`halo profile export <name> <file.tar.gz>`, `halo
+profile import <file>`). An imported profile may only set halo's own settings
+and slot choices — anything else is refused — and every load checks that
+again, because the guard loads profiles with nobody watching.
+
+## Watching the machine
+
+```bash
+halo telemetry               # GPU busy, power, clock, temperature, GTT, fans, battery
+halo telemetry --watch 2     # keep printing
+halo top                     # full-screen: telemetry, what is loaded, request totals
+halo monitor enable          # record in the background (a second user unit)
+halo history --since 86400   # what it recorded
+```
+
+Readings come from sysfs and `/proc` and need no root (`halo-metrics`). The
+recorder keeps full detail for a day and one row a minute for 30 days in
+`~/.local/share/halo/telemetry.sqlite`.
+
+The recorder also runs a guard. A thin tablet under sustained inference gets
+hot, and a model left loaded drains the battery, so you can have halo unload
+models, with a desktop notification, when:
+
+```bash
+halo config --set HALO_GUARD_TEMP_C=92 --set HALO_GUARD_SUSTAIN_S=30
+halo config --set HALO_GUARD_ON_BATTERY=unload-heavy --set HALO_GUARD_BATTERY_PCT=25
+```
+
+The heat condition must hold for the whole sustain window, and the guard acts
+again only after the GPU cools 5 °C below the limit. It waits for in-flight
+requests, retries an unload the router refused, and never changes power
+profiles or anything else system-wide; it only asks the router to unload.
+`halo guard --once` checks right now.
+
 ## Configuring
 
 ```bash
-halo config          # guided: context, idle TTL, quant budget, port
-halo config --show   # every effective setting
-halo config --edit   # raw file
+halo config                                   # guided: context, idle TTL, budget, quant ceiling, port
+halo config --show                            # every effective setting, and where it came from
+halo config --set HALO_IDLE_TTL=3600          # without prompts; checked before anything is written
+halo config --unset HALO_UBATCH               # back to the default
+halo config --edit                            # the raw file in $EDITOR
 ```
+
+Every setting is listed, with its type and presets, by `halo help config` and
+`halo config --show`; the app's Settings page is built from the same table.
 
 For the fastest 256K setup on a tuned 128 GB machine, these were measured on
 a Flow Z13:
@@ -351,72 +658,57 @@ context sizes it estimates how long a full context takes to ingest — that wait
 is the practical limit on how much context is worth having. Answers are written
 as you confirm them, so interrupting keeps what you have already set.
 
-## Getting help
+## Scripting: --json
+
+Every command accepts `--json`, `--yes` and `--quiet`, anywhere on the line.
+
+- Read commands print exactly one JSON document: `status`, `state`, `version`,
+  `doctor` (as events), `tune`, `plan`, `config --show`, `config --schema`,
+  `models list`, `options`, `disk`, `search`, `discover`, `upgrades`, `info`,
+  `readme`, `quants`, `spec`, `flags <id>`, `clean --dry-run`, `slots`,
+  `profile list`/`show`, `apikey list`/`show`, `expose`, `export <client>`,
+  `update --check`, `bench history`, `telemetry`, `history`, `monitor status`,
+  `ask`.
+- Commands that change things print JSON Lines as they go and end with
+  `{"ev":"done","rc":N}`; downloads add `download_start`, `progress` and
+  `download_end` events, benchmarks `bench_row`, `ctx_start` and `ctx_row`.
+  `logs --json` prints one `{ts, prio, msg}` object per line.
+- Exit codes: 0 ok, 1 error, 2 usage, **3** a confirmation was needed (pass
+  `--yes`), **75** another halo command holds the lock. `halo state --json`
+  names the holder; `HALO_LOCK_WAIT=<seconds>` waits for it instead.
+
+The interactive commands all have non-interactive forms:
 
 ```bash
-halo help                      # one-screen overview
-halo help bench-ctx            # detail for one command
-halo help models clean         # detail for a subcommand
-halo bench-ctx --help          # same thing
+halo models select --set coder=qwen3-coder-next --set fast=qwen3.6-35b
+halo config --set HALO_CTX_HEAVY=65536 --set HALO_IDLE_TTL=3600
+halo config --unset HALO_UBATCH
+halo models clean --yes
+halo models rm reason --dry-run          # then --yes
+halo export crush --write --yes
 ```
 
-Every command has a detailed topic with a synopsis, examples, and the
-gotchas specific to it — 18 commands, 13 `models` subcommands, and the
-uninstaller.
-
-## Daily use
-
-```bash
-halo start / stop / restart
-halo status        # service, slots, what is loaded, memory
-halo logs
-halo bench coder   # tokens/sec at the current context
-halo bench-ctx     # compare 32K / 64K / 128K / 256K
-halo enable        # start at login (also enables lingering)
-```
-
-Point any OpenAI-compatible client at `http://127.0.0.1:8080/v1` with any key:
-
-```bash
-aider --openai-api-base http://127.0.0.1:8080/v1 \
-      --openai-api-key local --model coder
-```
-
-For Crush specifically, generate the provider block rather than hand-writing it:
-
-```bash
-halo crush-config                                  # review it
-halo crush-config > ~/.config/crush/crush.json     # save it
-```
-
-Model ids and context sizes come from your actual configuration, so they
-cannot drift. Re-run after `halo models select` or a context change.
-
-With the default layout all three names are one loaded model, so switching
-between them in your client costs nothing. If you give slots different models,
-llama-swap loads and unloads on demand: `coder` and `reason` share the `heavy`
-group so only one is resident, and `fast` can stay loaded alongside either.
-Idle models unload after `HALO_IDLE_TTL` seconds (15 minutes by default).
+`config --set` checks every value against the setting's type before writing
+anything, so one bad value leaves `config.env` untouched. `halo help json` has
+the details.
 
 ## Freeing disk space
 
-If you have switched quants at any point, run `halo models disk` first. Because
-`hf download` never removes anything, a slot can hold two full quant sets, and
-`halo models clean` is what removes the one no longer in use.
-
-
+If you have switched quants at any point, run `halo models disk` first.
+`hf download` never removes anything, so switching quants leaves the old files
+in place — a slot can end up holding both a Q5 and an IQ4 set.
 
 ```bash
-halo models disk         # what each slot uses, plus free space
-halo models clean        # delete weights no longer in use
-halo models rm coder     # delete one slot entirely
+halo models disk               # what each slot uses, plus free space
+halo models clean --dry-run    # what would go
+halo models clean              # delete weights no longer in use
+halo models rm coder           # delete one slot's weights (asks; --dry-run previews)
 ```
 
-`hf download` never removes anything, so switching quants leaves the old files
-in place — a slot can end up holding both a Q5 and an IQ4 set. `clean` compares
-what is on disk against the resolved file list and removes the difference,
-along with directories that no longer match a slot. It skips any slot with no
-resolved list rather than guessing, and `--dry-run` previews.
+`clean` compares what is on disk against the resolved file list and removes
+the difference, along with directories that no longer match a slot. It skips
+any slot with no resolved list rather than guessing, and keeps draft models in
+use. The app's Disk page previews and asks the same way.
 
 The Hugging Face cache under `~/.cache/huggingface` is shown by `disk` but
 never touched, since other tools share it. Clear it with `hf cache delete`.
@@ -428,16 +720,15 @@ context is already in the KV cache. What matters is not raw throughput but how
 long a full context takes to ingest before the first token appears.
 
 ```bash
-halo stop
+halo unload coder
 halo bench-ctx coder          # or: halo bench-ctx coder 16384 32768
-halo start
 ```
 
 Each size loads the model again, so budget several minutes per size. Progress
 is printed before and after each one, with how long it took, since llama-bench
-itself stays silent until it finishes. Sizes that
-do not fit are reported as such rather than crashing. The output gives prefill
-rate, decode rate, and the time to fill that context:
+itself stays silent until it finishes. Sizes that do not fit are reported as
+such rather than crashing. The output gives prefill rate, decode rate, and the
+time to fill that context:
 
 ```
   CONTEXT    PREFILL      DECODE       FILL TIME      NOTE
@@ -445,70 +736,193 @@ rate, decode rate, and the time to fill that context:
   64K        198 t/s      31.0 t/s     5m 31s         painful
 ```
 
-Pick the largest size whose wait you accept, then `halo config` and set
-`HALO_CTX_HEAVY`. Smaller contexts also free GTT, which is what lets two models
-stay resident at once.
+Pick the largest size whose wait you accept, then
+`halo config --set HALO_CTX_HEAVY=<tokens>` and `halo restart`. Smaller
+contexts also free GTT, which is what lets two models stay resident at once;
+`halo plan --ctx <tokens>` shows the memory either way.
+
+## Running untuned
+
+`halo` reads `/sys/module/ttm/parameters/pages_limit` to learn how much memory
+the GPU can address, rather than assuming a tuned value. On a stock kernel TTM
+defaults to roughly half of RAM, so a 128 GB Flow Z13 reports about **64 GiB**.
+
+That is a real constraint, not a fatal one:
+
+| Model | Size | Untuned (~64 GiB) |
+|---|---|---|
+| `qwen3.6-35b` | ~26 GB | comfortable |
+| `qwen3-coder-next` | ~46-55 GB | fits alone |
+| `qwen3.5-122b` | ~58 GB at 4-bit | needs tuning; untuned budget forces a 2-bit quant |
+
+The quant budget defaults to 60% of detected GTT, so `halo models refresh` will
+automatically pick smaller quants on an untuned machine. What you lose is
+co-residency: `coder` and `fast` can no longer both stay loaded, so llama-swap
+unloads one to load the other. Switching costs a model load, not a failure.
+
+If you later apply the tuning from `halo tune`, re-run `halo models refresh` and
+it will pick larger quants on its own.
 
 ## Design notes
 
-- Every generated command uses `--jinja`. Without it, tool-calling breaks in
-  every agent client.
+- Every generated chat command uses `--jinja`. Without it, tool-calling breaks
+  in every agent client.
 - mmap is used by default. `--no-mmap` reads the file into page cache and then
   copies it into a second full-size buffer, which measured 1m48s versus 32s for
   a 55 GiB model on Strix Halo, and pushed the machine into swap. Set
   `HALO_NO_MMAP=1` only if you actually observe load thrash.
-- KV cache stays f16. Quantizing it speeds decode after the context fills but
-  slows prompt ingestion — the wrong trade for agent work.
-- `--parallel 1` is deliberate. Speculative decoding inverts and roughly halves
-  throughput at higher parallelism on this hardware.
+- The KV cache defaults to f16. Quantizing it speeds decode after the context
+  fills but slows prompt ingestion — the wrong trade for agent work — so it is
+  a per-model choice (`halo models flags <id> --set cache_type_k=q8_0`), not a
+  default.
+- `--parallel 1` is the default. Speculative decoding inverts and roughly
+  halves throughput at higher parallelism on this hardware. Embedding and
+  rerank slots use 4, since they serve many short requests.
 - MTP speculative decoding is on for models whose GGUF embeds MTP layers
   (catalog field `"mtp"`, the draft length). The model drafts its own next
   tokens, which is where `--parallel 1` pays off. Measured on a Flow Z13:
   `qwen3.6-35b` 57 -> 79 t/s at draft length 2, `qwen3.5-122b` 24 -> 36 t/s
   at 3. Longer drafts were slower (the 122B managed 28 t/s at 6), so the
   catalog ships the measured best rather than vendor suggestions. No draft
-  model is downloaded. Set `HALO_MTP=0` to turn it
-  off everywhere; models without the field get exactly the same flags as
-  before.
+  model is downloaded for MTP. Set `HALO_MTP=0` to turn it off everywhere, or
+  choose per slot with `halo models spec`.
 - `HALO_UBATCH` sets `--ubatch-size`. Unset, llama.cpp's default applies.
   A larger physical batch can speed prefill; measure with
   `llama-bench -ub 512,1024,2048` before changing it.
 - The resolver ignores speculative-decoding sidecars (`MTP/`, `mtp-*`,
   `dspark*`, `dflash*`). They carry quant labels of their own, and counted
   as quants, a 2.5 GB MTP head would "fit" in place of a 100 GB model.
+- API keys reach llama-swap as `${env.HALO_KEY_*}` macros, loaded by the unit
+  from `apikeys.env`, so the router config can be pasted into an issue
+  without leaking a key. A macro whose variable is unset stops llama-swap
+  from starting, rather than running with an empty key list.
+- Values that end up on a command line llama-swap runs — model paths, extra
+  flags, catalog `args` — are quoted or validated against a conservative
+  pattern; a hand-edited override that fails validation is dropped, not
+  passed on.
 - `KillSignal=SIGINT`; `llama-server` has ignored SIGTERM on some builds.
 
 ## Catastrophic failure modes
 
-Three things could genuinely ruin your day. All three are mitigated,
-none is eliminated.
+Four things could genuinely ruin your day. All are mitigated, none is
+eliminated.
 
 **Filling the disk.** CachyOS defaults to btrfs, where a full filesystem is
 not a soft failure: it can go effectively read-only and refuse even `rm` until
 a balance is run, and a full root partition breaks logins, journald, and the
-desktop session. Three models is 100+ GB. `models pull` now refuses to start a
-download that would leave under 5 GiB free. It does **not** monitor during the
-download, so a concurrent disk filler can still get you.
+desktop session. Three models is 100+ GB. `models pull` refuses to start a
+download that would leave under 5 GiB free, counting every download in the
+run. It does **not** monitor during the download, so a concurrent disk filler
+can still get you.
 
 **Memory exhaustion.** The service cgroup is a brake, not a wall — GPU
 allocations through GTT are not reliably charged to it. A model larger than
 available memory pushes the machine into swap and can invoke the kernel OOM
 killer, which chooses its victim system-wide and may kill your compositor and
-unsaved work with it. `models refresh` sizing quants to 60% of detected GTT is
-the real protection here.
+unsaved work with it. `models refresh` sizing quants to 60% of detected GTT,
+and `halo plan` before you load a combination, are the real protection here.
+
+**Exposing the router.** `halo expose lan` or `tailscale` lets others make
+this machine load and run models. halo requires an API key first and keeps it
+out of the config, but a bearer token is not a firewall: on an untrusted
+network, use Tailscale rather than `lan`, and `halo expose local` when you are
+done.
 
 **Executing third-party binaries.** `setup` runs a prebuilt `llama-swap` from
-GitHub releases with no signature verification, compiles upstream llama.cpp,
-and `pull` uses pip-installed Hugging Face code. Any of these could be
-compromised upstream, and all run with your full user privileges. This is not
-fixable within the design; run as a dedicated user or in a container if the
-risk matters to you.
+GitHub releases with no signature verification, compiles upstream llama.cpp
+(and whisper.cpp and stable-diffusion.cpp if you ask), and `pull` uses
+pip-installed Hugging Face code. Any of these could be compromised upstream,
+and all run with your full user privileges. This is not fixable within the
+design; run as a dedicated user or in a container if the risk matters to you.
 
 Not on the list: hardware damage. Sustained inference is a real thermal load
 on a Flow Z13, but the SoC throttles and shuts down long before anything is
 harmed. You will get slow, not broken.
 
+## Getting help
+
+```bash
+halo help                      # one-screen overview
+halo help bench-ctx            # detail for one command
+halo help models clean         # detail for a subcommand
+halo bench-ctx --help          # same thing
+```
+
+Every command has a detailed topic with a synopsis, examples, and the
+gotchas specific to it, including every `models` subcommand, the uninstaller,
+and `halo help json` for scripting. The app's Help page shows the same topics.
+
+## Tests
+
+```bash
+bash tests/run_all.sh                         # every suite below, no network, a sandbox each
+HALO_E2E=1 bash tests/test_e2e.sh             # real downloads (~3.6 GB, cached) and real models on the GPU
+HALO_E2E=1 bash tests/test_e2e_rollback.sh    # update and rollback with three real llama.cpp builds
+HALO_E2E=1 bash tests/test_sweep.sh           # every command and subcommand, for real, in a sandbox
+```
+
+| Suite | Covers |
+|---|---|
+| `test_config.sh` | the generated router config against golden files; `models clean` and `rm` safety |
+| `test_json.sh` | the `--json` contract, non-interactive forms, exit codes, locking, download progress |
+| `test_features.sh` | speculative decoding, server flags, slot kinds, the memory plan, API keys and exposure, export and `--write`, profiles, MCP, update and rollback |
+| `test_resolve.py` | quant parsing and choice in `halo-resolve` |
+| `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
+| `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router |
+| `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
+| `test_e2e_rollback.sh` | `update`, `update --check` and `update --rollback` with real builds |
+| `test_sweep.sh` | every command and subcommand run for real (a full `setup`, benchmarks, Hub requests, loading models), with your binaries and weights hard-linked into a sandbox |
+
+Every suite runs halo under its own config and data directories and its own
+`HOME`, and the end-to-end tests run their own llama-swap on a free port, so
+none of them touches your service, config, weights or other programs' files.
+
 ## Version history
+
+**2.0**
+
+- The desktop app (`halo gui`) with a system tray icon, covering every
+  command: Dashboard, Slots, Chat (with side-by-side comparison and an Images
+  tab), Catalog, Hub, Activity, Disk, Logs (with a request log), Settings,
+  Profiles, Access and API keys, Telemetry, Benchmarks, Doctor, System tuning,
+  Setup and update, Integrations, Help.
+- `--json`, `--yes` and `--quiet` on every command; JSON Lines progress for
+  downloads, builds and benchmarks; exit codes 3 (needs `--yes`) and 75 (lock
+  held).
+- Non-interactive `models select`, `config --set` / `--unset` / `--schema`,
+  `models clean --yes`. One settings table drives the guided config, `--show`,
+  validation and the app's form.
+- `halo state`, `load`, `unload`, `models info`, `models readme`, `bench
+  history`, `bench --save-pp`, `logs --no-follow --since`.
+- Telemetry: `halo-metrics`, `telemetry`, `top`, `monitor`, `history`, and the
+  thermal and battery `guard`.
+- `ask`; `export` for nine clients, saying where each config goes, with
+  `--write` to merge or create it (backed up); an MCP server (`halo mcp`).
+- `apikey` and `expose` (LAN or Tailscale, keys required, kept out of the
+  router config).
+- `plan`, `models quants`, `models spec` (MTP, n-gram, draft models),
+  `models flags`, `update --check` and `update --rollback`.
+- `slots` with embedding, rerank, speech-to-text (whisper.cpp) and image
+  (stable-diffusion.cpp) kinds; matching models in the catalog.
+- `profile` save, load, show, import and export, with automatic switching on
+  AC and battery.
+- The lock is re-entrant, records its holder, and no longer truncates the
+  holder's record when another command fails to get it.
+- **Behaviour change:** `models rm` now asks before deleting. On a terminal
+  answer y; in scripts pass `--yes` (without it, exit code 3 and nothing is
+  deleted). `models clean` likewise refuses without a terminal or `--yes`.
+- `halo-resolve` gained `quants`, `readme` and `ggufinfo`, and falls back to
+  the token `hf auth login` saved when `HF_TOKEN` is not set.
+- Fixed along the way: `models pull` refused every download when the models
+  directory did not exist yet, and exited 0 when nothing downloaded; `status`
+  ignored a router not started by systemd; `profile list` failed on a profile
+  without a note; a systemd that could not be reached aborted `expose` and
+  `apikey` after they had written the unit; the desktop app no longer claims a
+  desktop-file name it does not have (which the portal rejected with a
+  warning); `halo load` reported failure for speech and image models that
+  had loaded (it asked them for a `/health` page they do not have);
+  `history --json` said `recording` whenever a history file existed, not
+  only while the recorder is writing.
 
 **1.0** — first release.
 
