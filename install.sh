@@ -13,6 +13,12 @@ then symlinks ~/.local/bin/halo to it. The files must stay together: halo
 locates its siblings relative to itself. Your settings, models and service
 are not touched, so re-running it upgrades in place.
 
+On an upgrade it also refreshes the catalog halo reads,
+~/.config/halo/models.json, as 'halo setup' does: a changed copy is backed up
+beside it (models.json.<date>.bak) first. Your additions live in
+models.user.json, which is never touched. A first install leaves the config
+directory to 'halo setup'.
+
 Touches nothing else. No sudo, no packages, no system files. Safe to re-run;
 it replaces a stale copy cleanly, symlink or not.
 
@@ -63,6 +69,18 @@ if [ -d "$here/gui/halo_gui" ]; then
     done
 fi
 install -m 0644 "$here/models.json"  "$dest/models.json"
+# halo reads the catalog from its config dir, which only 'halo setup' used to
+# refresh, so an upgrade kept showing the old models. Do what setup's
+# install_catalog does: replace a differing copy, keeping a timestamped
+# backup. Before setup (no copy yet) leave it to setup.
+catalog="${XDG_CONFIG_HOME:-$HOME/.config}/halo/models.json"
+catalog_msg=""
+if [ -f "$catalog" ] && ! cmp -s "$here/models.json" "$catalog"; then
+  backup="$catalog.$(date +%Y%m%d-%H%M%S).bak"
+  cp "$catalog" "$backup"
+  install -m 0644 "$here/models.json" "$catalog"
+  catalog_msg="Catalog updated: $catalog (previous saved as $(basename "$backup"))"
+fi
 # Keep the uninstaller with the install, so deleting the extracted archive
 # does not leave you without a way to remove halo.
 install -m 0755 "$here/uninstall.sh" "$dest/uninstall.sh"
@@ -81,6 +99,7 @@ if [ -d "$here/tests" ]; then
 fi
 ln -sf "$dest/halo" "$HOME/.local/bin/halo"
 echo "Installed to $HOME/.local/bin/halo"
+[ -z "$catalog_msg" ] || echo "$catalog_msg"
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;
   *) echo "Note: add ~/.local/bin to your PATH." ;;

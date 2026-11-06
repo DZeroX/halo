@@ -161,7 +161,9 @@ halo start
 `halo setup` is idempotent. It checks dependencies and reports missing ones
 with the `pacman` line to run — it will not install them for you. Upgrading
 halo itself is `bash install.sh` again, then `halo restart` so the service
-picks up the new unit.
+picks up the new unit. An upgrade also refreshes the catalog in
+`~/.config/halo/models.json`, keeping the old copy as a dated `.bak` beside
+it; your own additions in `models.user.json` are never touched.
 
 Prefer windows to terminals? Everything is also in the desktop app:
 

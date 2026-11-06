@@ -15,6 +15,7 @@ run bash tests/test_json.sh
 run bash tests/test_features.sh
 run python3 tests/test_resolve.py
 run python3 tests/test_catalog.py
+run bash tests/test_install.sh
 run python3 tests/test_metrics.py
 if /usr/bin/python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
   run env QT_QPA_PLATFORM=offscreen /usr/bin/python3 tests/test_gui_smoke.py
