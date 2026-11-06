@@ -309,7 +309,7 @@ Two things, both mechanical:
   A model that no longer fits is reported before you hit it at load time.
 - **Newer repos in families you already use.** Searches the Hub for the
   families of your *selected* models only — checking every catalogued term
-  would mean 20 unauthenticated searches in a row and risk a rate limit. Pass
+  would mean over a dozen unauthenticated searches in a row and risk a rate limit. Pass
   terms to widen it: `halo models upgrades qwen3 glm`.
 
 What it deliberately does **not** do is tell you which model is better. There is
@@ -353,13 +353,17 @@ speeds, and scores. A summary:
 Every shipped chat option takes at least a 256K context. Entries that could
 not (gpt-oss, GLM-4.7-Flash, Qwen3-14B) or that newer releases superseded
 (Qwen3-Coder-30B, Qwen3-30B-2507, Qwen3-Next-80B) were removed in September
-2026; `halo models add` brings any of them back.
+2026; `halo models add` brings any of them back. In November 2026,
+Xing4.0-29B-A4B was tested and left out: on this hardware it hung the GPU's
+compute queue (amdgpu fence timeouts) and slowed to about 11 t/s at 64K
+context.
 
-**coder** — `qwen3-coder-next` (55G, ~47 t/s) · `laguna-s` (118B-A8B, 54G) ·
+**coder** — `qwen3-coder-next` (55G, ~47 t/s) · `flint` (40B-A3B, 30G, ~61
+t/s, no MTP, always thinks) · `laguna-s` (118B-A8B, 54G) ·
 `qwen3.8-27b` (dense, MTP, slow) · `devstral-small-2` (24B dense, 384K ctx) ·
 `seed-oss-36b` (36B dense, 512K ctx)
 
-**fast** — `qwen3.6-35b` (26G, ~58 t/s, 79 with MTP; the default everywhere) ·
+**fast** — `qwen3.6-35b` (26G, ~60 t/s, 79 with MTP; the default everywhere) ·
 `nemotron-3.5-lightning` (28G, 1M ctx, MTP) · `laguna-xs` (22G) ·
 `granite-4-small` (32B, 9B active, Mamba, 1M ctx)
 
@@ -878,6 +882,27 @@ Every suite runs halo under its own config and data directories and its own
 none of them touches your service, config, weights or other programs' files.
 
 ## Version history
+
+**Since 2.0**
+
+- Catalog refreshed 2026-11-05 against llama.cpp 6023692 (November shootout,
+  each model measured at 256K context on this machine):
+
+  | Model | Decode, empty / 64K / 196K | With MTP | Prompt, empty / 64K / 196K |
+  |---|---|---|---|
+  | Qwen3.6-35B-A3B | 59.5 / 42.1 / 27.4 t/s | 79 t/s (draft 2) | 1410 / 468 / 188 t/s |
+  | Flint | 61.0 / 38.9 / 23.5 t/s | no MTP layers | 1185 / 377 / 158 t/s |
+
+  Qwen3.6 stays the default in every slot. Flint is added as a `coder`
+  option. Xing4.0-29B-A4B is left out: it hung the GPU's compute queue.
+- `halo-resolve`: each quant uses one file set, and copies whose names differ
+  only in letter case are dropped with a warning (they had been counted
+  twice). `*imatrix*` files are never treated as weights. `Q5_0` is ranked.
+- A catalog schema test (`tests/test_catalog.py`): field types, slot
+  defaults, `files` for speech and image models.
+- Fixed: the Integrations page could show the previous client's file and
+  Apply button when its reload after Apply finished after you had switched
+  client.
 
 **2.0**
 

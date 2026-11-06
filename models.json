@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated": "2026-10-01",
+  "updated": "2026-11-05",
   "note": "Curated facts that need judgement. Everything mechanical (which quants exist, what they weigh) is resolved live from the Hugging Face API by 'halo models refresh'; entries with 'files' (speech and image models) name their files directly, and 'args' carries server defaults such as an image model's step count. Scores are as published by each model's authors unless marked otherwise; they are NOT official SWE-bench leaderboard submissions. Treat them as vendor claims. Models filed under 'embed', 'rerank', 'stt', 'image' and 'draft' are for slots you add ('halo slots add') and for speculative decoding ('halo models spec'). This list is a starting point, not a limit: use 'halo models search <name>' to find and add any GGUF repo on the Hub.",
   "slots": {
     "coder": {
@@ -37,6 +37,22 @@
       "note": "Coding specialist. No MTP layers, so it decodes slower here than Qwen3.6 with MTP.",
       "discover": [
         "Qwen3-Coder-Next"
+      ]
+    },
+    {
+      "id": "flint",
+      "slot": "coder",
+      "repo": "unsloth/flint-GGUF",
+      "params_total": 40,
+      "params_active": 3,
+      "context": 262144,
+      "measured_ts": 61.0,
+      "swebench": 74.2,
+      "swebench_source": "Flint model card (SWE-bench Verified, self-reported)",
+      "needs_fork": false,
+      "note": "54.9 on Terminal-Bench 2.1 (self-reported). Always thinks (no thinking switch), so coder only. No MTP layers: a little faster than Qwen3.6 without MTP, but 61 vs 79 t/s with it, and slower past 64K context.",
+      "discover": [
+        "flint"
       ]
     },
     {
@@ -129,7 +145,7 @@
       "params_total": 35,
       "params_active": 3,
       "context": 262144,
-      "measured_ts": 58.2,
+      "measured_ts": 59.5,
       "measured_mtp_ts": 79,
       "swebench": 73.4,
       "swebench_source": "Qwen model card (SWE-bench Verified, self-reported)",

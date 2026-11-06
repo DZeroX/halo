@@ -74,7 +74,14 @@ class IntegrationsPage(Page):
         return self.target.currentData() or self.TARGETS[0][1]
 
     def load(self):
+        # Reads finish out of order: a reload after Apply can land after the
+        # user has already switched target. Only the newest request may paint.
+        self._load_seq = getattr(self, "_load_seq", 0) + 1
+        seq = self._load_seq
+
         def done(doc):
+            if seq != self._load_seq:
+                return
             self.doc = doc
             self.text.setPlainText(doc.get("content") or "")
             self.hint.setText(doc.get("hint") or "")
@@ -94,6 +101,8 @@ class IntegrationsPage(Page):
             self.open_btn.setEnabled(bool(doc.get("path")))
 
         def failed(job):
+            if seq != self._load_seq:
+                return
             self.doc = {}
             self.text.setPlainText("")
             self.dest.setText("")

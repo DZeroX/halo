@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Schema checks for models.json. Nothing else validates the catalog, and the
+shell reads it field by field with jq, so a wrong type or a dangling default
+only shows up at runtime."""
+import json
+import re
+import sys
+
+p = f = 0
+
+
+def t(name, ok, detail=""):
+    global p, f
+    if ok:
+        p += 1
+    else:
+        print(f"  FAIL  {name}{': ' + detail if detail else ''}")
+        f += 1
+
+
+cat = json.load(open("models.json"))
+models = cat["models"]
+ids = [m.get("id") for m in models]
+by_id = {m["id"]: m for m in models}
+
+t("schema is 2", cat.get("schema") == 2)
+t("updated is a date", bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(cat.get("updated")))))
+t("ids are unique", len(ids) == len(set(ids)), str([i for i in ids if ids.count(i) > 1]))
+
+NUM = (int, float)
+OPT_NUM = (int, float, type(None))
+TYPES = {
+    "id": str, "slot": str, "note": str,
+    "repo": (str, type(None)),
+    "params_total": NUM, "params_active": NUM, "context": int,
+    "measured_ts": OPT_NUM, "measured_mtp_ts": OPT_NUM,
+    "swebench": OPT_NUM, "swebench_source": (str, type(None)),
+    "needs_fork": bool, "mtp": int, "draft_n": int,
+    "also": list, "discover": list, "files": list,
+    "sampling": dict, "bytes": int, "quant": str, "args": str,
+}
+REQUIRED = ("id", "slot", "note")
+SLOTS = set(cat["slots"]) | {"embed", "rerank", "stt", "image", "draft"}
+PROFILES = {"coding", "instruct", "thinking"}
+
+for m in models:
+    mid = m.get("id", "?")
+    for k in REQUIRED:
+        t(f"{mid} has {k}", k in m)
+    for k, v in m.items():
+        t(f"{mid}.{k} is a known field", k in TYPES)
+        if k in TYPES:
+            # bool is an int subclass; do not let true/false pass as a number
+            ok = isinstance(v, TYPES[k]) and not (isinstance(v, bool) and TYPES[k] is not bool)
+            t(f"{mid}.{k} type", ok, type(v).__name__)
+    t(f"{mid} slot is known", m.get("slot") in SLOTS, str(m.get("slot")))
+    for s in m.get("also", []):
+        t(f"{mid}.also names a chat slot", s in cat["slots"], s)
+    if m.get("slot") in ("stt", "image"):
+        t(f"{mid} names its files", bool(m.get("files")))
+    if not mid.startswith("none"):
+        t(f"{mid} has a repo", bool(m.get("repo")))
+    if "mtp" in m:
+        t(f"{mid}.mtp is a draft length", 1 <= m["mtp"] <= 8, str(m["mtp"]))
+    for prof, s in m.get("sampling", {}).items():
+        t(f"{mid}.sampling.{prof} is a profile", prof in PROFILES, prof)
+        t(f"{mid}.sampling.{prof} is an object", isinstance(s, dict))
+    if isinstance(m.get("measured_ts"), NUM) and isinstance(m.get("measured_mtp_ts"), NUM):
+        t(f"{mid} MTP speed is a speedup", m["measured_mtp_ts"] >= m["measured_ts"])
+
+for name, s in cat["slots"].items():
+    for k in ("purpose", "default", "group", "profile"):
+        t(f"slot {name} has {k}", k in s)
+    d = s.get("default")
+    t(f"slot {name} default exists", d in by_id, str(d))
+    if d in by_id:
+        dm = by_id[d]
+        t(f"slot {name} default serves it", dm["slot"] == name or name in dm.get("also", []), d)
+    t(f"slot {name} group", s.get("group") in ("heavy", "fast", "aux"), str(s.get("group")))
+    t(f"slot {name} profile", s.get("profile") in PROFILES, str(s.get("profile")))
+
+# These two must stay out (or inert): golden files and the sampling tests rely on it.
+for gone in ("glm-4.7-flash", "gpt-oss-120b"):
+    m = by_id.get(gone, {})
+    t(f"{gone} carries no mtp or sampling", "mtp" not in m and "sampling" not in m)
+
+print(f"\npassed={p} failed={f}")
+sys.exit(1 if f else 0)

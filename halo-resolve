@@ -75,7 +75,7 @@ QUANT_RANK = [
     "BF16", "F16", "F32",
     "UD-Q8_K_XL", "Q8_0",
     "UD-Q6_K_XL", "Q6_K",
-    "UD-Q5_K_XL", "Q5_K_M", "Q5_K_S",
+    "UD-Q5_K_XL", "Q5_K_M", "Q5_K_S", "Q5_0",
     "UD-Q4_K_XL", "Q4_K_M", "Q4_K_S", "Q4_0",
     "MXFP4",
     "UD-IQ4_XS", "UD-IQ4_NL", "IQ4_XS", "IQ4_NL",
@@ -98,6 +98,10 @@ PROJECTOR_RE = re.compile(r"mmproj", re.IGNORECASE)
 # a 2.5 GB "Q4_K_M" MTP head wins the budget over a 100 GB model. halo loads
 # embedded MTP layers from the main file, so sidecars are never needed.
 DRAFT_RE = re.compile(r"(?:^|/)(?:mtp|dspark|dflash)(?:[-_/]|$)", re.IGNORECASE)
+
+# Importance matrices are calibration data some repos ship beside the
+# weights, sometimes with a quant label in the name. They are never a model.
+IMATRIX_RE = re.compile(r"imatrix", re.IGNORECASE)
 
 
 class HubError(Exception):
@@ -250,7 +254,7 @@ def group_by_quant(files):
     groups = {}
     projectors = []
     for path, size in files:
-        if DRAFT_RE.search(path):
+        if DRAFT_RE.search(path) or IMATRIX_RE.search(os.path.basename(path)):
             continue
         if PROJECTOR_RE.search(os.path.basename(path)):
             projectors.append((path, size))
@@ -258,9 +262,27 @@ def group_by_quant(files):
         quant = quant_of(path)
         if quant is None:
             continue
-        bucket = groups.setdefault(quant, {"files": [], "bytes": 0})
+        bucket = groups.setdefault(quant, {"files": [], "bytes": 0, "sizes": {}})
         bucket["files"].append(path)
-        bucket["bytes"] += size
+        bucket["sizes"][path] = size
+
+    # A group must be one file set: every shard of one split, or one single
+    # file. Some repos carry a second copy of a quant (Xing4.0 ships IQ4_NL
+    # twice, names differing only in case), and summing both would report
+    # a quant twice its size and download both. Keep the first set in
+    # case-insensitive order and report the rest.
+    for bucket in groups.values():
+        sets = {}
+        for path in bucket["files"]:
+            stem = re.sub(r"\.gguf$", "", path, flags=re.IGNORECASE)
+            sets.setdefault(SHARD_RE.sub("", stem), []).append(path)
+        order = sorted(sets, key=lambda k: (k.lower(), k))
+        keep = sets[order[0]]
+        if len(order) > 1:
+            bucket["dropped"] = sorted(p for k in order[1:] for p in sets[k])
+        bucket["files"] = keep
+        bucket["bytes"] = sum(bucket["sizes"][p] for p in keep)
+        del bucket["sizes"]
 
     # Attach the smallest projector to every quant.
     if projectors and groups:
@@ -448,6 +470,9 @@ def cmd_resolve(argv):
         return 1
 
     chosen = groups[quant]
+    if chosen.get("dropped"):
+        sys.stderr.write("warning: %s has more than one %s copy; using %s, ignoring %s\n" % (
+            repo, quant, ", ".join(chosen["files"]), ", ".join(chosen["dropped"])))
     # Line 1: summary. Lines 2+: one file path each.
     print("QUANT\t%s\t%d\t%s\t%d" % (quant, chosen["bytes"], reason, len(groups)))
     for path in chosen["files"]:

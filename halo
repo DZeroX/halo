@@ -2071,8 +2071,9 @@ models_upgrades() {
   # --- newer repos in families you already use ---
   blank
   printf '  %sNewer repos in families you already use%s\n' "$C_BOLD" "$C_RESET"
-  # Search only the families you have selected. Checking all 20 catalogued
-  # terms means 20 unauthenticated Hub searches in a row, which invites a 429.
+  # Search only the families you have selected. Checking every catalogued
+  # term means one unauthenticated Hub search per term in a row (over a
+  # dozen), which invites a 429.
   # Pass terms explicitly to widen it: halo models upgrades qwen3 glm
   local -a terms=()
   if [ $# -gt 0 ]; then

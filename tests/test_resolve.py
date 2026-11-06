@@ -242,5 +242,36 @@ with _tf.TemporaryDirectory() as _d:
     t("ggufinfo: only layers with KV heads keep a cache", _out["kv_layers"], 1)
     t("ggufinfo: per-layer KV heads", _out["kv_heads"], 8)
 
+# --- one quant group must be one file set, never two copies summed ---
+# Xing4.0's repo ships IQ4_NL twice, the names differing only in case. Summed,
+# they looked like one 37 GB quant and both would have been downloaded.
+dup = hr.group_by_quant([("xing-IQ4_NL.gguf", 18), ("xing-iq4_nl.gguf", 17),
+                         ("xing-iq4_xs.gguf", 16)])
+t("case duplicate: one file kept", len(dup["IQ4_NL"]["files"]), 1)
+t("case duplicate: size is one file's", dup["IQ4_NL"]["bytes"] in (17, 18), True)
+t("case duplicate: the dropped copy is reported", len(dup["IQ4_NL"].get("dropped", [])), 1)
+t("other groups untouched", dup["IQ4_XS"]["bytes"], 16)
+sets = hr.group_by_quant([("Q4_K_M/m-Q4_K_M-00001-of-00002.gguf", 10),
+                          ("Q4_K_M/m-Q4_K_M-00002-of-00002.gguf", 10),
+                          ("m-Q4_K_M.gguf", 19)])
+t("shards plus a single file: one set kept", sets["Q4_K_M"]["bytes"] in (19, 20), True)
+t("shards of one set are all kept together",
+  sets["Q4_K_M"]["bytes"] != 20 or len(sets["Q4_K_M"]["files"]) == 2, True)
+t("a normal sharded quant is not touched",
+  hr.group_by_quant([("a-Q8_0-00001-of-00002.gguf", 5), ("a-Q8_0-00002-of-00002.gguf", 6)])["Q8_0"].get("dropped"), None)
+with_proj = hr.group_by_quant([("m-Q4_0.gguf", 9), ("m-q4_0.gguf", 8), ("mmproj-F16.gguf", 1)])
+t("projector still attached after dropping a duplicate", "mmproj-F16.gguf" in with_proj["Q4_0"]["files"], True)
+
+# --- legacy Q5_0 is ranked, between the 5-bit K quants and the 4-bit ones ---
+t("Q5_0 recognised", hr.quant_of("xing4_0-29b-q5_0.gguf"), "Q5_0")
+t("Q5_0 ranks below Q5_K_S", hr.rank_of("Q5_0") > hr.rank_of("Q5_K_S"), True)
+t("Q5_0 ranks above UD-Q4_K_XL", hr.rank_of("Q5_0") < hr.rank_of("UD-Q4_K_XL"), True)
+
+# --- importance-matrix files are never models ---
+t("imatrix file skipped even with a quant label",
+  sorted(hr.group_by_quant([("m-Q4_K_M.imatrix.gguf", 1), ("m-Q4_K_M.gguf", 9)])["Q4_K_M"]["files"]),
+  ["m-Q4_K_M.gguf"])
+t("plain imatrix file skipped", hr.group_by_quant([("m-imatrix.gguf", 1)]), {})
+
 print(f"\npassed={p} failed={f}")
 sys.exit(1 if f else 0)
