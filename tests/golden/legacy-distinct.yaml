@@ -17,6 +17,7 @@ models:
       --cache-type-v f16
       --parallel 1
       --threads 16
+      --reasoning-budget 1024
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
   "fast":

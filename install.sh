@@ -79,7 +79,7 @@ if [ -f "$catalog" ] && ! cmp -s "$here/models.json" "$catalog"; then
   backup="$catalog.$(date +%Y%m%d-%H%M%S).bak"
   cp "$catalog" "$backup"
   install -m 0644 "$here/models.json" "$catalog"
-  catalog_msg="Catalog updated: $catalog (previous saved as $(basename "$backup"))"
+  catalog_msg="Catalog updated: $catalog (previous saved as $(basename "$backup")). Run 'halo restart' if the service is running."
 fi
 # Keep the uninstaller with the install, so deleting the extracted archive
 # does not leave you without a way to remove halo.

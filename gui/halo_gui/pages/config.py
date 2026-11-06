@@ -190,6 +190,18 @@ class ConfigPage(Page):
         except OSError:
             self.raw.setPlainText("# halo configuration (no file yet)\n")
 
+    # Per-slot settings stay valid after their slot is removed (halo accepts
+    # and can unset them), but no longer appear in the settings list.
+    PER_SLOT = re.compile(r'^HALO_(QUANT|THINK)_[a-z][a-z0-9_]*$')
+
+    def file_values(self):
+        try:
+            with open(self.path(), encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError:
+            return {}
+        return {k: v.strip().strip('"') for k, v in re.findall(r'^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$', text, re.M)}
+
     def save_raw(self):
         known = set(self.fields)
         want, bad = {}, []
@@ -202,7 +214,7 @@ class ConfigPage(Page):
                 bad.append("line %d: %s" % (n, s))
                 continue
             key, value = m.group(1), m.group(2).strip().strip('"')
-            if key not in known:
+            if key not in known and not self.PER_SLOT.match(key):
                 bad.append("line %d: unknown setting %s" % (n, key))
                 continue
             want[key] = value
@@ -211,11 +223,18 @@ class ConfigPage(Page):
             return
         cfg = {s["key"]: s for s in (self.ctx.store.config or {}).get("settings") or []}
         args = ["config"]
+        on_disk = self.file_values()
         for key, value in want.items():
-            if cfg.get(key, {}).get("source") != "file" or cfg[key].get("value") != value:
-                args += ["--set", "%s=%s" % (key, value)]
+            if key not in cfg and on_disk.get(key) == value:
+                continue
+            if key in cfg and cfg[key].get("source") == "file" and cfg[key].get("value") == value:
+                continue
+            args += ["--set", "%s=%s" % (key, value)]
         for key, s in cfg.items():
             if s.get("source") == "file" and key not in want:
+                args += ["--unset", key]
+        for key in sorted(set(on_disk) - set(cfg) - set(want)):
+            if self.PER_SLOT.match(key):
                 args += ["--unset", key]
         if len(args) == 1:
             W.info(self, "config.env", "Nothing changed.")

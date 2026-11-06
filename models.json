@@ -7,7 +7,8 @@
       "purpose": "where real coding work goes; thinks first",
       "default": "qwen3.6-35b",
       "group": "heavy",
-      "profile": "coding"
+      "profile": "coding",
+      "think_budget": 1024
     },
     "fast": {
       "purpose": "low-latency edits, tool loops, agent turns; answers without thinking",

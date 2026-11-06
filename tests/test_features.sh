@@ -35,6 +35,75 @@ golden() {
   fi
 }
 
+echo "Thinking budgets"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+params() { sed -n "s/^        \"$1\": //p" "$sb/cfg/halo/llama-swap.yaml"; }
+run _regen
+expect "coder gets the catalog budget" "$(params coder | jq .reasoning_budget_tokens)" "1024"
+expect "reason stays unlimited" "$(params reason | jq .reasoning_budget_tokens)" "null"
+expect "fast never thinks, so no budget" "$(params fast | jq .reasoning_budget_tokens)" "null"
+HALO_TEST_ENV="HALO_THINK_coder=-1" run _regen
+expect "-1 lifts the catalog budget" "$(params coder | jq .reasoning_budget_tokens)" "null"
+HALO_TEST_ENV="HALO_THINK_coder=256 HALO_THINK_reason=4096 HALO_THINK_fast=512" run _regen
+expect "a setting replaces the budget" "$(params coder | jq .reasoning_budget_tokens)" "256"
+expect "reason can be capped too" "$(params reason | jq .reasoning_budget_tokens)" "4096"
+expect "a budget on a non-thinking profile is ignored" "$(params fast | jq .reasoning_budget_tokens)" "null"
+HALO_TEST_ENV="HALO_THINK_coder=0" run _regen
+expect "0 is kept (end thinking at once)" "$(params coder | jq .reasoning_budget_tokens)" "0"
+run config --set HALO_THINK_coder=abc >/dev/null; rc=$?
+check "a bad budget is refused" test "$rc" -ne 0
+run config --set HALO_THINK_coder=-1 >/dev/null; rc=$?
+check "-1 is accepted" test "$rc" -eq 0
+expect "listed for chat slots only" "$(run config --schema --json | jq -r '[.settings[].key | select(startswith("HALO_THINK_"))] | join(" ")')" "HALO_THINK_coder HALO_THINK_fast HALO_THINK_reason"
+run _regen
+check "budgeted config validates" validate
+run config --unset HALO_THINK_coder >/dev/null
+HALO_TEST_ENV="HALO_SLOT_PARAMS=0" run _regen
+expect "budgets survive HALO_SLOT_PARAMS=0" "$(params coder)" '{"reasoning_budget_tokens":1024}'
+check "and sampling profiles do not" bash -c "! grep -q temperature '$sb/cfg/halo/llama-swap.yaml'"
+run slots add mychat --kind chat >/dev/null
+run models select --set mychat=qwen3.6-35b >/dev/null
+HALO_TEST_ENV="HALO_THINK_mychat=300" run _regen
+expect "an added chat slot on a shared model gets its budget" "$(params mychat)" '{"reasoning_budget_tokens":300}'
+run config --set HALO_THINK_mychat=300 >/dev/null
+run slots rm mychat --yes >/dev/null
+check "slots rm clears the slot's budget" bash -c "! grep -q HALO_THINK_mychat '$sb/cfg/halo/config.env'"
+echo 'HALO_THINK_gone=256' >>"$sb/cfg/halo/config.env"
+run profile save leftover >/dev/null
+run profile load leftover --yes >/dev/null; rc=$?
+check "a leftover per-slot budget does not block profile load" test "$rc" -eq 0
+run config --unset HALO_THINK_gone >/dev/null; rc=$?
+check "a leftover per-slot budget can be unset" test "$rc" -eq 0
+check "and is gone" bash -c "! grep -q HALO_THINK_gone '$sb/cfg/halo/config.env'"
+
+echo "Thinking budget on a model one slot uses"
+stage "$CODER_ONLY" coder/c.gguf
+resolve qwen3-coder-next c.gguf
+run _regen
+check "goes on the server command line" has "--reasoning-budget 1024"
+HALO_TEST_ENV="HALO_THINK_coder=-1" run _regen
+check "-1 leaves it off" bash -c "! grep -q -- '--reasoning-budget' '$sb/cfg/halo/llama-swap.yaml'"
+
+echo "Benchmarks run the served KV cache and batch"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+mkdir -p "$sb/data/halo/bin"
+cat >"$sb/data/halo/bin/llama-bench" <<'STUB'
+#!/bin/sh
+echo "$@" >>"$HOME/bench-args"
+echo '{"n_prompt":512,"n_gen":0,"n_depth":0,"avg_ts":100,"stddev_ts":1,"type_k":"q8_0","n_ubatch":1024}'
+STUB
+chmod +x "$sb/data/halo/bin/llama-bench"
+HALO_TEST_ENV="HALO_UBATCH=1024" run bench coder --json >/dev/null
+check "bench uses the catalog KV type" grep -q -- "-ctk q8_0 -ctv q8_0" "$sb/home/bench-args"
+check "bench uses the served ubatch" grep -q -- "-ub 1024" "$sb/home/bench-args"
+expect "history records the KV type" "$(tail -n1 "$sb/data/halo/bench.jsonl" | jq -r .cache_type_k)" "q8_0"
+: >"$sb/home/bench-args"
+run models flags qwen3.6-35b --set cache_type_k=f16 --set cache_type_v=f16 --set ubatch=2048 >/dev/null
+run bench coder --json >/dev/null
+check "bench follows your override" grep -q -- "-ctk f16 -ctv f16 -ub 2048" "$sb/home/bench-args"
+
 echo "Speculative decoding"
 stage "$CODER_ONLY" coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf
 resolve qwen3-coder-next c.gguf

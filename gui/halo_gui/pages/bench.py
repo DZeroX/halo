@@ -151,8 +151,11 @@ class BenchPage(Page):
             ])
         W.fill_table(self.hist, rows)
         tg = [r for r in runs if r.get("kind") == "bench" and r.get("n_gen")][-12:]
+        # Label each point with its KV cache type: f16 and q8_0 runs of one
+        # model decode at different speeds and should not read as a trend.
         self.chart.set_series([("tg128", W.BLUE, [(i, r["avg_ts"]) for i, r in enumerate(tg)])],
-                              labels=["%s %s" % (r["model"][:14], (r.get("llama_cpp") or "")[:7]) for r in tg])
+                              labels=["%s %s %s" % (r["model"][:14], r.get("cache_type_k") or "f16",
+                                                    (r.get("llama_cpp") or "")[:7]) for r in tg])
 
 
 def QLabelW(text):

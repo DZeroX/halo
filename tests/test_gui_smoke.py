@@ -347,6 +347,8 @@ try:
     with open(os.path.join(sb, "home", ".aider.conf.yml"), "w") as fh:
         fh.write("model: mine\n")
     integ.target.setCurrentIndex([t for _l, t in integ.TARGETS].index("aider"))
+    t("nothing can act on the old target while the new one loads",
+      integ.doc == {} and not integ.apply_btn.isEnabled() and not integ.copy_btn.isEnabled())
     wait_for(lambda: integ.doc.get("target") == "aider", 8000)
     t("an existing YAML config is never rewritten", not integ.apply_btn.isEnabled())
 
@@ -402,6 +404,9 @@ try:
     fd.ck.setCurrentIndex(fd.ck.findData("q8_0"))
     t("flags dialog builds the CLI arguments", fd.args() == ["--set", "ctx=32768", "--set", "cache_type_k=q8_0"],
       fd.args())
+    fd2 = D.FlagsDialog("qwen3.6-35b", {}, effective={"k": "q8_0", "v": "q8_0"})
+    t("flags dialog names the catalog KV default", fd2.ck.itemText(0) == "default (q8_0)", fd2.ck.itemText(0))
+    t("an empty choice sets nothing", fd2.args() == [], fd2.args())
     asd = D.AddSlotDialog()
     asd.name.setText("embed")
     asd.kind.setCurrentIndex(1)

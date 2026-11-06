@@ -48,8 +48,9 @@ class IntegrationsPage(Page):
         where.add(self.steps)
         self.apply_btn = W.button("Apply", self.apply, "dialog-ok-apply")
         self.open_btn = W.button("Open folder", self.open_folder, "folder-open")
-        where.add(W.hbox(self.apply_btn, W.button("Copy", self.copy, "edit-copy"),
-                         W.button("Save as…", self.save, "document-save-as"), self.open_btn))
+        self.copy_btn = W.button("Copy", self.copy, "edit-copy")
+        self.save_btn = W.button("Save as…", self.save, "document-save-as")
+        where.add(W.hbox(self.apply_btn, self.copy_btn, self.save_btn, self.open_btn))
         self.add(where)
 
         self.text = QPlainTextEdit()
@@ -78,6 +79,13 @@ class IntegrationsPage(Page):
         # user has already switched target. Only the newest request may paint.
         self._load_seq = getattr(self, "_load_seq", 0) + 1
         seq = self._load_seq
+        # Until the new target's export arrives, nothing on the page may act
+        # on the previous one: Apply would confirm one client's change and run
+        # another's, and Copy/Save would hand out the wrong text.
+        self.doc = {}
+        self.text.setPlainText("")
+        for b in (self.apply_btn, self.copy_btn, self.save_btn, self.open_btn):
+            b.setEnabled(False)
 
         def done(doc):
             if seq != self._load_seq:
@@ -99,6 +107,8 @@ class IntegrationsPage(Page):
             self.apply_btn.setToolTip("" if apply else "That file already exists and is YAML or plain text; halo will "
                                                        "not rewrite it. Add the lines below to it yourself.")
             self.open_btn.setEnabled(bool(doc.get("path")))
+            self.copy_btn.setEnabled(True)
+            self.save_btn.setEnabled(True)
 
         def failed(job):
             if seq != self._load_seq:
@@ -130,7 +140,8 @@ class IntegrationsPage(Page):
                 W.info(self, "Applied", "\n".join(m for m in msgs if m))
             self.load()
 
-        self.ctx.run(["export", self.current(), "--write", "--yes"], "Apply %s config" % self.target.currentText(),
+        # The target the confirmed text describes, not whatever is selected now.
+        self.ctx.run(["export", d.get("target") or self.current(), "--write", "--yes"], "Apply %s config" % self.target.currentText(),
                      on_done=done)
 
     def copy(self):

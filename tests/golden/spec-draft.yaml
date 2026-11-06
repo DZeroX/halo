@@ -21,6 +21,7 @@ models:
       --spec-draft-model 'SB/data/halo/models/coder/draft/Qwen3-0.6B-Q8_0.gguf'
       --spec-draft-ngl 99
       --spec-draft-n-max 16
+      --reasoning-budget 1024
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
 

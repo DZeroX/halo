@@ -264,14 +264,27 @@ The default is built for tokens per second at a 256K context:
 - **One model, one process.** Slots that select the same model share a
   single `llama-server`. Nothing is swapped or reloaded, there is one warm
   prompt cache, and the weights are stored and downloaded once (in the
-  first such slot's directory). It is preloaded when the service starts.
+  first such slot's directory). It is preloaded when the service starts,
+  including when you have added embedding, speech or image slots.
 - **Slots become request profiles.** A catalog model can publish `sampling`
   presets, and each slot names one with `profile`. llama-swap applies them
   per request name, so the same loaded model answers:
-  - `coder`: thinking on, Qwen's coding sampling (temperature 0.6)
+  - `coder`: thinking on, Qwen's coding sampling (temperature 0.6), with a
+    1024-token thinking budget. On everyday coding requests that measured
+    about 2x faster to a finished answer (a palindrome function: 48 s to
+    21 s) with the same answers.
   - `fast`: thinking off, so no 1-2K thinking tokens before each answer. A
     trivial request drops from about 17 seconds to about 1.
-  - `reason`: thinking on, Qwen's general sampling (temperature 1.0)
+  - `reason`: thinking on, Qwen's general sampling (temperature 1.0), no
+    thinking budget: the slot to use when quality matters more than time.
+
+  Change a budget with `halo config --set HALO_THINK_coder=<tokens>` (-1
+  for unlimited, 0 for none) and `halo restart`. Budgets work for every chat
+  slot, including ones you add and models without sampling profiles, and
+  with `HALO_SLOT_PARAMS=0`: a shared model gets llama.cpp's per-request
+  `reasoning_budget_tokens`, a model only one slot uses gets
+  `--reasoning-budget`. A profile that turns thinking off (`fast`) ignores
+  it.
 
   Profiles override the client's sampling, because greedy decoding
   (`temperature: 0`, which some clients send) makes these models loop while
@@ -286,7 +299,10 @@ The default is built for tokens per second at a 256K context:
 - **Why Q5, not Q4.** UD-Q4_K_XL decodes 5% faster on its own, but its MTP
   drafts are accepted less often (72% vs 80%), so both land at about 78 t/s.
   Q5 is the same speed at higher quality.
-- **Memory.** 26 GiB of weights plus about 5 GiB of KV at 256K leaves room
+- **q8_0 KV cache.** The catalog runs Qwen3.6 with a q8_0 cache: decode
+  measured +11% at 64K and +16% at 196K, the same at short context, and the
+  197K needle test still passes.
+- **Memory.** 26 GiB of weights plus a few GiB of KV at 256K leaves room
   for a large prompt cache (`HALO_CACHE_RAM`), which keeps several long agent
   sessions warm.
 
@@ -777,10 +793,13 @@ it will pick larger quants on its own.
   copies it into a second full-size buffer, which measured 1m48s versus 32s for
   a 55 GiB model on Strix Halo, and pushed the machine into swap. Set
   `HALO_NO_MMAP=1` only if you actually observe load thrash.
-- The KV cache defaults to f16. Quantizing it speeds decode after the context
-  fills but slows prompt ingestion — the wrong trade for agent work — so it is
-  a per-model choice (`halo models flags <id> --set cache_type_k=q8_0`), not a
-  default.
+- The KV cache is f16 unless the catalog says otherwise for a model:
+  qwen3.6-35b ships q8_0, measured faster to decode at 64K and beyond with no
+  loss at short context and prompt speed within a few percent. Change it per
+  model with `halo models flags <id> --set cache_type_k=...`; your choice
+  wins over the catalog, and `halo models flags <id>` shows what is in
+  effect. `halo bench` and `bench-ctx` measure with the same cache type and
+  ubatch the router uses.
 - `--parallel 1` is the default. Speculative decoding inverts and roughly
   halves throughput at higher parallelism on this hardware. Embedding and
   rerank slots use 4, since they serve many short requests.
@@ -908,6 +927,20 @@ none of them touches your service, config, weights or other programs' files.
   twice). `*imatrix*` files are never treated as weights. `Q5_0` is ranked.
 - A catalog schema test (`tests/test_catalog.py`): field types, slot
   defaults, `files` for speech and image models.
+- Thinking budgets per slot: the catalog gives `coder` 1024 tokens
+  (`think_budget`), `HALO_THINK_<slot>` overrides it, for any chat slot.
+  `slots rm` clears a removed slot's budget, and a leftover per-slot
+  setting no longer blocks `profile load`, `profile import` or `--unset`. Measured on everyday
+  coding requests: about 2x faster to the finished answer.
+- The shared chat model is preloaded again when aux slots (embedding,
+  speech, image) exist; an added image slot had cost it its preload, so the
+  first request after a start waited for a cold load.
+- `halo bench` and `bench-ctx` run llama-bench with the model's served KV
+  cache type and ubatch. The history records the cache types and ubatch,
+  `bench history` shows a KV column, and `models quants` only counts runs
+  with the cache type the model is served with.
+- `install.sh` refreshes the catalog in `~/.config/halo` on upgrade (old copy
+  kept as a dated `.bak`).
 - Fixed: the Integrations page could show the previous client's file and
   Apply button when its reload after Apply finished after you had switched
   client.

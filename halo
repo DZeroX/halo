@@ -578,14 +578,35 @@ model_has_profiles() {
   [ -n "$(catalog_get ".models[] | select(.id==\"$1\") | .sampling // empty | keys[0]")" ]
 }
 
-# slot_profile_params <slot> -> compact JSON object, or nothing
+# slot_think_budget <slot> -> thinking budget in tokens, or nothing for
+# unlimited: HALO_THINK_<slot> if set, else the catalog slot's think_budget.
+# -1 means unlimited, 0 no thinking at all.
+slot_think_budget() {
+  local slot="$1" v="HALO_THINK_$1" b
+  [ "$(slot_kind "$slot")" = "chat" ] || return 0
+  b="${!v:-}"
+  [ -n "$b" ] || b=$(catalog_get ".slots.\"$slot\".think_budget // empty" 2>/dev/null || true)
+  [[ "$b" =~ ^(0|[1-9][0-9]*)$ ]] && printf '%s' "$b"
+  return 0
+}
+
+# slot_profile_params <slot> -> compact JSON object, or nothing: the slot's
+# catalog sampling profile (unless HALO_SLOT_PARAMS=0), plus its thinking
+# budget as reasoning_budget_tokens. The budget applies with or without a
+# profile, except on a profile that turns thinking off, where the template
+# never opens a thought to end.
 slot_profile_params() {
-  local slot="$1" profile
-  [ "${HALO_SLOT_PARAMS:-1}" != "0" ] || return 0
-  profile=$(slot_profile "$slot")
-  [ -n "$profile" ] || return 0
-  catalog | jq -c --arg id "$(selected_for_slot "$slot")" --arg p "$profile" \
-    'first(.models[] | select(.id == $id) | .sampling[$p]? // empty)'
+  local slot="$1" profile="" budget
+  [ "${HALO_SLOT_PARAMS:-1}" = "0" ] || profile=$(slot_profile "$slot")
+  budget=$(slot_think_budget "$slot")
+  [ -n "$profile" ] || [ -n "$budget" ] || return 0
+  catalog | jq -c --arg id "$(selected_for_slot "$slot")" --arg p "$profile" --arg b "$budget" '
+    (if $p == "" then null
+     else first(.models[] | select(.id == $id) | .sampling[$p]? // empty) end) as $prof
+    | ($prof // {})
+    | if $b != "" and .chat_template_kwargs.enable_thinking != false then
+        . + {reasoning_budget_tokens: ($b | tonumber)} else . end
+    | select(. != {})'
 }
 
 slot_profile() { catalog_get ".slots.\"$1\".profile // empty"; }
@@ -1408,6 +1429,13 @@ HALO_ENTRY
       fi
 
       spec_flags=$(spec_flags_for "$key" "${key_slots[$key]}")
+      # A model only one slot uses runs under the slot's name with no request
+      # filters, so its thinking budget goes on the server command line.
+      local think_flag="" tb
+      if [ "$key" = "$slot" ] && [ "$(slot_kind "$slot")" = "chat" ]; then
+        tb=$(slot_think_budget "$slot")
+        [ -z "$tb" ] || think_flag=$'\n      --reasoning-budget '"$tb"
+      fi
 
       cat <<HALO_ENTRY
   "$key":
@@ -1423,7 +1451,7 @@ HALO_ENTRY
       --cache-type-k ${o_ck:-f16}
       --cache-type-v ${o_cv:-f16}
       --parallel ${o_par:-1}
-      --threads ${o_thr:-$HALO_THREADS}$e_ubatch$cram_flag$metrics_flag$spec_flags$e_extra
+      --threads ${o_thr:-$HALO_THREADS}$e_ubatch$cram_flag$metrics_flag$spec_flags$think_flag$e_extra
     proxy: "http://127.0.0.1:\${PORT}"
     ttl: $HALO_IDLE_TTL
 HALO_ENTRY
@@ -1475,14 +1503,24 @@ HALO_ENTRY
       for key in $aux_members; do echo "      - \"$key\""; done
     fi
 
-    # When one process serves everything, load it at boot so the first request
-    # does not wait for a cold start.
-    if [ ${#keys[@]} -eq 1 ] && [ "${keys[0]}" != "${key_slot0[${keys[0]}]}" ]; then
+    # When one process serves every chat slot, load it at boot so the first
+    # request does not wait for a cold start. Embedding, rerank, speech and
+    # image slots do not count (by kind, not group: a chat slot can sit in
+    # the aux group): they load on demand beside it, and an added image slot
+    # must not cost the chat model its preload.
+    local -a chat_keys=()
+    local ks
+    for key in "${keys[@]}"; do
+      for ks in ${key_slots[$key]}; do
+        [ "$(slot_kind "$ks")" = "chat" ] && { chat_keys+=("$key"); break; }
+      done
+    done
+    if [ ${#chat_keys[@]} -eq 1 ] && [ "${chat_keys[0]}" != "${key_slot0[${chat_keys[0]}]}" ]; then
       echo
       echo "hooks:"
       echo "  on_startup:"
       echo "    preload:"
-      echo "      - \"${keys[0]}\""
+      echo "      - \"${chat_keys[0]}\""
     fi
   } >"$SWAP_CONFIG"
 }
@@ -2901,6 +2939,18 @@ refuse_if_loaded() {
 
 BENCH_HISTORY="$DATA_DIR/bench.jsonl"
 
+# bench_flags <model-id> -> llama-bench flags matching how the router serves
+# the model: its KV cache type and ubatch size. Without them a benchmark
+# measures f16 and llama.cpp's default batch, not what your slots run.
+bench_flags() {
+  local sel="$1" ub
+  printf -- '-ctk %s -ctv %s' "$(model_cache_type "$sel" k)" "$(model_cache_type "$sel" v)"
+  ub=$(model_override "$sel" ubatch)
+  [[ "$ub" =~ ^[1-9][0-9]*$ ]] || ub="$HALO_UBATCH"
+  [[ "$ub" =~ ^[1-9][0-9]*$ ]] && printf -- ' -ub %s' "$ub"
+  return 0
+}
+
 # bench_record <kind> <slot> <model-id>: read llama-bench JSON Lines on stdin,
 # add who/what/when, append them to the history and emit them as events.
 bench_record() {
@@ -2915,7 +2965,8 @@ bench_record() {
         quant: ($quant | select(. != "") // null),
         llama_cpp: (.build_commit // null),
         n_prompt: (.n_prompt // 0), n_gen: (.n_gen // 0), n_depth: (.n_depth // 0),
-        avg_ts: (.avg_ts // 0), stddev_ts: (.stddev_ts // 0)
+        avg_ts: (.avg_ts // 0), stddev_ts: (.stddev_ts // 0),
+        cache_type_k: (.type_k // null), cache_type_v: (.type_v // null), n_ubatch: (.n_ubatch // null)
       }' <<<"$line" 2>/dev/null) || continue
     printf '%s\n' "$rec" >>"$BENCH_HISTORY"
     event bench_row --argjson r "$rec" -- '$r'
@@ -2942,17 +2993,19 @@ cmd_bench() {
   say "Benchmarking $slot ($sel)"
   note "Catalog speeds were measured on a Flow Z13 with this same tg128 test."
   note "Nothing prints until the first result row completes - allow several minutes."
-  local out err rc=0
+  local out err rc=0 bflags
+  # Word-split on purpose: bench_flags emits plain "-flag value" pairs.
+  read -ra bflags <<<"$(bench_flags "$sel")"
   out=$(mktemp "${TMPDIR:-/tmp}/halo-bench.XXXXXX")
   err=$(mktemp "${TMPDIR:-/tmp}/halo-bench.XXXXXX")
   if [ "$HALO_JSON" = "1" ]; then
     AMD_VULKAN_ICD=RADV "$BIN_DIR/llama-bench" \
-      -m "$path" -p 512 -n 128 -r 3 --flash-attn on -o jsonl >"$out" 2>"$err" || rc=$?
+      -m "$path" -p 512 -n 128 -r 3 --flash-attn on "${bflags[@]}" -o jsonl >"$out" 2>"$err" || rc=$?
   else
     # The table goes to the terminal as before; a JSON copy goes to stderr
     # for the history, mixed with Vulkan's log lines, hence the grep below.
     AMD_VULKAN_ICD=RADV "$BIN_DIR/llama-bench" \
-      -m "$path" -p 512 -n 128 -r 3 --flash-attn on -oe jsonl 2>"$err" || rc=$?
+      -m "$path" -p 512 -n 128 -r 3 --flash-attn on "${bflags[@]}" -oe jsonl 2>"$err" || rc=$?
     grep '^{' "$err" >"$out" 2>/dev/null || true
   fi
   if [ "$rc" -ne 0 ]; then
@@ -2985,13 +3038,13 @@ bench_history() {
     jq -s --arg slot "$slot" '{runs: [.[] | select($slot == "" or .slot == $slot)]}' "$BENCH_HISTORY"
     return 0
   fi
-  printf '  %-16s %-9s %-7s %-20s %-12s %-9s %-7s %s\n' DATE KIND SLOT MODEL QUANT TEST DEPTH "T/S"
+  printf '  %-16s %-9s %-7s %-20s %-12s %-5s %-9s %-7s %s\n' DATE KIND SLOT MODEL QUANT KV TEST DEPTH "T/S"
   jq -r --arg slot "$slot" 'select($slot == "" or .slot == $slot)
-    | [(.ts | strftime("%Y-%m-%d %H:%M")), .kind, .slot, .model, (.quant // "-"),
+    | [(.ts | strftime("%Y-%m-%d %H:%M")), .kind, .slot, .model, (.quant // "-"), (.cache_type_k // "f16"),
        (if .n_prompt > 0 then "pp\(.n_prompt)" else "tg\(.n_gen)" end),
        (.n_depth | tostring), (.avg_ts * 10 | round / 10 | tostring), (.llama_cpp // "-")] | @tsv' \
-    "$BENCH_HISTORY" | while IFS=$'\t' read -r d k sl m q t dep ts _; do
-      printf '  %-16s %-9s %-7s %-20s %-12s %-9s %-7s %s\n' "$d" "$k" "$sl" "$m" "$q" "$t" "$dep" "$ts"
+    "$BENCH_HISTORY" | while IFS=$'\t' read -r d k sl m q kv t dep ts _; do
+      printf '  %-16s %-9s %-7s %-20s %-12s %-5s %-9s %-7s %s\n' "$d" "$k" "$sl" "$m" "$q" "$kv" "$t" "$dep" "$ts"
     done
 }
 
@@ -3062,13 +3115,14 @@ cmd_bench_ctx() {
     # -d sets how much context is already present before the timed prompt, so
     # this measures prefill speed at depth rather than from empty. llama-bench
     # sizes the context itself from -p and -d; there is no context flag.
-    local errfile rc reason
+    local errfile rc reason bflags
+    read -ra bflags <<<"$(bench_flags "$sel")"
     errfile=$(mktemp "$BENCH_TMP/err.XXXXXX")
     rc=0
     json=$("$BIN_DIR/llama-bench" \
              --model "$path" \
              -p 512 -n 64 -d "$size" \
-             -r 1 --flash-attn on -o json 2>"$errfile") || rc=$?
+             -r 1 --flash-attn on "${bflags[@]}" -o json 2>"$errfile") || rc=$?
 
     elapsed=$(( SECONDS - started ))
     [ "$HALO_JSON" = "1" ] || printf '  %s        finished in %s%s\n' "$C_DIM" "$(fmt_duration "$elapsed")" "$C_RESET"
@@ -3342,7 +3396,8 @@ ctx_hint() {
 # Types: port, int, ctx (int >= 512), intopt (int or empty), cacheram (MiB, 0,
 # -1 or empty), bool (0/1), quant, quantopt (quant or empty), memsize (e.g.
 # 116G, or empty), intlist (space-separated ints), number, listen (an IPv4
-# address), path (a file path, or empty), enum:<a|b|c>.
+# address), path (a file path, or empty), think (-1, 0, a token count, or
+# empty), enum:<a|b|c>.
 config_keys() {
   local slot
   cat <<'EOF'
@@ -3375,6 +3430,10 @@ HALO_PROFILE_ON_BATTERY	profile	guard	0	profile the guard loads when running on 
 EOF
   for slot in "${SLOTS[@]}"; do
     printf 'HALO_QUANT_%s\tquantopt\tmodels\t0\tpin the quant for slot %s (empty = automatic)\n' "$slot" "$slot"
+  done
+  for slot in "${SLOTS[@]}"; do
+    [ "$(slot_kind "$slot")" = "chat" ] || continue
+    printf 'HALO_THINK_%s\tthink\tmodels\t0\tthinking budget for slot %s in tokens, when its model thinks (empty = catalog default, -1 = unlimited, 0 = none)\n' "$slot" "$slot"
   done
 }
 
@@ -3429,6 +3488,7 @@ config_presets() {
     HALO_GUARD_SUSTAIN_S) printf '%s\n' "30|30 s (default)" "120|2 min" ;;
     HALO_GUARD_ON_BATTERY) printf '%s\n' "none|do nothing (default)" "unload-heavy|unload heavy models" "unload-all|unload everything" ;;
     HALO_GUARD_BATTERY_PCT) printf '%s\n' "20|20% (default)" "10|10%" ;;
+    HALO_THINK_*) printf '%s\n' "|catalog default" "-1|unlimited: best on hard problems" "4096|long" "1024|balanced" "256|quick" "0|no thinking" ;;
     HALO_QUANT_*) printf '%s\n' "|automatic" "UD-Q4_K_XL|~4 bits" "UD-Q5_K_XL|balanced" "Q6_K|higher quality" "Q8_0|near-lossless" ;;
   esac
 }
@@ -3454,6 +3514,7 @@ config_default() {
     HALO_GUARD_SUSTAIN_S) echo 30 ;;
     HALO_GUARD_ON_BATTERY) echo none ;;
     HALO_GUARD_BATTERY_PCT) echo 20 ;;
+    HALO_THINK_*) catalog_get ".slots.\"${1#HALO_THINK_}\".think_budget // -1" 2>/dev/null || echo -1 ;;
     *) echo "" ;;
   esac
 }
@@ -3464,7 +3525,15 @@ quant_budget_default() {
   printf '%s' "$b"
 }
 
-config_type() { config_keys | awk -F'\t' -v k="$1" '$1==k { print $2; exit }'; }
+config_type() {
+  # Per-slot keys keep their type even after the slot is gone, so a leftover
+  # line can still be unset, and a profile from a setup with more slots loads.
+  case "$1" in
+    HALO_THINK_*) [[ "$1" =~ ^HALO_THINK_[a-z][a-z0-9_]*$ ]] && { echo think; return; } ;;
+    HALO_QUANT_*) [[ "$1" =~ ^HALO_QUANT_[a-z][a-z0-9_]*$ ]] && { echo quantopt; return; } ;;
+  esac
+  config_keys | awk -F'\t' -v k="$1" '$1==k { print $2; exit }'
+}
 
 # config_valid <KEY> <value> -> 0, or prints why not and returns 1
 config_valid() {
@@ -3481,6 +3550,7 @@ config_valid() {
               printf '%s must be a token count of at least 512' "$key" ;;
     intopt)   [[ "$v" =~ ^(0|[1-9][0-9]*)?$ ]] && return 0; printf '%s must be a whole number or empty' "$key" ;;
     cacheram) [[ "$v" =~ ^(-1|0|[1-9][0-9]*)?$ ]] && return 0; printf '%s must be MiB, 0 or -1' "$key" ;;
+    think)    [[ "$v" =~ ^(-1|0|[1-9][0-9]*)?$ ]] && return 0; printf '%s must be a token count, 0, -1, or empty' "$key" ;;
     bool)     [[ "$v" =~ ^[01]$ ]] && return 0; printf '%s must be 0 or 1' "$key" ;;
     memsize)  [[ "$v" =~ ^([0-9]+[KMGT]?)?$ ]] && return 0; printf '%s must look like 116G' "$key" ;;
     intlist)  [[ "$v" =~ ^[1-9][0-9]*( [1-9][0-9]*)*$ ]] && return 0; printf '%s must be numbers separated by spaces' "$key" ;;
@@ -3918,6 +3988,11 @@ ${B}Settings${R}
   HALO_SLOT_PARAMS       0 stops per-slot request profiles  (1)
   HALO_QUANT_BUDGET_GIB  per-model size ceiling             (60% of GTT)
   HALO_QUANT_<slot>      pin one slot to a quant            (unset)
+  HALO_THINK_<slot>      thinking budget in tokens; -1 = unlimited,
+                         0 = none (catalog: coder 1024, others unlimited).
+                         Sent per request on shared models, as
+                         --reasoning-budget on a model one slot uses; a
+                         profile that turns thinking off ignores it.
   HALO_QUANT_CEILING     best quant refresh will pick       (UD-Q5_K_XL)
   HALO_CTX_SIZES         sizes bench-ctx tries              (32K-256K)
   HALO_SEARCH_DETAIL     results to enrich in search        (8)
@@ -3960,9 +4035,12 @@ EOF
   start|stop|restart) cat <<EOF
 ${B}halo start | stop | restart${R}
 
-Controls the llama-swap service. When every slot shares one model (the
-default), it is preloaded at start so the first request does not wait. In
+Controls the llama-swap service. When every chat slot shares one model (the
+default), it is preloaded at start so the first request does not wait;
+embedding, speech and image slots do not change that and load on demand. In
 other layouts models load on demand: the first request for each loads it.
+'halo start' uses the router config as it is; 'halo restart' regenerates it
+first, so run restart after changing settings or upgrading.
 
 ${B}Examples${R}
   halo start
@@ -4623,7 +4701,9 @@ llama-server settings for one model, whichever slot serves it:
   ctx, ubatch, parallel, threads, cache_type_k, cache_type_v (f16, q8_0, ...),
   extra (more flags, e.g. "--no-warmup --top-k 20")
 Values are validated; extra accepts only --flag [value] items. Stored in
-models.user.json, so they survive catalog updates.
+models.user.json, so they survive catalog updates, and they win over the
+catalog's own defaults (qwen3.6-35b ships a q8_0 KV cache). With no
+arguments it lists your overrides and the KV cache type in effect.
 
 ${B}Examples${R}
   halo models flags qwen3.6-35b --set cache_type_k=q8_0 --set cache_type_v=q8_0
@@ -5514,8 +5594,11 @@ models_quants() {
     cur_quant=$(resolved_get "$sel" quant 2>/dev/null || true)
   fi
   local hist='[]'
-  [ -s "$BENCH_HISTORY" ] && [ -n "$sel" ] && hist=$(jq -s --arg m "$sel" \
-    '[.[] | select(.model == $m and .kind == "bench" and .n_gen > 0) | {quant, avg_ts}]' "$BENCH_HISTORY")
+  # Only runs with the KV cache type the model is served with: f16 and q8_0
+  # decode at different speeds, so mixing them would blur "measured". Runs
+  # from before the type was recorded were f16.
+  [ -s "$BENCH_HISTORY" ] && [ -n "$sel" ] && hist=$(jq -s --arg m "$sel" --arg kv "$(model_cache_type "$sel" k)" \
+    '[.[] | select(.model == $m and .kind == "bench" and .n_gen > 0 and (.cache_type_k // "f16") == $kv) | {quant, avg_ts}]' "$BENCH_HISTORY")
   local qtmp
   qtmp=$(mktemp "${TMPDIR:-/tmp}/halo-quants.XXXXXX")
   info_to_json <<<"$info" | jq --argjson total "${total:-0}" --argjson active "${active:-0}" \
@@ -6192,6 +6275,7 @@ slots_rm() {
   catalog_invalidate
   unset "SLOT_$name" "SPEC_$name"
   unset_config_var "HALO_QUANT_$name"
+  unset_config_var "HALO_THINK_$name"
   mapfile -t SLOTS < <(catalog_read | jq -r '.slots | keys_unsorted[]')
   save_slots
   write_swap_config
@@ -6233,7 +6317,7 @@ profile_file_ok() {
     [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(\"[A-Za-z0-9\ ._:/+-]*\"|[A-Za-z0-9._:/+-]*)$ ]] || return 1
     key="${BASH_REMATCH[1]}"
     case "$kind" in
-      config.env) [[ "$known" == *" $key "* ]] || [[ "$key" =~ ^HALO_QUANT_[a-z][a-z0-9_]*$ ]] || return 1 ;;
+      config.env) [[ "$known" == *" $key "* ]] || [[ "$key" =~ ^HALO_(QUANT|THINK)_[a-z][a-z0-9_]*$ ]] || return 1 ;;
       slots.conf) [[ "$key" =~ ^(SLOT|SPEC)_[a-z][a-z0-9_]*$ ]] || return 1 ;;
       *) return 1 ;;
     esac

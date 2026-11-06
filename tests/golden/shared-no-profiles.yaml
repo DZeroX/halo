@@ -21,9 +21,11 @@ models:
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
     aliases:
-      - "coder"
       - "fast"
       - "reason"
+    filters:
+      setParamsByID:
+        "coder": {"reasoning_budget_tokens":1024}
 
 groups:
   # One heavy model at a time; the fast seat may stay resident.

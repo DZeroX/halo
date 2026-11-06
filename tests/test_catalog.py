@@ -83,6 +83,10 @@ for name, s in cat["slots"].items():
         t(f"slot {name} default serves it", dm["slot"] == name or name in dm.get("also", []), d)
     t(f"slot {name} group", s.get("group") in ("heavy", "fast", "aux"), str(s.get("group")))
     t(f"slot {name} profile", s.get("profile") in PROFILES, str(s.get("profile")))
+    if "think_budget" in s:
+        tb = s["think_budget"]
+        t(f"slot {name} think_budget is -1, 0 or a token count",
+          isinstance(tb, int) and not isinstance(tb, bool) and tb >= -1, str(tb))
 
 # These two must stay out (or inert): golden files and the sampling tests rely on it.
 for gone in ("glm-4.7-flash", "gpt-oss-120b"):

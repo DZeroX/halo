@@ -278,7 +278,7 @@ class SlotsPage(Page):
 
     def edit_flags(self, model_id):
         def got(d):
-            dlg = D.FlagsDialog(model_id, d.get("overrides") or {}, self)
+            dlg = D.FlagsDialog(model_id, d.get("overrides") or {}, self, effective=d.get("cache_type"))
             if dlg.exec():
                 args = dlg.args()
                 if args:

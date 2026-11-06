@@ -53,13 +53,13 @@ class FlagsDialog(W.Dialog):
 
     CACHE = ["", "f16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl", "bf16", "f32"]
 
-    def __init__(self, model_id, current, parent=None):
+    def __init__(self, model_id, current, parent=None, effective=None):
         super().__init__(parent)
         self.setWindowTitle("Server flags: %s" % model_id)
         self.current = {k: str(v) for k, v in (current or {}).items()}
         form = QFormLayout(self)
         form.addRow(W.dim_label("Per-model llama-server settings. Empty means halo's default. "
-                                "Quantizing the KV cache to q8_0 halves its memory at a small quality cost."))
+                                "A q8_0 KV cache halves its memory and decodes faster at long context."))
         self.ctx = self._spin(0, 1048576, 1024, "default (from Settings)")
         self.ubatch = self._spin(0, 16384, 128, "default")
         self.parallel = self._spin(0, 32, 1, "default (1)")
@@ -68,7 +68,13 @@ class FlagsDialog(W.Dialog):
         self.cv = QComboBox()
         for box in (self.ck, self.cv):
             for c in self.CACHE:
-                box.addItem(c or "default (f16)", c)
+                box.addItem(c or "default", c)
+        # Name what "default" means for this model: the catalog may ship one
+        # (qwen3.6-35b runs q8_0), so a fixed "f16" label would mislead.
+        eff = effective or {}
+        for box, k in ((self.ck, "k"), (self.cv, "v")):
+            if not self.current.get("cache_type_" + k):
+                box.setItemText(0, "default (%s)" % (eff.get(k) or "f16"))
         self.extra = QLineEdit()
         self.extra.setPlaceholderText("e.g. --no-warmup --top-k 20")
         for key, w in (("ctx", self.ctx), ("ubatch", self.ubatch), ("parallel", self.parallel),
