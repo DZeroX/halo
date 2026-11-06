@@ -471,7 +471,7 @@ def cmd_resolve(argv):
 
     chosen = groups[quant]
     if chosen.get("dropped"):
-        sys.stderr.write("warning: %s has more than one %s copy; using %s, ignoring %s\n" % (
+        sys.stderr.write("warning: %s has more than one %s file set; using %s, ignoring %s\n" % (
             repo, quant, ", ".join(chosen["files"]), ", ".join(chosen["dropped"])))
     # Line 1: summary. Lines 2+: one file path each.
     print("QUANT\t%s\t%d\t%s\t%d" % (quant, chosen["bytes"], reason, len(groups)))
