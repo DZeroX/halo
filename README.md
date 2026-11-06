@@ -897,6 +897,12 @@ none of them touches your service, config, weights or other programs' files.
 
   Qwen3.6 stays the default in every slot. Flint is added as a `coder`
   option. Xing4.0-29B-A4B is left out: it hung the GPU's compute queue.
+- Qwen3.6 runs with a q8_0 KV cache by default (catalog `cache_type_k` /
+  `cache_type_v`): measured +11% decode at 64K and +16% at 196K, unchanged
+  at short context, with the 197K needle test still passing. Your own
+  `halo models flags` override wins; `halo models flags <id>` shows the
+  cache type in effect. Also measured and not adopted: UD-Q4_K_XL (+3%) and
+  `--ubatch-size 2048` (slower prompts).
 - `halo-resolve`: each quant uses one file set, and copies whose names differ
   only in letter case are dropped with a warning (they had been counted
   twice). `*imatrix*` files are never treated as weights. `Q5_0` is ranked.

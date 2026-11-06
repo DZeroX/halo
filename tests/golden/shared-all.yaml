@@ -14,8 +14,8 @@ models:
       --flash-attn on
       --jinja
       --ctx-size 131072
-      --cache-type-k f16
-      --cache-type-v f16
+      --cache-type-k q8_0
+      --cache-type-v q8_0
       --parallel 1
       --threads 16
       --ubatch-size 1024

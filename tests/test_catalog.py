@@ -38,7 +38,9 @@ TYPES = {
     "needs_fork": bool, "mtp": int, "draft_n": int,
     "also": list, "discover": list, "files": list,
     "sampling": dict, "bytes": int, "quant": str, "args": str,
+    "cache_type_k": str, "cache_type_v": str,
 }
+CACHE_TYPES = {"f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"}
 REQUIRED = ("id", "slot", "note")
 SLOTS = set(cat["slots"]) | {"embed", "rerank", "stt", "image", "draft"}
 PROFILES = {"coding", "instruct", "thinking"}
@@ -60,6 +62,9 @@ for m in models:
         t(f"{mid} names its files", bool(m.get("files")))
     if not mid.startswith("none"):
         t(f"{mid} has a repo", bool(m.get("repo")))
+    for k in ("cache_type_k", "cache_type_v"):
+        if k in m:
+            t(f"{mid}.{k} is a llama.cpp cache type", m[k] in CACHE_TYPES, str(m[k]))
     if "mtp" in m:
         t(f"{mid}.mtp is a draft length", 1 <= m["mtp"] <= 8, str(m["mtp"]))
     for prof, s in m.get("sampling", {}).items():

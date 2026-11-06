@@ -151,6 +151,8 @@
       "swebench_source": "Qwen model card (SWE-bench Verified, self-reported)",
       "needs_fork": false,
       "mtp": 2,
+      "cache_type_k": "q8_0",
+      "cache_type_v": "q8_0",
       "sampling": {
         "coding": {
           "chat_template_kwargs": {

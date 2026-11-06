@@ -1091,6 +1091,18 @@ valid_cache_type() {
   return 1
 }
 
+# model_cache_type <id> k|v -> the KV cache type a model runs with: your
+# 'halo models flags' override, else the catalog's measured default
+# (cache_type_k / cache_type_v), else f16. Invalid values fall through.
+model_cache_type() {
+  local t
+  t=$(model_override "$1" "cache_type_$2")
+  valid_cache_type "$t" && { printf '%s' "$t"; return 0; }
+  t=$(model_field "$1" "cache_type_$2" 2>/dev/null || true)
+  valid_cache_type "$t" && { printf '%s' "$t"; return 0; }
+  printf 'f16'
+}
+
 # Extra llama-server flags: "--flag" or "--flag value" items only, from a
 # conservative character set, so nothing can break out of the YAML or the
 # command line llama-swap runs.
@@ -1318,8 +1330,8 @@ write_swap_config() {
       local o_ctx o_ub o_ck o_cv o_par o_thr o_extra
       o_ctx=$(model_override "$sel" ctx);         [[ "$o_ctx" =~ ^[0-9]+$ ]] || o_ctx=""
       o_ub=$(model_override "$sel" ubatch);       [[ "$o_ub" =~ ^[0-9]+$ ]] || o_ub=""
-      o_ck=$(model_override "$sel" cache_type_k); valid_cache_type "$o_ck" || o_ck=""
-      o_cv=$(model_override "$sel" cache_type_v); valid_cache_type "$o_cv" || o_cv=""
+      o_ck=$(model_cache_type "$sel" k)
+      o_cv=$(model_cache_type "$sel" v)
       o_par=$(model_override "$sel" parallel);    [[ "$o_par" =~ ^[1-9][0-9]?$ ]] || o_par=""
       o_thr=$(model_override "$sel" threads);     [[ "$o_thr" =~ ^[1-9][0-9]*$ ]] || o_thr=""
       o_extra=$(model_override "$sel" extra);     valid_extra_flags "$o_extra" || o_extra=""
@@ -5421,12 +5433,15 @@ models_flags() {
   if [ ${#sets[@]} -eq 0 ] && [ ${#unsets[@]} -eq 0 ]; then
     local cur='{}'
     [ -s "$USER_CATALOG" ] && cur=$(jq -c --arg id "$id" '.overrides[$id] // {}' "$USER_CATALOG")
+    local eff_k eff_v
+    eff_k=$(model_cache_type "$id" k); eff_v=$(model_cache_type "$id" v)
     if [ "$HALO_JSON" = "1" ]; then
-      jq -n --arg id "$id" --argjson o "$cur" --arg keys "$OVERRIDE_KEYS" \
-        '{model: $id, overrides: $o, keys: ($keys | split(" "))}'
+      jq -n --arg id "$id" --argjson o "$cur" --arg keys "$OVERRIDE_KEYS" --arg ck "$eff_k" --arg cv "$eff_v" \
+        '{model: $id, overrides: $o, keys: ($keys | split(" ")), cache_type: {k: $ck, v: $cv}}'
     else
       if [ "$cur" = "{}" ]; then note "$id: no overrides; halo's defaults apply"
       else jq -r 'to_entries[] | "  \(.key) = \(.value)"' <<<"$cur"; fi
+      note "KV cache: K $eff_k, V $eff_v"
       note "Keys: $OVERRIDE_KEYS"
     fi
     return 0
@@ -5570,8 +5585,8 @@ cmd_plan() {
     done
     o_ctx=$(model_override "$sel" ctx); [ -z "$o_ctx" ] || ctx="$o_ctx"
     [ -z "$ctx_override" ] || ctx="$ctx_override"
-    ck=$(model_override "$sel" cache_type_k); ck=${ck:-f16}
-    cv=$(model_override "$sel" cache_type_v); cv=${cv:-f16}
+    ck=$(model_cache_type "$sel" k)
+    cv=$(model_cache_type "$sel" v)
     info='{}'
     if path=$(slot_model_path "$slot" 2>/dev/null); then
       bytes=$(du -sbL "$(dirname "$path")" 2>/dev/null | cut -f1 || echo 0)

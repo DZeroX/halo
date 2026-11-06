@@ -191,9 +191,20 @@ expect "ggufinfo kv layers" "$(jq .kv_layers <<<"$info")" "10"
 expect "ggufinfo skips arrays" "$(jq -r .arch <<<"$info")" "qwen35moe"
 resolve qwen3.6-35b q.gguf
 out=$(run plan --json)
-# 10 layers x 2 heads x 131072 ctx x (256 + 256) x 2 bytes. The shared process
-# takes the largest context its slots ask for, and sits in the fast group.
-expect "plan KV estimate" "$(jq '.keys[0].kv' <<<"$out")" "$(( 10 * 2 * 131072 * 512 * 2 ))"
+# 10 layers x 2 heads x 131072 ctx x (256 + 256) x 1.0625 bytes: the catalog
+# runs qwen3.6-35b with a q8_0 KV cache. The shared process takes the largest
+# context its slots ask for, and sits in the fast group.
+expect "plan KV estimate" "$(jq '.keys[0].kv' <<<"$out")" "$(( 10 * 2 * 131072 * 512 * 17 / 16 ))"
+# Your own override beats the catalog default, in the plan and the router config.
+run models flags qwen3.6-35b --set cache_type_k=f16 --set cache_type_v=f16 >/dev/null
+out=$(run plan --json)
+expect "override beats catalog KV type" "$(jq '.keys[0].kv' <<<"$out")" "$(( 10 * 2 * 131072 * 512 * 2 ))"
+run _regen >/dev/null
+check "override reaches the router config" has "--cache-type-k f16"
+run models flags qwen3.6-35b --unset cache_type_k --unset cache_type_v >/dev/null
+out=$(run plan --json)
+expect "unset falls back to the catalog" "$(jq '.keys[0].kv' <<<"$out")" "$(( 10 * 2 * 131072 * 512 * 17 / 16 ))"
+expect "flags reports the catalog KV type" "$(run models flags qwen3.6-35b --json | jq -c .cache_type)" '{"k":"q8_0","v":"q8_0"}'
 expect "plan takes the largest context of a shared process" "$(jq '.keys[0].ctx' <<<"$out")" "131072"
 expect "plan puts a process serving fast in the fast group" "$(jq -r '.keys[0].group' <<<"$out")" "fast"
 expect "plan fits" "$(jq '.fits' <<<"$out")" "true"
