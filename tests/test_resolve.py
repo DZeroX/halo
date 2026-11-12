@@ -273,5 +273,42 @@ t("imatrix file skipped even with a quant label",
   ["m-Q4_K_M.gguf"])
 t("plain imatrix file skipped", hr.group_by_quant([("m-imatrix.gguf", 1)]), {})
 
+# --- llama-quantize's short K names, as huihui-ai ships them ---
+# "Q5_K" is llama-quantize's alias for Q5_K_M. Unrecognised, a repo offering
+# Q2_K..Q8_0 resolved to Q2_K at a 67 GiB budget.
+t("Q5_K recognised", hr.quant_of("Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q5_K.gguf"), "Q5_K")
+t("Q4_K recognised", hr.quant_of("m-ggml-model-Q4_K.gguf"), "Q4_K")
+t("Q3_K recognised", hr.quant_of("m-ggml-model-Q3_K.gguf"), "Q3_K")
+t("Q5_K_M is still Q5_K_M", hr.quant_of("m-Q5_K_M.gguf"), "Q5_K_M")
+t("Q3_K_S is still unknown", hr.quant_of("m-Q3_K_S.gguf"), None)
+t("Q5_K ranks with Q5_K_M", hr.rank_of("Q5_K") == hr.rank_of("Q5_K_M") + 1, True)
+t("Q4_K ranks with Q4_K_M", hr.rank_of("Q4_K") == hr.rank_of("Q4_K_M") + 1, True)
+huihui = hr.group_by_quant([("m-ggml-model-Q2_K.gguf", 13), ("m-ggml-model-Q4_K.gguf", 21),
+                            ("m-ggml-model-Q5_K.gguf", 25), ("m-ggml-model-Q8_0.gguf", 38)])
+t("short K names: the Q5 class is chosen under the ceiling",
+  hr.choose_quant(huihui, 67 * 1024 ** 3)[0], "Q5_K")
+
+# --- patch files (huihui's patch-unsloth) cannot be loaded ---
+t("patch files are never a quant",
+  hr.group_by_quant([("patch-unsloth/patch-unsloth-all/m-patch-all-0.gguf", 19),
+                     ("patch-unsloth/m-Q4_K_M-patch.gguf", 5), ("m-Q4_K_M.gguf", 9)])["Q4_K_M"]["files"],
+  ["m-Q4_K_M.gguf"])
+
+# --- an include pattern keeps one family of files in a mixed repo ---
+# huihui's Flash-Next repo holds abliterated Unsloth quants (unsloth-*/) and
+# GSQ ones (swift-*/); the catalog entry asks for the Unsloth ones only.
+mixed = [("swift-IQ2_XS/S-IQ2_XS-00001-of-00002.gguf", 40), ("swift-IQ2_XS/S-IQ2_XS-00002-of-00002.gguf", 28),
+         ("unsloth-UD-IQ4_XS/F-UD-IQ4_XS-00001-of-00002.gguf", 50),
+         ("unsloth-UD-IQ4_XS/F-UD-IQ4_XS-00002-of-00002.gguf", 44), ("mmproj-BF16.gguf", 1)]
+inc = hr.group_by_quant(mixed, include="^unsloth-")
+t("include: other families dropped", sorted(inc), ["UD-IQ4_XS"])
+t("include: projector still attached", "mmproj-BF16.gguf" in inc["UD-IQ4_XS"]["files"], True)
+t("no include: every family", sorted(hr.group_by_quant(mixed)), ["IQ2_XS", "UD-IQ4_XS"])
+t("include matches paths case-insensitively", sorted(hr.group_by_quant(mixed, include="^UNSLOTH-")), ["UD-IQ4_XS"])
+import subprocess as _sp2
+_bad = _sp2.run(["./halo-resolve", "resolve", "x/y", "67"], capture_output=True, text=True,
+                env=dict(os.environ, HALO_RESOLVE_INCLUDE="(["))
+t("a bad include pattern is refused before the network", (_bad.returncode, "include" in _bad.stderr), (2, True))
+
 print(f"\npassed={p} failed={f}")
 sys.exit(1 if f else 0)

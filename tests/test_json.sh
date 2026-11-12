@@ -43,8 +43,8 @@ echo "Commands that change things stream events ending in done"
 out=$(run models select --set coder=nemotron-3.5-lightning --json)
 check "select --set streams" stream_ok "$out"
 expect "select --set saves" "$(grep -c 'SLOT_coder="nemotron-3.5-lightning"' "$sb/cfg/halo/slots.conf")" "1"
-run models select fast laguna-xs >/dev/null
-expect "select <slot> <id> saves" "$(grep -c 'SLOT_fast="laguna-xs"' "$sb/cfg/halo/slots.conf")" "1"
+run models select fast granite-4-small >/dev/null
+expect "select <slot> <id> saves" "$(grep -c 'SLOT_fast="granite-4-small"' "$sb/cfg/halo/slots.conf")" "1"
 cp "$sb/cfg/halo/slots.conf" "$sb/before"
 run models select --set coder=no-such-model >/dev/null; rc=$?
 expect "unknown model exits 2" "$rc" "2"
@@ -101,7 +101,7 @@ stage "$SHARED" coder/q.gguf
     HALO_GTT_GIB=112 bash "$halo" models select coder >/dev/null 2>&1 ) &
 holder=$!
 sleep 1
-run models select --set coder=laguna-xs >/dev/null; rc=$?
+run models select --set coder=granite-4-small >/dev/null; rc=$?
 expect "busy lock exits 75" "$rc" "75"
 check "busy message names the holder" grep -q 'models select coder' "$sb/stderr"
 out=$(run state --json)
@@ -110,7 +110,7 @@ expect "state names the command" "$(jq -r '.lock.command' <<<"$out")" "models se
 wait "$holder"
 out=$(run state --json)
 expect "lock released afterwards" "$(jq -r '.lock.held' <<<"$out")" "false"
-run models select --set coder=laguna-xs >/dev/null; rc=$?
+run models select --set coder=granite-4-small >/dev/null; rc=$?
 expect "free lock works again" "$rc" "0"
 
 echo "Pull reports progress"

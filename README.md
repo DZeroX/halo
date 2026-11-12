@@ -234,9 +234,9 @@ drift.
 
 | Slot | Purpose | Default |
 |---|---|---|
-| `coder` | Where real coding work goes; thinks first | Qwen3.6-35B-A3B (MTP) |
-| `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen3.6-35B-A3B (MTP) |
-| `reason` | Harder problems; thinks at length | Qwen3.6-35B-A3B (MTP) |
+| `coder` | Where real coding work goes; thinks first | Qwen3.6-35B-A3B abliterated (MTP) |
+| `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen3.6-35B-A3B abliterated (MTP) |
+| `reason` | Harder problems; thinks at length | Qwen3.6-35B-A3B abliterated (MTP) |
 
 You can add your own, including embedding, rerank, speech-to-text and image
 slots ([More kinds of model](#more-kinds-of-model)). By default all three chat
@@ -289,14 +289,21 @@ The default is built for tokens per second at a 256K context:
   Profiles override the client's sampling, because greedy decoding
   (`temperature: 0`, which some clients send) makes these models loop while
   thinking. To control sampling yourself, request the model id
-  (`qwen3.6-35b`), which passes your parameters through, or set
+  (`qwen3.6-35b-abliterated`), which passes your parameters through, or set
   `HALO_SLOT_PARAMS=0`. The app's Chat page does the former in its "Custom"
   sampling mode.
 - **Why Qwen3.6-35B-A3B.** It activates 3B parameters per token and only 10
   of its 40 layers use full attention, so the KV cache at 256K is about 5 GiB
   and it keeps its speed deep into the context. It embeds MTP layers:
   measured 57 -> 79 t/s on a Flow Z13.
-- **Why Q5, not Q4.** UD-Q4_K_XL decodes 5% faster on its own, but its MTP
+- **Why the abliterated build.** huihui-ai's abliteration removes refusals
+  from the same weights. It ships plain llama-quantize Q5_K (25 GB), which
+  reads fewer bytes per token than Unsloth's UD-Q5_K_XL (27 GB). Measured
+  head to head with the served settings: decode +18% empty, +14% at 64K,
+  +9% at 196K, with the same prompt speed, MTP acceptance, 172K needle
+  result, tool calls and coding answers. Unsloth's `qwen3.6-35b` stays one
+  `halo models select` away.
+- **Why Q5, not Q4** (measured on Unsloth's quants). UD-Q4_K_XL decodes 5% faster on its own, but its MTP
   drafts are accepted less often (72% vs 80%), so both land at about 78 t/s.
   Q5 is the same speed at higher quality.
 - **q8_0 KV cache.** The catalog runs Qwen3.6 with a q8_0 cache: decode
@@ -374,20 +381,24 @@ not (gpt-oss, GLM-4.7-Flash, Qwen3-14B) or that newer releases superseded
 2026; `halo models add` brings any of them back. In November 2026,
 Xing4.0-29B-A4B was tested and left out: on this hardware it hung the GPU's
 compute queue (amdgpu fence timeouts) and slowed to about 11 t/s at 64K
-context.
+context. Since 2026-11-12 the chat options are Unsloth's quants plus
+abliterated builds of them; Laguna-XS (AtomicChat) and the ISTA GSQ build of
+Qwen3.8-Flash-Next were dropped.
 
 **coder** — `qwen3-coder-next` (55G, ~47 t/s) · `flint` (40B-A3B, 30G, ~61
 t/s, no MTP, always thinks) · `laguna-s` (118B-A8B, 54G) ·
 `qwen3.8-27b` (dense, MTP, slow) · `devstral-small-2` (24B dense, 384K ctx) ·
 `seed-oss-36b` (36B dense, 512K ctx)
 
-**fast** — `qwen3.6-35b` (26G, ~60 t/s, 79 with MTP; the default everywhere) ·
-`nemotron-3.5-lightning` (28G, 1M ctx, MTP) · `laguna-xs` (22G) ·
+**fast** — `qwen3.6-35b-abliterated` (huihui-ai's abliteration, refusals
+removed; 25G Q5_K, ~70 t/s, ~81 with MTP; the default everywhere) ·
+`qwen3.6-35b` (Unsloth, 26G, ~60 t/s, 79 with MTP) · `nemotron-3.5-lightning` (28G, 1M ctx, MTP) ·
 `granite-4-small` (32B, 9B active, Mamba, 1M ctx)
 
 **reason** — `qwen3.5-122b` (58G, 10B active, ~25 t/s, 36 with MTP) ·
-`qwen3.8-flash-next` (125B-A6B, needs the IQ3_XXS pin and a higher budget; run
-it alone) · `gemma-4-26b` (14G, QAT) · `gemma-4-31b` (17G, dense, QAT) · `none`
+`qwen3.8-flash-next` (125B-A6B, UD-IQ1_M 64 GiB; run it alone) ·
+`qwen3.8-flash-next-abliterated` (88 GiB UD-IQ4_XS; needs
+`HALO_QUANT_BUDGET_GIB=92`) · `gemma-4-26b` (14G, QAT) · `gemma-4-31b` (17G, dense, QAT) · `none`
 
 **For slots you add** — embeddings: `nomic-embed-1.5` (768 dimensions, tiny),
 `qwen3-embedding-0.6b` (multilingual, 32K) · rerank: `bge-reranker-v2-m3` ·
@@ -773,7 +784,7 @@ That is a real constraint, not a fatal one:
 
 | Model | Size | Untuned (~64 GiB) |
 |---|---|---|
-| `qwen3.6-35b` | ~26 GB | comfortable |
+| `qwen3.6-35b-abliterated` | ~25 GB | comfortable |
 | `qwen3-coder-next` | ~46-55 GB | fits alone |
 | `qwen3.5-122b` | ~58 GB at 4-bit | needs tuning; untuned budget forces a 2-bit quant |
 
@@ -916,6 +927,23 @@ none of them touches your service, config, weights or other programs' files.
 
   Qwen3.6 stays the default in every slot. Flint is added as a `coder`
   option. Xing4.0-29B-A4B is left out: it hung the GPU's compute queue.
+- 2026-11-12: the chat catalog is Unsloth's quants plus abliterated builds
+  of them. Laguna-XS (AtomicChat) is removed; `qwen3.8-flash-next` moves to
+  Unsloth's Dynamic v3.1 quants (UD-IQ1_M fits the default budget). Added
+  `qwen3.6-35b-abliterated` and `qwen3.8-flash-next-abliterated` (huihui-ai).
+  The abliterated Qwen3.6 is the new default in every slot, measured with
+  q8_0 KV, ub 1024 and MTP 2 against Unsloth's Qwen3.6:
+
+  | | Unsloth UD-Q5_K_XL | Abliterated Q5_K |
+  |---|---|---|
+  | Decode, empty / 64K / 196K | 59.2 / 47.2 / 34.0 t/s | 70.6 / 54.2 / 37.2 t/s |
+  | Prompt, empty / 64K | 1407 / 471 t/s | 1425 / 479 t/s |
+  | Server with MTP, acceptance | 70-73 t/s, 84-91% | 79-83 t/s, 84-92% |
+  | 172K needle | found | found |
+- `halo-resolve`: llama-quantize's short names `Q5_K`, `Q4_K` and `Q3_K` are
+  ranked (they had been ignored, so huihui-ai's repo resolved to Q2_K);
+  patch files are never weights; a catalog entry's `include` regex limits
+  which files of a mixed repo count (`HALO_RESOLVE_INCLUDE`).
 - Qwen3.6 runs with a q8_0 KV cache by default (catalog `cache_type_k` /
   `cache_type_v`): measured +11% decode at 64K and +16% at 196K, unchanged
   at short context, with the 197K needle test still passing. Your own

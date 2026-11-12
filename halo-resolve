@@ -42,6 +42,10 @@ Environment:
                                        `hf auth login` is used if present.
   HALO_VERSION                         reported in the User-Agent; halo sets
                                        this automatically.
+  HALO_RESOLVE_INCLUDE                 resolve and info consider only weight
+                                       files whose path matches this regex
+                                       (case-insensitive); halo sets it from
+                                       a catalog entry's "include" field.
 
 Only the standard library is used, so this runs on a bare Arch install.
 Output is tab-separated so the shell side can consume it with `read`.
@@ -75,16 +79,18 @@ QUANT_RANK = [
     "BF16", "F16", "F32",
     "UD-Q8_K_XL", "Q8_0",
     "UD-Q6_K_XL", "Q6_K",
-    "UD-Q5_K_XL", "Q5_K_M", "Q5_K_S", "Q5_0",
-    "UD-Q4_K_XL", "Q4_K_M", "Q4_K_S", "Q4_0",
+    "UD-Q5_K_XL", "Q5_K_M", "Q5_K", "Q5_K_S", "Q5_0",
+    "UD-Q4_K_XL", "Q4_K_M", "Q4_K", "Q4_K_S", "Q4_0",
     "MXFP4",
     "UD-IQ4_XS", "UD-IQ4_NL", "IQ4_XS", "IQ4_NL",
-    "UD-Q3_K_XL", "UD-Q3_K_M", "Q3_K_M", "UD-IQ3_S", "IQ3_M",
+    "UD-Q3_K_XL", "UD-Q3_K_M", "Q3_K_M", "Q3_K", "UD-IQ3_S", "IQ3_M",
     "UD-IQ3_XXS", "IQ3_XXS",
     "UD-Q2_K_XL", "Q2_K", "UD-IQ2_M", "IQ2_M", "IQ2_XS", "Q2_0",
     "UD-IQ2_XXS", "IQ2_XXS",
     "UD-IQ1_M", "IQ1_M", "UD-IQ1_S", "IQ1_S",
 ]
+# Q5_K, Q4_K and Q3_K are llama-quantize's short names for the _M variants
+# (huihui-ai names its files that way), so each ranks just below its _M.
 
 # "-00001-of-00003" before the extension marks a sharded model.
 SHARD_RE = re.compile(r"-\d{5}-of-\d{5}$", re.IGNORECASE)
@@ -102,6 +108,26 @@ DRAFT_RE = re.compile(r"(?:^|/)(?:mtp|dspark|dflash)(?:[-_/]|$)", re.IGNORECASE)
 # Importance matrices are calibration data some repos ship beside the
 # weights, sometimes with a quant label in the name. They are never a model.
 IMATRIX_RE = re.compile(r"imatrix", re.IGNORECASE)
+
+# Patch files (huihui-ai's patch-unsloth/) rewrite tensors of another repo's
+# quant with a script; llama.cpp cannot load them, so they are never a model.
+PATCH_RE = re.compile(r"(?:^|[/_.-])patch(?:[/_.-]|$)", re.IGNORECASE)
+
+
+def include_pattern():
+    """HALO_RESOLVE_INCLUDE: a regex a file path must match to be considered.
+
+    halo sets it from a catalog entry's "include" field, for repos that mix
+    families of files (huihui's Flash-Next has unsloth-*/ and swift-*/).
+    Raises ValueError for a pattern that does not compile.
+    """
+    text = os.environ.get("HALO_RESOLVE_INCLUDE", "")
+    if not text:
+        return None
+    try:
+        return re.compile(text, re.IGNORECASE)
+    except re.error as exc:
+        raise ValueError("bad include pattern %r: %s" % (text, exc))
 
 
 class HubError(Exception):
@@ -245,19 +271,25 @@ def quant_of(path):
     return best
 
 
-def group_by_quant(files):
+def group_by_quant(files, include=None):
     """Collapse a file list into {quant: {"files": [...], "bytes": int}}.
 
     Shards of one quant are summed, because you need all of them. Projector
     files are appended to every group, because vision breaks without them.
+    With include (a regex, matched case-insensitively), weight files whose
+    path does not match are left out; projectors are always kept.
     """
+    if isinstance(include, str):
+        include = re.compile(include, re.IGNORECASE)
     groups = {}
     projectors = []
     for path, size in files:
-        if DRAFT_RE.search(path) or IMATRIX_RE.search(os.path.basename(path)):
+        if DRAFT_RE.search(path) or IMATRIX_RE.search(os.path.basename(path)) or PATCH_RE.search(path):
             continue
         if PROJECTOR_RE.search(os.path.basename(path)):
             projectors.append((path, size))
+            continue
+        if include is not None and not include.search(path):
             continue
         quant = quant_of(path)
         if quant is None:
@@ -403,6 +435,11 @@ def cmd_info(argv):
         return 2
 
     try:
+        include = include_pattern()
+    except ValueError as exc:
+        sys.stderr.write("error: %s\n" % exc)
+        return 2
+    try:
         info = repo_info(repo)
     except HubError as exc:
         sys.stderr.write("error: %s\n" % exc)
@@ -418,7 +455,7 @@ def cmd_info(argv):
 
     # Quant sizes, and whether anything fits the budget.
     try:
-        groups = group_by_quant(list_gguf_files(repo))
+        groups = group_by_quant(list_gguf_files(repo), include)
     except HubError as exc:
         print("QUANTERR\t%s" % exc)
         return 0
@@ -457,13 +494,18 @@ def cmd_resolve(argv):
             sys.stderr.write("error: unknown %s '%s'; known: %s\n"
                              % (kind, name, " ".join(QUANT_RANK)))
             return 2
+    try:
+        include = include_pattern()
+    except ValueError as exc:
+        sys.stderr.write("error: %s\n" % exc)
+        return 2
 
     files = list_gguf_files(repo)
     if not files:
         sys.stderr.write("no .gguf files in %s\n" % repo)
         return 1
 
-    groups = group_by_quant(files)
+    groups = group_by_quant(files, include)
     quant, reason = choose_quant(groups, budget_bytes, preferred, ceiling)
     if quant is None:
         sys.stderr.write("no recognised quantization in %s\n" % repo)

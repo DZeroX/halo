@@ -213,6 +213,7 @@ cp "$halo" "$sb/bin/halo"
 cat >"$sb/bin/halo-resolve" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = resolve ] || exit 2
+printf '%s %s\n' "$2" "${HALO_RESOLVE_INCLUDE:-<none>}" >>"$(dirname "$0")/include.log"
 q=$4; [ "$q" = - ] && q=UD-Q5_K_XL
 printf 'QUANT\t%s\t1\tbest fit\t3\nFILE\tQ-%s.gguf\n' "$q" "$q"
 STUB
@@ -227,6 +228,14 @@ case "$out" in
   *"HALO_QUANT_coder=Q4_K_M"*"HALO_QUANT_fast=Q6_K"*) echo "  PASS  conflicting pins are reported"; pass=$(( pass + 1 )) ;;
   *) echo "  FAIL  conflicting pins are reported: $out"; fail=$(( fail + 1 )) ;;
 esac
+# A catalog entry's "include" pattern reaches the resolver; others pass none.
+stage $'SLOT_coder="qwen3.6-35b"\nSLOT_fast="none-fast"\nSLOT_reason="qwen3.8-flash-next-abliterated"'
+rm -f "$sb/bin/include.log"
+run_halo models refresh >/dev/null
+expect "include pattern passed for its entry" \
+  "$(grep -c '^huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF \^unsloth-$' "$sb/bin/include.log")" "1"
+expect "no include for an entry without one" \
+  "$(grep -c '^unsloth/Qwen3.6-35B-A3B-MTP-GGUF <none>$' "$sb/bin/include.log")" "1"
 halo="$halo_real"
 
 # Every slot's menu lists its current model, even one filed under another

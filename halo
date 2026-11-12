@@ -1777,6 +1777,14 @@ apply_slot_choice() {
 }
 
 # Ask the Hub which quants exist and pick the best one that fits.
+# The catalog's optional "include" regex: which weight files of a repo that
+# mixes families (huihui's Flash-Next ships unsloth-*/ and swift-*/) count.
+model_include() {
+  local v
+  v=$(model_field "$1" include 2>/dev/null || true)
+  [ "$v" = "null" ] || printf '%s' "$v"
+}
+
 models_refresh() {
   command -v python3 >/dev/null 2>&1 || die "python3 is required for model resolution"
   [ -x "$RESOLVER" ] || die "resolver not found at $RESOLVER"
@@ -1837,7 +1845,8 @@ models_refresh() {
 
     local errfile
     errfile=$(mktemp "${TMPDIR:-/tmp}/halo-resolve.XXXXXX")
-    if ! output=$("$RESOLVER" resolve "$repo" "$budget" "$pin" "$HALO_QUANT_CEILING" 2>"$errfile"); then
+    if ! output=$(HALO_RESOLVE_INCLUDE="$(model_include "$sel")" \
+        "$RESOLVER" resolve "$repo" "$budget" "$pin" "$HALO_QUANT_CEILING" 2>"$errfile"); then
       local err_msg
       err_msg=$(grep -E '^error:' "$errfile" | head -n1 | sed 's/^error: //')
       [ -n "$err_msg" ] || err_msg=$(tail -n1 "$errfile")
@@ -5584,7 +5593,8 @@ models_quants() {
   fi
   [ -x "$RESOLVER" ] || die "resolver not found at $RESOLVER"
   budget=$(quant_budget_gib)
-  info=$("$RESOLVER" info "$repo" "$budget" 2>&1) || die "${info#error: }"
+  info=$(HALO_RESOLVE_INCLUDE="$( [ -z "$sel" ] || model_include "$sel")" \
+    "$RESOLVER" info "$repo" "$budget" 2>&1) || die "${info#error: }"
   local total=0 active=0 ref_ts="" ref_bytes="" cur_quant=""
   if [ -n "$sel" ]; then
     total=$(model_field "$sel" params_total 2>/dev/null || echo 0)
