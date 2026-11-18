@@ -1,0 +1,11 @@
+$ halo usage
+rc=0
+--- stdout
+  MODEL                          SLOTS            REQUESTS         IN        OUT     CACHED      T/S    MTP
+  qwen3.6-35b                    coder,fast,reason        3        200         80        120     75.0    70%
+  [warn] qwen3.6-35b: 1 request(s) failed (halo logs)
+  Since the router started; MTP is the share of drafted tokens accepted.
+--- stderr
+
+--- router
+GET /api/metrics/activity?limit=999

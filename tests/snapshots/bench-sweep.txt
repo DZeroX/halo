@@ -1,0 +1,18 @@
+$ halo bench sweep coder
+rc=0
+--- stdout
+==> Sweeping coder (qwen3.6-35b): ubatch 512/1024/2048 x KV cache f16/q8_0
+  6 runs of llama-bench; this takes a while.
+  UBATCH   KV     PREFILL      DECODE       8K PROMPT + 512 OUT
+  2048     q8_0   856 t/s      72.0 t/s     16.7s   best
+  2048     f16    856 t/s      70.0 t/s     16.9s
+  1024     q8_0   728 t/s      72.0 t/s     18.4s
+  1024     f16    728 t/s      70.0 t/s     18.6s
+  512      q8_0   664 t/s      72.0 t/s     19.4s
+  512      f16    664 t/s      70.0 t/s     19.6s
+  Served now with ubatch default, KV cache q8_0.
+  Apply the best with: halo bench sweep coder --apply  (or halo models flags qwen3.6-35b --set ...)
+--- stderr
+
+--- router
+GET /running

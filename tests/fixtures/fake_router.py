@@ -42,6 +42,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply({"running": running})
         if path == "/api/metrics/stats":
             return self.reply({"total_requests": 3, "total_input_tokens": 120, "total_output_tokens": 45})
+        if path == "/api/metrics/activity":
+            tok = {"input_tokens": 100, "output_tokens": 40, "cache_tokens": 60, "draft_tokens": 30,
+                   "draft_acc_tokens": 21, "tokens_per_second": 70.0}
+            return self.reply({"data": [
+                {"model": "qwen3.6-35b", "resp_status_code": 200, "tokens": tok},
+                {"model": "qwen3.6-35b", "resp_status_code": 200, "tokens": dict(tok, tokens_per_second=80.0)},
+                {"model": "qwen3.6-35b", "resp_status_code": 500, "tokens": {}}]})
         if path == "/unload":
             return self.reply(b"OK", ctype="text/plain")
         if path == "/v1/models":

@@ -20,6 +20,7 @@ PARITY = {
     "status": ("dashboard", "Service card, Models card, System card"),
     "state": ("dashboard", "Used for every page's first paint"),
     "logs": ("logs", "Service journal tab: lines, follow, level, filter"),
+    "usage": ("logs", "Requests tab: every recent request with tokens, speed and MTP acceptance"),
     "load": ("dashboard", "Load now (also per slot in the tray)"),
     "unload": ("dashboard", "Unload / Unload all (also in the tray)"),
     "bench": ("bench", "Run bench, history tab"),

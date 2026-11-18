@@ -409,6 +409,27 @@ h ask coder "what is this" --image "$sb/pic.png" >/dev/null
 check "ask --image sends the image" grep -q '"url": "data:image/png;base64,UE5HREFUQQ=="' "$state/requests.log"
 check "with the prompt as text" grep -q '"text": "what is this"' "$state/requests.log"
 snap ask-image-missing ask coder hi --image "$sb/nope.png"
+snap usage usage
+snap usage-json --json usage
+rm -f "$state/running.json"
+mkdir -p "$sb/data/halo/bin"
+cat >"$sb/data/halo/bin/llama-bench" <<'STUB'
+#!/usr/bin/env bash
+# A stand-in llama-bench for the sweep: rows for every ubatch it is given.
+kv=f16; ubs=512
+while [ $# -gt 0 ]; do case "$1" in -ctk) kv="$2"; shift ;; -ub) ubs="$2"; shift ;; esac; shift; done
+for ub in ${ubs//,/ }; do
+  pp=$(( 600 + ub / 8 )); tg=70; [ "$kv" = q8_0 ] && tg=72
+  printf '{"n_ubatch":%s,"type_k":"%s","type_v":"%s","n_prompt":512,"n_gen":0,"n_depth":0,"avg_ts":%s}\n' "$ub" "$kv" "$kv" "$pp"
+  printf '{"n_ubatch":%s,"type_k":"%s","type_v":"%s","n_prompt":0,"n_gen":128,"n_depth":0,"avg_ts":%s}\n' "$ub" "$kv" "$kv" "$tg"
+done
+STUB
+chmod +x "$sb/data/halo/bin/llama-bench"
+snap bench-sweep bench sweep coder
+snap bench-sweep-apply --yes bench sweep coder --apply
+expect "the best is applied" "$(jq -c '.overrides."qwen3.6-35b"' "$sb/cfg/halo/models.user.json")" \
+  '{"ubatch":"2048","cache_type_k":"q8_0","cache_type_v":"q8_0"}'
+check "and recorded in the history" grep -q '"kind":"sweep"' "$sb/data/halo/bench.jsonl"
 
 echo "Machine-dependent commands (shape only)"
 ready

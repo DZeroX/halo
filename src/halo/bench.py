@@ -77,6 +77,9 @@ def cmd_bench(h: Halo, args: list[str]) -> None:
     if args and args[0] == "history":
         bench_history(h, args[1:])
         return
+    if args and args[0] == "sweep":
+        bench_sweep(h, args[1:])
+        return
     o.stream = True
     slot = ""
     save_pp = False
@@ -286,3 +289,104 @@ def bench_record_silent(h: Halo, kind: str, slot: str, sel: str, lines: list[str
     finally:
         sys.stdout.close()
         sys.stdout = real
+
+
+# -- bench sweep ----------------------------------------------------------------------
+
+SWEEP_UBATCH = (512, 1024, 2048)
+SWEEP_KV = ("f16", "q8_0")
+# What the score stands for: one agent turn, an 8K-token prompt read and a
+# 512-token answer written. Lower is better.
+TURN_PROMPT, TURN_ANSWER = 8192, 512
+
+
+def bench_sweep(h: Halo, args: list[str]) -> None:
+    """halo bench sweep [slot] [--depth N] [--apply]: llama-bench over
+    ubatch x KV cache type, ranked by the time of a typical agent turn."""
+    from . import modelcmds
+    from .lock import with_lock
+    o = h.out
+    o.stream = True
+    slot, apply, depth = "", False, "0"
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--apply":
+            apply = True
+        elif a == "--depth":
+            if i + 1 >= len(args) or not re.fullmatch(r"[0-9]+", args[i + 1]):
+                raise o.usage("--depth takes a token count")
+            i += 1
+            depth = args[i]
+        elif a.startswith("-"):
+            raise o.usage("usage: halo bench sweep [slot] [--depth N] [--apply]")
+        else:
+            slot = a
+        i += 1
+    slot = slot or "coder"
+    h.require_catalog()
+    S.require_slot(h, slot)
+    path = S.slot_model_path(h, slot)
+    if path is None:
+        raise o.die("nothing downloaded for slot '%s'" % slot)
+    sel = S.selected_for_slot(h, slot)
+    refuse_if_loaded(h, slot)
+    o.say("Sweeping %s (%s): ubatch %s x KV cache %s" % (slot, sel, "/".join(map(str, SWEEP_UBATCH)), "/".join(SWEEP_KV)))
+    o.note("%s runs of llama-bench%s; this takes a while." % (len(SWEEP_UBATCH) * len(SWEEP_KV),
+                                                            " at depth %s" % depth if depth != "0" else ""))
+    env = dict(os.environ)
+    env["AMD_VULKAN_ICD"] = "RADV"
+    results: dict[tuple[int, str], dict[str, float]] = {}
+    for kv in SWEEP_KV:
+        argv = [os.path.join(h.bin_dir, "llama-bench"), "-m", path, "-p", "512", "-n", "128", "-r", "2",
+                "--flash-attn", "on", "-ctk", kv, "-ctv", kv, "-ub", ",".join(map(str, SWEEP_UBATCH)),
+                "-d", depth, "-o", "jsonl"]
+        sys.stdout.flush()
+        try:
+            r = subprocess.run(argv, capture_output=True, env=env)
+        except OSError as e:
+            raise o.die("could not run llama-bench: %s" % e) from None
+        if r.returncode != 0:
+            tail = [ln for ln in r.stderr.decode("utf-8", "replace").splitlines() if ln.strip()][-3:]
+            o.bad("llama-bench with KV %s failed: %s" % (kv, tail[-1] if tail else "exit %d" % r.returncode))
+            continue
+        lines = r.stdout.decode("utf-8", "replace").splitlines()
+        bench_record(h, "sweep", slot, sel, lines)
+        for ln in lines:
+            try:
+                d = jsonfmt.loads(ln)
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            ub = int(d.get("n_ubatch") or 0)
+            e = results.setdefault((ub, kv), {})
+            if (d.get("n_prompt") or 0) > 0:
+                e["pp"] = float(d.get("avg_ts") or 0)
+            elif (d.get("n_gen") or 0) > 0:
+                e["tg"] = float(d.get("avg_ts") or 0)
+    rows = []
+    for (ub, kv), e in results.items():
+        if e.get("pp", 0) > 0 and e.get("tg", 0) > 0:
+            rows.append({"ubatch": ub, "kv": kv, "pp": round(e["pp"], 1), "tg": round(e["tg"], 1),
+                         "turn_s": round(TURN_PROMPT / e["pp"] + TURN_ANSWER / e["tg"], 2)})
+    if not rows:
+        raise o.die("no usable results")
+    rows.sort(key=lambda x: x["turn_s"])
+    best = rows[0]
+    cur_kv = S.model_cache_type(h, sel, "k")
+    cur_ub = S.model_override(h, sel, "ubatch") or h.var("HALO_UBATCH") or "default"
+    o.event("sweep", {"slot": slot, "model": sel, "results": rows, "best": best})
+    if not h.json:
+        fmt = "  %-8s %-6s %-12s %-12s %s"
+        o.line(fmt % ("UBATCH", "KV", "PREFILL", "DECODE", "8K PROMPT + 512 OUT"))
+        for x in rows:
+            o.line(fmt % (x["ubatch"], x["kv"], "%.0f t/s" % x["pp"], "%.1f t/s" % x["tg"],
+                          "%.1fs%s" % (x["turn_s"], "   best" if x is best else "")))
+    o.note("Served now with ubatch %s, KV cache %s." % (cur_ub, cur_kv))
+    if apply:
+        with_lock(h, modelcmds.models_flags_set, h,
+                  [sel, "--set", "ubatch=%d" % best["ubatch"], "--set", "cache_type_k=%s" % best["kv"],
+                   "--set", "cache_type_v=%s" % best["kv"]])
+    else:
+        o.note("Apply the best with: halo bench sweep %s --apply  (or halo models flags %s --set ...)" % (slot, sel))

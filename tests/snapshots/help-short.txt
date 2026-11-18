@@ -45,6 +45,7 @@ halo 3.0 - local LLM stack for AMD Strix Halo on CachyOS
     bench [slot]         Measure tokens/sec
     bench-ctx [slot]     Compare speed at 32K/64K/128K/256K context
     bench history        Every recorded benchmark
+    bench sweep [slot]   Find the fastest ubatch and KV cache type (--apply)
 
   Using it
     ask <slot> [prompt]  Ask a local model; the prompt can come on stdin
@@ -71,6 +72,7 @@ halo 3.0 - local LLM stack for AMD Strix Halo on CachyOS
     top                  Live screen: telemetry, loaded models, requests
     monitor enable       Record telemetry in the background, run the guard
     history              What the monitor recorded
+    usage                Requests and tokens per model since the router started
     guard                Unload on sustained heat or low battery
 
   Detailed help

@@ -2,6 +2,7 @@ $ halo help bench
 rc=0
 halo bench [slot] [--save-pp]
 halo bench history [slot]
+halo bench sweep [slot] [--depth N] [--apply]
 
 Measures prompt processing and generation for one slot. Defaults to coder.
 Every run, including bench-ctx, is added to a history at
@@ -10,6 +11,12 @@ so a regression after 'halo update' shows up as a drop in the history.
 
   --save-pp     store the measured prefill speed as HALO_MEASURED_PP, which
                 the fill-time hints in 'halo config' use
+
+'bench sweep' runs llama-bench for ubatch 512/1024/2048 with the f16 and
+q8_0 KV cache, and ranks them by the time of a typical agent turn (an 8K
+prompt read, 512 tokens written). --depth measures with that much context
+already present (q8_0 pays off deep in the context); --apply stores the best
+as the model's flags (halo models flags), for the next 'halo restart'.
 
 Examples
   halo unload coder && halo bench coder

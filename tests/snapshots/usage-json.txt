@@ -1,0 +1,29 @@
+$ halo --json usage
+rc=0
+--- stdout
+{
+  "since": "the router started",
+  "models": [
+    {
+      "model": "qwen3.6-35b",
+      "requests": 3,
+      "errors": 1,
+      "input_tokens": 200,
+      "output_tokens": 80,
+      "cache_tokens": 120,
+      "draft_tokens": 60,
+      "draft_accepted": 42,
+      "tokens_per_second": 75,
+      "draft_acceptance": 0.7,
+      "slots": [
+        "coder",
+        "fast",
+        "reason"
+      ]
+    }
+  ]
+}
+--- stderr
+
+--- router
+GET /api/metrics/activity?limit=999

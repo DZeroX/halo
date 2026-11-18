@@ -48,6 +48,7 @@ OVERVIEW = """\
     bench [slot]         Measure tokens/sec
     bench-ctx [slot]     Compare speed at 32K/64K/128K/256K context
     bench history        Every recorded benchmark
+    bench sweep [slot]   Find the fastest ubatch and KV cache type (--apply)
 
   {B}Using it{R}
     ask <slot> [prompt]  Ask a local model; the prompt can come on stdin
@@ -74,6 +75,7 @@ OVERVIEW = """\
     top                  Live screen: telemetry, loaded models, requests
     monitor enable       Record telemetry in the background, run the guard
     history              What the monitor recorded
+    usage                Requests and tokens per model since the router started
     guard                Unload on sustained heat or low battery
 
   {B}Detailed help{R}
@@ -364,6 +366,7 @@ Whether the service starts when you log in.
     'bench': """\
 {B}halo bench [slot] [--save-pp]{R}
 {B}halo bench history [slot]{R}
+{B}halo bench sweep [slot] [--depth N] [--apply]{R}
 
 Measures prompt processing and generation for one slot. Defaults to coder.
 Every run, including bench-ctx, is added to a history at
@@ -372,6 +375,12 @@ so a regression after 'halo update' shows up as a drop in the history.
 
   --save-pp     store the measured prefill speed as HALO_MEASURED_PP, which
                 the fill-time hints in 'halo config' use
+
+'bench sweep' runs llama-bench for ubatch 512/1024/2048 with the f16 and
+q8_0 KV cache, and ranks them by the time of a typical agent turn (an 8K
+prompt read, 512 tokens written). --depth measures with that much context
+already present (q8_0 pays off deep in the context); --apply stores the best
+as the model's flags (halo models flags), for the next 'halo restart'.
 
 {B}Examples{R}
   halo unload coder && halo bench coder
@@ -1055,5 +1064,18 @@ when you press Tab, so they are never stale).
          already; to redo it:  halo completions fish > ~/.config/fish/completions/halo.fish
   bash   add to ~/.bashrc:     source <(halo completions bash)
   zsh    add to ~/.zshrc:      source <(halo completions zsh)
+""",
+    'usage': """\
+{B}halo usage{R}
+
+What the router has served since it started, per model process: requests,
+tokens in and out, tokens answered from the prompt cache, average speed, and
+how many of MTP's drafted tokens were accepted. The slots each process
+serves are named. llama-swap keeps this in memory (its last 999 requests),
+so it starts again at zero when the router restarts.
+
+  --json   {{since, models: [{{model, slots, requests, errors, input_tokens,
+           output_tokens, cache_tokens, tokens_per_second, draft_tokens,
+           draft_accepted, draft_acceptance}}]}}
 """,
 }

@@ -257,6 +257,7 @@ COMMANDS: dict[str, Handler] = {
     "guard": _module_cmd("telemetry", "guard"),
     "gui": _module_cmd("telemetry", "gui"),
     "completions": _module_cmd("completions", "completions"),
+    "usage": _module_cmd("usage", "usage"),
     "_complete": _module_cmd("completions", "complete"),
     "help": _help,
     "-h": _help,

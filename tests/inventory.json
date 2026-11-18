@@ -144,6 +144,10 @@
   "command update": [
    "test_e2e_rollback.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*update\\b"
   ],
+  "command usage": [
+   "snapshots/usage.txt",
+   "snapshots/usage-json.txt"
+  ],
   "command version": [
    "snapshots/version.txt",
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*version\\b"
@@ -404,6 +408,9 @@
   ],
   "help upgrades": [
    "snapshots/help-upgrades.txt"
+  ],
+  "help usage": [
+   "snapshots/help-usage.txt"
   ],
   "help version": [
    "snapshots/help-version.txt"

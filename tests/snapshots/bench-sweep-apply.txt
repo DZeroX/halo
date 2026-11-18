@@ -1,0 +1,21 @@
+$ halo --yes bench sweep coder --apply
+rc=0
+--- stdout
+==> Sweeping coder (qwen3.6-35b): ubatch 512/1024/2048 x KV cache f16/q8_0
+  6 runs of llama-bench; this takes a while.
+  UBATCH   KV     PREFILL      DECODE       8K PROMPT + 512 OUT
+  2048     q8_0   856 t/s      72.0 t/s     16.7s   best
+  2048     f16    856 t/s      70.0 t/s     16.9s
+  1024     q8_0   728 t/s      72.0 t/s     18.4s
+  1024     f16    728 t/s      70.0 t/s     18.6s
+  512      q8_0   664 t/s      72.0 t/s     19.4s
+  512      f16    664 t/s      70.0 t/s     19.6s
+  Served now with ubatch default, KV cache q8_0.
+  [ ok ] qwen3.6-35b: ubatch = 2048
+  [ ok ] qwen3.6-35b: cache_type_k = q8_0
+  [ ok ] qwen3.6-35b: cache_type_v = q8_0
+  Run 'halo restart' to apply.
+--- stderr
+
+--- router
+GET /running
