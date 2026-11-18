@@ -682,10 +682,18 @@ def cmd_ggufinfo(argv):
         sys.stderr.write("usage: halo-resolve ggufinfo <file.gguf>\n")
         return 2
     try:
-        meta = read_gguf_metadata(argv[0])
+        info = gguf_info(argv[0])
     except (OSError, ValueError) as exc:
         sys.stderr.write("error: %s\n" % exc)
         return 1
+    print(json.dumps(info))
+    return 0
+
+
+def gguf_info(path):
+    """What the memory planner needs from a GGUF header: layers, KV heads,
+    head sizes, context length, and how many layers keep a KV cache."""
+    meta = read_gguf_metadata(path)
     arch = meta.get("general.architecture", "")
 
     def g(key, default=None):
@@ -712,7 +720,7 @@ def cmd_ggufinfo(argv):
         kv_layers = len(kv_counts)
     else:
         kv_layers = layers // interval if interval > 1 else layers
-    print(json.dumps({
+    return {
         "arch": arch,
         "name": meta.get("general.name"),
         "layers": layers,
@@ -726,8 +734,7 @@ def cmd_ggufinfo(argv):
         "experts": int(g("expert_count", 0) or 0),
         "experts_used": int(g("expert_used_count", 0) or 0),
         "sliding_window": int(g("attention.sliding_window", 0) or 0),
-    }))
-    return 0
+    }
 
 
 def cmd_discover(argv):

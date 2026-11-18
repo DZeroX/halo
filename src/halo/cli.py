@@ -106,6 +106,23 @@ def _models(h, args):
         views.models_flags_show(h, mid)
 
 
+def _plan(h, args):
+    from .plan import cmd_plan
+    cmd_plan(h, args)
+
+
+def _config_route(a: list[str]) -> bool:
+    return bool(a) and a[0] in ("--show", "--schema")
+
+
+def _config(h, args):
+    from . import settings
+    if args[0] == "--show":
+        settings.config_show(h)
+    else:
+        h.out.line(__import__("halo.jsonfmt", fromlist=["pretty"]).pretty(settings.config_json(h, True)))
+
+
 Handler = Callable[..., "int | None"]
 PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "_regen": (lambda a: True, _regen),
@@ -113,6 +130,8 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "--version": (lambda a: True, _version),
     "state": (lambda a: True, _state),
     "models": (_models_route, _models),
+    "plan": (lambda a: True, _plan),
+    "config": (_config_route, _config),
 }
 
 

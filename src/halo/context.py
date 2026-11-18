@@ -87,8 +87,11 @@ class Halo:
         self.env_keys = {k for k in env if k.startswith("HALO_")}
         self.vars = self._load_vars(env)
         self.gtt_gib = self._detect_gtt()
+        # Defaults bash applied after reading the files (`: "${X:=...}"`).
         if not self.vars.get("HALO_MEMORY_MAX"):
             self.vars["HALO_MEMORY_MAX"] = "%dG" % (self.gtt_gib + 4)
+        if not self.vars.get("HALO_CTX_SIZES"):
+            self.vars["HALO_CTX_SIZES"] = "32768 65536 131072 262144"
 
     # -- settings -----------------------------------------------------------------
     def _load_vars(self, env: dict[str, str]) -> dict[str, str]:

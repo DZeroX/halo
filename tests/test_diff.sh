@@ -51,6 +51,16 @@ commands() {
   both models flags qwen3.6-35b --show
   both models flags qwen3.6-35b bogus
   both _regen
+  both plan
+  both --json plan
+  both plan --ctx 32768
+  both --json plan --ctx 4096
+  both plan --ctx x
+  both plan bogus
+  both config --show
+  both --json config --show
+  both config --schema
+  both --json config --schema
 }
 
 SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
