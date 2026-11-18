@@ -464,6 +464,25 @@ check "the guided config trims an answer's blanks" grep -qx 'HALO_IDLE_TTL=14400
 printf '\n\n\n\n\n\n\n\n8081' | gcfg
 check "and a last line without a newline is no answer" bash -c "! grep -q HALO_PORT '$sb/cfg/halo/config.env'"
 
+ready
+mkdir -p "$sb/elsewhere" && mv "$sb/data/halo/models/coder" "$sb/elsewhere/coder"
+ln -s "$sb/elsewhere/coder" "$sb/data/halo/models/coder"
+h --yes models rm coder >/dev/null
+check "models rm removes a slot directory that is a symlink" test ! -e "$sb/data/halo/models/coder"
+check "but not what it points to" test -f "$sb/elsewhere/coder/q.gguf"
+out=$(h --json models select --set); rc=$?
+expect "a select usage error still ends the stream" "$(tail -n1 <<<"$out")" '{"ev":"done","rc":2}'
+h "foo bar" >/dev/null; check "an unknown command is named in full" grep -q "unknown command: foo bar" "$sb/stderr"
+h models --help "" >/dev/null; rc=$?
+expect "models --help with an empty topic shows the models help" "$rc" "0"
+out=$(HALO_TEST_ENV="OMP_NUM_THREADS=3" h --json config --show)
+expect "the default thread count honours OMP_NUM_THREADS" \
+  "$(jq -r '.settings[] | select(.key == "HALO_THREADS") | .default' <<<"$out")" "3"
+h models flags qwen3.6-35b --set $'extra=--foo\n' >/dev/null; rc=$?
+expect "extra flags with a trailing newline are refused" "$rc" "2"
+HALO_TEST_ENV="HALO_GTT_GIB=64.5" h --json tune >/dev/null
+check "a GTT that is not a whole number is reported" grep -q "HALO_GTT_GIB=64.5 is not a whole number" "$sb/stderr"
+
 echo "Machine-dependent commands (shape only)"
 ready
 out=$(h --json tune); rc=$?

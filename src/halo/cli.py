@@ -78,6 +78,7 @@ def _models(h, args):
         with_lock(h, models_flags_set, h, args[1:])
     elif sub == "select":
         from .modelcmds import locked, models_select, select_pairs
+        h.out.stream = True  # before parsing, so a usage error still ends the stream
         pairs, only = select_pairs(args[1:], h)
         if pairs:
             locked(h, models_select, args[1:])
@@ -187,7 +188,7 @@ def _help_exact(h, args):
 
 
 def _unknown(h, args):
-    raise h.out.usage("unknown command: %s  (try: halo help)" % h.argv_text.split(" ", 1)[0])
+    raise h.out.usage("unknown command: %s  (try: halo help)" % h.command)
 
 
 def _plan(h, args):
@@ -279,7 +280,7 @@ def main(argv: list[str]) -> int:
     # `halo <command> --help` and `halo models <sub> --help`, exactly where
     # they have always been recognised.
     if len(args) >= 2 and args[1] in ("--help", "-h"):
-        topic = ["models", args[2]] if cmd == "models" and len(args) >= 3 else [cmd]
+        topic = ["models", args[2]] if cmd == "models" and len(args) >= 3 and args[2] else [cmd]
         handler = lambda h, a, _t=topic: _help_exact(h, _t)
     elif cmd == "models" and len(args) >= 3 and args[2] in ("--help", "-h"):
         handler = lambda h, a, _t=["models", args[1]]: _help_exact(h, _t)
@@ -290,6 +291,7 @@ def main(argv: list[str]) -> int:
     from .context import Halo
     h = Halo(flags)
     h.argv_text = " ".join(args)
+    h.command = cmd
     rc = 0
     try:
         r = handler(h, args[1:])
@@ -300,6 +302,10 @@ def main(argv: list[str]) -> int:
         rc = 130
     except Terminated:
         rc = 143
+    except OSError as e:
+        # An unexpected file or process error: reported like any other, so a
+        # --json stream still ends with its "done" event.
+        rc = h.out.die("%s%s" % (e.strerror or e, (": " + e.filename) if getattr(e, "filename", None) else "")).code
     finally:
         sys.stdout.flush()
         from .lock import LOCK

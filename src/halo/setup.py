@@ -334,8 +334,8 @@ def setup_llama_swap(h: Halo, force: bool = False) -> None:
         try:
             with open(archive, "wb") as fh:
                 fh.write(fetch(url))
-        except Exception:
-            raise o.die("could not download llama-swap from %s" % url) from None
+        except Exception as e:
+            raise o.die("could not download llama-swap from %s: %s" % (url, e)) from None
         if digest:
             got = upstream.sha256_file(archive)
             if got != digest:
@@ -344,8 +344,8 @@ def setup_llama_swap(h: Halo, force: bool = False) -> None:
         try:
             with tarfile.open(archive) as tf:
                 tf.extractall(tmp, filter="data")
-        except Exception:
-            raise o.die("could not extract llama-swap archive") from None
+        except Exception as e:
+            raise o.die("could not extract llama-swap archive: %s" % e) from None
         found = ""
         for root, _dirs, names in os.walk(tmp):
             if "llama-swap" in names and os.path.isfile(os.path.join(root, "llama-swap")):

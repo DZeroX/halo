@@ -875,6 +875,18 @@ upd update >/dev/null; rc=$?
 expect "update with a tagged commit builds" "$rc" "0"
 check "and passes its release number" grep -q -- "-DLLAMA_BUILD_NUMBER=4243" "$sb/fakebin/cmake.args"
 
+# A build that leaves out a binary: an error and the end of the stream, no traceback.
+cat >"$sb/fakebin/cmake" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "--build" ]; then mkdir -p "$2/bin"; rm -f "$2/bin/llama-bench"; printf '#!/bin/sh\n' >"$2/bin/llama-server"; chmod +x "$2/bin/llama-server"; fi
+exit 0
+STUB
+echo nb >"$src/f" && git -C "$src" commit -qam NB
+out=$(upd update --json); rc=$?
+expect "a missing build output fails the update" "$rc" "1"
+expect "and the stream still ends" "$(tail -n1 <<<"$out")" '{"ev":"done","rc":1}'
+check "with no traceback" bash -c "! grep -q Traceback '$sb/stderr'"
+
 echo "update checks a new build before it replaces anything"
 # The router config uses llama-server (weights staged), and the new build's
 # llama-server lists its options but lacks --flash-attn.

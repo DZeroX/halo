@@ -176,7 +176,10 @@ def models_rm(h: Halo, args: list[str]) -> None:
     if not confirm(h, "Delete %s (%s)%s?" % (d, S.human_gib(size), (", also used by" + sh) if sharers else "")):
         o.note("kept")
         return
-    shutil.rmtree(d, ignore_errors=True)
+    if os.path.islink(d):
+        os.unlink(d)  # rm -rf removes a link, not what it points to
+    else:
+        shutil.rmtree(d, ignore_errors=True)
     h.invalidate()
     o.ok("removed weights for %s" % slot)
     if sharers:
@@ -388,9 +391,19 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
         argv[0] = shutil.which(cli, path=h.environ.get("PATH")) or cli
     sys.stdout.flush()
     try:
-        return subprocess.run(argv, env=env, **kw).returncode
+        p = subprocess.Popen(argv, env=env, **kw)
     except OSError:
         return 127
+    try:
+        return p.wait()
+    except BaseException:
+        # Interrupted: let hf stop cleanly (its partial file resumes later).
+        p.terminate()
+        try:
+            p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        raise
 
 
 def models_pull(h: Halo, args: list[str]) -> None:
@@ -467,23 +480,24 @@ def models_pull(h: Halo, args: list[str]) -> None:
             sampler.start()
         try:
             rc = hf_download(h, cli, repo, includes, target)
-            if rc == 0:
-                prepos: list[str] = []
-                for _r, prepo, _f in S.resolved_parts(h, sel):
-                    if prepo not in prepos:
-                        prepos.append(prepo)
-                for prepo in prepos:
-                    if not prepo:
-                        continue
-                    pinc = [f for _r, pr, f in S.resolved_parts(h, sel) if pr == prepo]
-                    o.note("parts from %s" % prepo)
-                    r2 = hf_download(h, cli, prepo, pinc, target)
-                    if r2 != 0:
-                        rc = r2
         finally:
+            # Progress covers the main download only, as before.
             stop.set()
             if sampler is not None:
                 sampler.join()
+        if rc == 0:
+            prepos: list[str] = []
+            for _r, prepo, _f in S.resolved_parts(h, sel):
+                if prepo not in prepos:
+                    prepos.append(prepo)
+            for prepo in prepos:
+                if not prepo:
+                    continue
+                pinc = [f for _r, pr, f in S.resolved_parts(h, sel) if pr == prepo]
+                o.note("parts from %s" % prepo)
+                r2 = hf_download(h, cli, prepo, pinc, target)
+                if r2 != 0:
+                    rc = r2
         o.event("download_end", {"slot": slot, "model": sel, "rc": rc})
         h.invalidate()
         if rc != 0:

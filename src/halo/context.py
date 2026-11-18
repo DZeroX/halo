@@ -36,10 +36,19 @@ DEFAULTS = {
 
 
 def nproc() -> int:
+    """As coreutils' nproc: OMP_NUM_THREADS when set, else the CPUs this
+    process may use; capped by OMP_THREAD_LIMIT."""
     try:
-        return len(os.sched_getaffinity(0))
+        n = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
-        return os.cpu_count() or 16
+        n = os.cpu_count() or 16
+    omp = os.environ.get("OMP_NUM_THREADS", "").split(",")[0].strip()
+    if omp.isdigit() and int(omp) > 0:
+        n = int(omp)
+    limit = os.environ.get("OMP_THREAD_LIMIT", "").strip()
+    if limit.isdigit() and int(limit) > 0:
+        n = min(n, int(limit))
+    return n
 
 
 class Halo:
@@ -130,10 +139,10 @@ class Halo:
     def _detect_gtt(self) -> int:
         g = self.vars.get("HALO_GTT_GIB", "")
         if g:
-            try:
+            if g.isdigit():
                 return int(g)
-            except ValueError:
-                return 0
+            import sys
+            sys.stderr.write("warning: HALO_GTT_GIB=%s is not a whole number of GiB; detecting it instead\n" % g)
         try:
             with open("/sys/module/ttm/parameters/pages_limit") as fh:
                 pages = int(fh.read().strip() or 0)
@@ -256,4 +265,4 @@ def merge_catalog(base: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-SLOT_NAME = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+SLOT_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")  # used with fullmatch

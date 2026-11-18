@@ -15,8 +15,8 @@ from .output import read_answer
 from .swapconfig import write_swap_config
 from .views import OVERRIDE_KEYS
 
-VALID_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-VALID_SLOT_VALUE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]{0,63}|draft:[A-Za-z0-9][A-Za-z0-9._-]{0,63}|[a-z-]{1,20})?$")
+VALID_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+VALID_SLOT_VALUE = re.compile(r"([A-Za-z0-9][A-Za-z0-9._-]{0,63}|draft:[A-Za-z0-9][A-Za-z0-9._-]{0,63}|[a-z-]{1,20})?")
 
 
 def confirm(h: Halo, question: str) -> bool:
@@ -36,7 +36,7 @@ def save_slots(h: Halo) -> None:
     os.makedirs(h.config_dir, exist_ok=True)
     for s in h.slots:
         for v in (S.selected_for_slot(h, s), S.slot_spec(h, s)):
-            if not VALID_SLOT_VALUE.match(v):
+            if not VALID_SLOT_VALUE.fullmatch(v):
                 raise h.out.die("refusing to save slot '%s': '%s' is not a plain model id" % (s, v))
     lines = ["# Written by 'halo models select'. Edit by hand if you prefer.\n"]
     for s in h.slots:

@@ -56,11 +56,12 @@ def slot_profile(h: Halo, slot: str) -> str:
 
 
 def selected_for_slot(h: Halo, slot: str) -> str:
-    return h.var("SLOT_" + slot) or slot_field(h, slot, "default")
+    # bash read these through $(...), which drops trailing newlines.
+    return h.var("SLOT_" + slot).rstrip("\n") or slot_field(h, slot, "default")
 
 
 def slot_spec(h: Halo, slot: str) -> str:
-    return h.var("SPEC_" + slot) or "auto"
+    return h.var("SPEC_" + slot).rstrip("\n") or "auto"
 
 
 def active_slots(h: Halo) -> list[str]:
@@ -70,7 +71,7 @@ def active_slots(h: Halo) -> list[str]:
 def valid_slot(h: Halo, want: str) -> bool:
     if not want or " " in want or "/" in want or "." in want:
         return False
-    return bool(SLOT_NAME.match(want)) and want in h.slots
+    return bool(SLOT_NAME.fullmatch(want)) and want in h.slots
 
 
 def require_slot(h: Halo, slot: str) -> None:
@@ -303,11 +304,11 @@ def model_cache_type(h: Halo, model_id: str, kv: str) -> str:
     return "f16"
 
 
-EXTRA_FLAGS = re.compile(r"^(--[a-z0-9][a-z0-9-]*( [A-Za-z0-9._:,=/+-]+)?)( --[a-z0-9][a-z0-9-]*( [A-Za-z0-9._:,=/+-]+)?)*$")
+EXTRA_FLAGS = re.compile(r"(--[a-z0-9][a-z0-9-]*( [A-Za-z0-9._:,=/+-]+)?)( --[a-z0-9][a-z0-9-]*( [A-Za-z0-9._:,=/+-]+)?)*")
 
 
 def valid_extra_flags(s: str) -> bool:
-    return bool(s) and bool(EXTRA_FLAGS.match(s))
+    return bool(s) and bool(EXTRA_FLAGS.fullmatch(s))
 
 
 def model_mtp_sidecar(h: Halo, model_id: str) -> bool:

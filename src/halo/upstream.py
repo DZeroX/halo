@@ -107,10 +107,16 @@ def server_help_flags(binary: str) -> set[str] | None:
 def missing_server_flags(h: Halo, binary: str) -> list[str] | None:
     """Flags the current config needs that `binary` does not offer; None when
     that cannot be told."""
+    import contextlib
+    import io
+
     from .swapconfig import render
     try:
-        text = render(h)
-    except Exception:
+        # Only to learn the flags: an invalid setting is reported later, by
+        # the config write itself, not twice.
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            text = render(h)
+    except BaseException:
         return None
     need = server_flags_in_use(text, os.path.join(h.bin_dir, "llama-server"))
     if not need:
