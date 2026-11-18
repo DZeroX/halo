@@ -1,0 +1,251 @@
+"""Where halo keeps things, and the effective settings.
+
+Settings resolve exactly as they always have: built-in defaults, then
+slots.conf, then config.env, then any HALO_* variable in the environment,
+which wins (so `HALO_PORT=8081 halo ...` works for one command).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from functools import cached_property
+from typing import Any
+
+from . import VERSION, envfile
+from .output import Out
+
+# HALO_* variables that are flags or internal, never settings.
+NOT_SETTINGS = {"HALO_VERSION", "HALO_JSON", "HALO_YES", "HALO_QUIET", "HALO_STREAM",
+                "HALO_LOCK_HELD", "HALO_ENV_KEYS"}
+
+# `: "${HALO_X:=default}"` at the top of the bash script.
+DEFAULTS = {
+    "HALO_PORT": "8080",
+    "HALO_GTT_GIB": "",
+    "HALO_CTX_HEAVY": "131072",
+    "HALO_CTX_FAST": "65536",
+    "HALO_IDLE_TTL": "900",
+    "HALO_MTP": "1",
+    "HALO_UBATCH": "",
+    "HALO_CACHE_RAM": "",
+    "HALO_SLOT_PARAMS": "1",
+    "HALO_QUANT_BUDGET_GIB": "",
+    "HALO_QUANT_CEILING": "UD-Q5_K_XL",
+}
+
+
+def nproc() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        return os.cpu_count() or 16
+
+
+class Halo:
+    """One invocation's view of the world: paths, settings, catalog."""
+
+    def __init__(self, flags: dict[str, bool], environ: dict[str, str] | None = None):
+        env = dict(os.environ if environ is None else environ)
+        self.environ = env
+        self.version = VERSION
+        self.json = flags.get("json", False) or env.get("HALO_JSON") == "1"
+        self.yes = flags.get("yes", False) or env.get("HALO_YES") == "1"
+        self.quiet = flags.get("quiet", False) or env.get("HALO_QUIET") == "1"
+        self.out = Out(self.json, self.quiet)
+        self.argv_text = ""
+
+        self.self_path = env.get("HALO_SELF") or os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..", "halo"))
+        self.home_dir = os.path.dirname(self.self_path)
+        home = env.get("HOME", os.path.expanduser("~"))
+        xdg_config = env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+        xdg_data = env.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+        self.home = home
+        self.config_dir = os.path.join(xdg_config, "halo")
+        self.config_file = os.path.join(self.config_dir, "config.env")
+        self.slots_file = os.path.join(self.config_dir, "slots.conf")
+        self.swap_config = os.path.join(self.config_dir, "llama-swap.yaml")
+        self.catalog_file = os.path.join(self.config_dir, "models.json")
+        self.user_catalog = os.path.join(self.config_dir, "models.user.json")
+        self.resolved_file = os.path.join(self.config_dir, "resolved.json")
+        self.apikeys_file = os.path.join(self.config_dir, "apikeys.env")
+        self.lock_file = os.path.join(self.config_dir, ".halo.lock")
+        self.resolver = os.path.join(self.home_dir, "halo-resolve")
+        self.metrics = os.path.join(self.home_dir, "halo-metrics")
+        self.shipped_catalog = os.path.join(self.home_dir, "models.json")
+        if not os.path.isfile(self.catalog_file) and os.path.isfile(self.shipped_catalog):
+            self.catalog_file = self.shipped_catalog
+        self.data_dir = os.path.join(xdg_data, "halo")
+        self.build_dir = os.path.join(self.data_dir, "llama.cpp")
+        self.bin_dir = os.path.join(self.data_dir, "bin")
+        self.model_dir = os.path.join(self.data_dir, "models")
+        self.unit_dir = os.path.join(xdg_config, "systemd", "user")
+        self.service = "halo-swap.service"
+        self.bench_history = os.path.join(self.data_dir, "bench.jsonl")
+        self.telemetry_db = os.path.join(self.data_dir, "telemetry.sqlite")
+
+        self.env_keys = {k for k in env if k.startswith("HALO_")}
+        self.vars = self._load_vars(env)
+        self.gtt_gib = self._detect_gtt()
+        if not self.vars.get("HALO_MEMORY_MAX"):
+            self.vars["HALO_MEMORY_MAX"] = "%dG" % (self.gtt_gib + 4)
+
+    # -- settings -----------------------------------------------------------------
+    def _load_vars(self, env: dict[str, str]) -> dict[str, str]:
+        v: dict[str, str] = {}
+        # Variables bash would have seen from the environment.
+        for k, val in env.items():
+            if k.startswith(("HALO_", "SLOT_", "SPEC_")):
+                v[k] = val
+        for k, d in DEFAULTS.items():
+            if not v.get(k):
+                v[k] = d
+        if not v.get("HALO_THREADS"):
+            v["HALO_THREADS"] = str(nproc())
+        for k, val in envfile.read(self.slots_file) + envfile.read(self.config_file):
+            v[k] = val
+        # The environment wins over both files.
+        for k in env:
+            if k.startswith("HALO_") and k not in NOT_SETTINGS:
+                v[k] = env[k]
+        return v
+
+    def var(self, name: str, default: str = "") -> str:
+        """${NAME:-default}"""
+        return self.vars.get(name) or default
+
+    def var_set(self, name: str) -> bool:
+        """${NAME+x}: set at all, even empty."""
+        return name in self.vars
+
+    def _detect_gtt(self) -> int:
+        g = self.vars.get("HALO_GTT_GIB", "")
+        if g:
+            try:
+                return int(g)
+            except ValueError:
+                return 0
+        try:
+            with open("/sys/module/ttm/parameters/pages_limit") as fh:
+                pages = int(fh.read().strip() or 0)
+            if pages > 0:
+                return pages * 4 // 1024 // 1024
+        except (OSError, ValueError):
+            pass
+        try:
+            with open("/proc/meminfo") as fh:
+                for line in fh:
+                    if line.startswith("MemTotal:"):
+                        return int(int(line.split()[1]) / 1024 / 1024 / 2)
+        except (OSError, ValueError):
+            pass
+        return 0
+
+    # -- catalog ------------------------------------------------------------------
+    @cached_property
+    def catalog(self) -> dict[str, Any] | None:
+        """The shipped catalog merged with models.user.json: a user entry with
+        the same id replaces the shipped one in place; user slots are added."""
+        try:
+            with open(self.catalog_file) as fh:
+                base = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        try:
+            if os.path.getsize(self.user_catalog) > 0:
+                with open(self.user_catalog) as fh:
+                    user = json.load(fh)
+                return merge_catalog(base, user)
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return base
+
+    @cached_property
+    def user_catalog_data(self) -> dict[str, Any] | None:
+        try:
+            if os.path.getsize(self.user_catalog) > 0:
+                with open(self.user_catalog) as fh:
+                    return json.load(fh)
+        except (OSError, ValueError):
+            pass
+        return None
+
+    @cached_property
+    def slots(self) -> list[str]:
+        cat = self.catalog
+        names = []
+        if isinstance(cat, dict) and isinstance(cat.get("slots"), dict):
+            names = list(cat["slots"])
+        return names or ["coder", "fast", "reason"]
+
+    @cached_property
+    def models_by_id(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        cat = self.catalog or {}
+        for m in cat.get("models") or []:
+            if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"] not in out:
+                out[m["id"]] = m
+        return out
+
+    def catalog_slot(self, slot: str) -> dict[str, Any]:
+        s = ((self.catalog or {}).get("slots") or {}).get(slot)
+        return s if isinstance(s, dict) else {}
+
+    def require_catalog(self) -> None:
+        o = self.out
+        if not os.path.isfile(self.catalog_file):
+            raise o.die("no catalog found. Run: halo setup")
+        try:
+            with open(self.catalog_file) as fh:
+                data = json.load(fh)
+        except ValueError:
+            raise o.die("%s is not valid JSON" % self.catalog_file) from None
+        if not (isinstance(data, dict) and truthy(data.get("slots")) and truthy(data.get("models"))):
+            raise o.die("%s is missing .slots or .models" % self.catalog_file)
+
+    # -- resolved.json ---------------------------------------------------------------
+    @cached_property
+    def resolved(self) -> dict[str, Any] | None:
+        """None when the file is missing or not JSON (the bash `jq` calls then
+        printed nothing)."""
+        try:
+            with open(self.resolved_file) as fh:
+                data = json.load(fh)
+            return data
+        except (OSError, ValueError):
+            return None
+
+    def resolved_entry(self, model_id: str) -> dict[str, Any]:
+        r = self.resolved
+        if isinstance(r, dict):
+            e = r.get(model_id)
+            if isinstance(e, dict):
+                return e
+        return {}
+
+
+def truthy(v: Any) -> bool:
+    """jq truthiness: only null and false are false."""
+    return v is not None and v is not False
+
+
+def merge_catalog(base: dict[str, Any], user: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    models: list[Any] = []
+    index: dict[Any, int] = {}
+    for m in list(base.get("models") or []) + list(user.get("models") or []):
+        mid = m.get("id") if isinstance(m, dict) else None
+        if mid in index:
+            models[index[mid]] = m
+        else:
+            index[mid] = len(models)
+            models.append(m)
+    out["models"] = models
+    slots = dict(base.get("slots") or {})
+    slots.update(user.get("slots") or {})
+    out["slots"] = slots
+    return out
+
+
+SLOT_NAME = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")

@@ -1,18 +1,25 @@
 """The halo command line: global flags, dispatch, and the hand-over to the
-legacy bash implementation for commands not yet ported."""
+legacy bash implementation for commands not yet ported.
+
+Global flags are accepted anywhere: --json (machine-readable output), --yes
+(confirmations), --quiet (no notes); "--" ends them. Exit codes: 0 ok,
+1 error, 2 usage, 3 needs --yes, 75 another halo command holds the lock.
+"""
 
 from __future__ import annotations
 
 import os
 import shutil
+import signal
 import sys
+from collections.abc import Callable
+
+from .output import HaloExit
 
 GLOBAL_FLAGS = {"--json": "json", "--yes": "yes", "--quiet": "quiet"}
 
 
 def split_globals(argv: list[str]) -> tuple[dict[str, bool], list[str]]:
-    """Global flags are accepted anywhere; everything after "--" is an
-    argument, even "--yes"."""
     flags = {"json": False, "yes": False, "quiet": False}
     args: list[str] = []
     end = False
@@ -30,7 +37,7 @@ def split_globals(argv: list[str]) -> tuple[dict[str, bool], list[str]]:
 
 def home() -> str:
     """The directory holding the launcher, the helpers and the shipped catalog."""
-    self = os.environ.get("HALO_SELF") or os.path.realpath(sys.argv[0])
+    self = os.environ.get("HALO_SELF") or os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..", "halo"))
     return os.path.dirname(self)
 
 
@@ -44,5 +51,43 @@ def run_legacy(argv: list[str]) -> int:
     return 127  # not reached
 
 
+# -- ported commands ----------------------------------------------------------------
+# Each handler takes (halo, args) and returns an exit code or None. A command
+# is routed here only when `route` accepts its arguments; anything else (and
+# every command not listed) still runs in bash.
+
+def _regen(h, args):
+    from .swapconfig import write_swap_config
+    write_swap_config(h)
+
+
+Handler = Callable[..., "int | None"]
+PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
+    "_regen": (lambda a: True, _regen),
+}
+
+
 def main(argv: list[str]) -> int:
-    return run_legacy(argv)
+    flags, args = split_globals(argv)
+    cmd = args[0] if args else ""
+    entry = PORTED.get(cmd)
+    if entry is None or not entry[0](args[1:]) or "--help" in args[1:] or "-h" in args[1:]:
+        return run_legacy(argv)
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    from .context import Halo
+    h = Halo(flags)
+    h.argv_text = " ".join(args)
+    rc = 0
+    try:
+        r = entry[1](h, args[1:])
+        rc = r or 0
+    except HaloExit as e:
+        rc = e.code
+    except KeyboardInterrupt:
+        rc = 130
+    finally:
+        sys.stdout.flush()
+    if h.json and h.out.stream:
+        sys.stdout.write('{"ev":"done","rc":%d}\n' % rc)
+        sys.stdout.flush()
+    return rc

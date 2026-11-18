@@ -1,0 +1,437 @@
+"""Slots and the models they select: which model a slot runs, where its
+weights are on disk, which slots share one process, and under which name
+llama-swap serves it."""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+from typing import Any
+
+from . import jsonfmt
+from .context import SLOT_NAME, Halo, truthy
+
+GiB = 1073741824
+
+
+def is_none(sel: str) -> bool:
+    return sel == "" or sel == "none" or sel.startswith("none-")
+
+
+def model_field(h: Halo, model_id: str, field: str) -> str | None:
+    """`.models[] | select(.id == id) | .field // empty`, as jq -r prints it."""
+    m = h.models_by_id.get(model_id)
+    if m is None:
+        return None
+    v = m.get(field)
+    if not truthy(v):
+        return None
+    return jsonfmt.text(v)
+
+
+def model_exists(h: Halo, model_id: str) -> bool:
+    return model_id in h.models_by_id
+
+
+def slot_field(h: Halo, slot: str, field: str) -> str:
+    v = h.catalog_slot(slot).get(field)
+    return jsonfmt.text(v) if truthy(v) else ""
+
+
+def slot_group(h: Halo, slot: str) -> str:
+    return slot_field(h, slot, "group") or "heavy"
+
+
+def slot_kind(h: Halo, slot: str) -> str:
+    return slot_field(h, slot, "kind") or "chat"
+
+
+def slot_purpose(h: Halo, slot: str) -> str:
+    return slot_field(h, slot, "purpose")
+
+
+def slot_profile(h: Halo, slot: str) -> str:
+    return slot_field(h, slot, "profile")
+
+
+def selected_for_slot(h: Halo, slot: str) -> str:
+    return h.var("SLOT_" + slot) or slot_field(h, slot, "default")
+
+
+def slot_spec(h: Halo, slot: str) -> str:
+    return h.var("SPEC_" + slot) or "auto"
+
+
+def active_slots(h: Halo) -> list[str]:
+    return [s for s in h.slots if not is_none(selected_for_slot(h, s))]
+
+
+def valid_slot(h: Halo, want: str) -> bool:
+    if not want or " " in want or "/" in want or "." in want:
+        return False
+    return bool(SLOT_NAME.match(want)) and want in h.slots
+
+
+def require_slot(h: Halo, slot: str) -> None:
+    if not valid_slot(h, slot):
+        raise h.out.die("not a known slot: '%s'  (valid: %s)" % (slot, " ".join(h.slots)))
+
+
+def quant_budget_gib(h: Halo) -> int:
+    b = h.var("HALO_QUANT_BUDGET_GIB")
+    try:
+        budget = int(b) if b else h.gtt_gib * 60 // 100
+    except ValueError:
+        budget = 0
+    return budget if budget >= 4 else 4
+
+
+def human_gib(b: int | float) -> str:
+    """bytes -> "12.3G" / "480M" / "12K" / "12B"."""
+    if b >= 1073741824:
+        return "%.1fG" % (b / 1073741824)
+    if b >= 1048576:
+        return "%.0fM" % (b / 1048576)
+    if b >= 1024:
+        return "%.0fK" % (b / 1024)
+    return "%dB" % b
+
+
+# -- resolved.json ------------------------------------------------------------------
+
+def resolved_get(h: Halo, model_id: str, field: str) -> str | None:
+    v = h.resolved_entry(model_id).get(field)
+    return jsonfmt.text(v) if truthy(v) else None
+
+
+def resolved_files(h: Halo, model_id: str) -> list[str]:
+    files = h.resolved_entry(model_id).get("files")
+    if not isinstance(files, list):
+        return []
+    return [f for f in files if isinstance(f, str) and f]
+
+
+def resolved_parts(h: Halo, model_id: str) -> list[tuple[str, str, str]]:
+    parts = h.resolved_entry(model_id).get("parts")
+    out = []
+    if isinstance(parts, list):
+        for p in parts:
+            if isinstance(p, dict):
+                out.append((jsonfmt.text(p.get("role")) if p.get("role") is not None else "",
+                            jsonfmt.text(p.get("repo")) if p.get("repo") is not None else "",
+                            jsonfmt.text(p.get("file")) if p.get("file") is not None else ""))
+    return out
+
+
+# -- files on disk ------------------------------------------------------------------
+
+def find_files(top: str, keep) -> list[str]:
+    """`find top -type f` (no symlinks followed), filtered, in C sort order."""
+    found = []
+    for root, _dirs, files in os.walk(top):
+        for name in files:
+            p = os.path.join(root, name)
+            if os.path.isfile(p) and not os.path.islink(p) and keep(p, name):
+                found.append(p)
+    found.sort(key=lambda p: p.encode("utf-8", "surrogateescape"))
+    return found
+
+
+def first_named(top: str, name: str, keep=None) -> str | None:
+    hits = find_files(top, lambda p, n: n == name and (keep is None or keep(p, n)))
+    return hits[0] if hits else None
+
+
+def part_path(directory: str, f: str) -> str | None:
+    p = os.path.join(directory, f)
+    if os.path.isfile(p):
+        return p
+    return first_named(directory, os.path.basename(f), lambda p, n: not fnmatch.fnmatchcase(p, "*/.cache/*"))
+
+
+def parts_complete_in(h: Halo, directory: str, model_id: str) -> bool:
+    return all(part_path(directory, f) is not None for _r, _p, f in resolved_parts(h, model_id) if f)
+
+
+SIDECAR = re.compile(r"mmproj|(^|/)mtp[-_.]", re.I)
+WEIGHT = re.compile(r"(-00001-of-|^[^/]*\.(gguf|bin|safetensors)$|/[^/]*\.(gguf|bin|safetensors)$)")
+
+
+def model_path_in(h: Halo, directory: str, model_id: str, any_gguf: bool) -> str | None:
+    if not os.path.isdir(directory):
+        return None
+    cands = [f for f in resolved_files(h, model_id) if not SIDECAR.search(f) and WEIGHT.search(f)]
+    cands.sort(key=lambda p: p.encode("utf-8", "surrogateescape"))
+    first = cands[0] if cands else ""
+    if first and os.path.isfile(os.path.join(directory, first)):
+        return os.path.join(directory, first)
+    if first:
+        found = first_named(directory, os.path.basename(first))
+        if found:
+            return found
+    if not any_gguf:
+        return None
+    not_draft = "*/draft/*/draft/*" if fnmatch.fnmatchcase(directory, "*/draft") else "*/draft/*"
+
+    def keep(pattern):
+        def k(p, n):
+            ln = n.lower()
+            return (fnmatch.fnmatchcase(n, pattern) and "mmproj" not in ln
+                    and not fnmatch.fnmatchcase(p, not_draft)
+                    and not fnmatch.fnmatchcase(p.lower(), "*/mtp/*")
+                    and not ln.startswith("mtp-") and not ln.startswith("dspark"))
+        return k
+    hits = find_files(directory, keep("*-00001-of-*.gguf")) or find_files(directory, keep("*.gguf"))
+    return hits[0] if hits else None
+
+
+def owner_slot(h: Halo, slot: str) -> str:
+    sel = selected_for_slot(h, slot)
+    for s in h.slots:
+        if selected_for_slot(h, s) == sel:
+            return s
+    return slot
+
+
+def sharing_slots(h: Halo, slot: str) -> list[str]:
+    sel = selected_for_slot(h, slot)
+    return [s for s in h.slots if selected_for_slot(h, s) == sel]
+
+
+def slot_model_path(h: Halo, slot: str) -> str | None:
+    cache = h.__dict__.setdefault("_path_cache", {})
+    if slot in cache:
+        return cache[slot]
+    cache[slot] = p = _slot_model_path(h, slot)
+    return p
+
+
+def _slot_model_path(h: Halo, slot: str) -> str | None:
+    owner = owner_slot(h, slot)
+    sel = selected_for_slot(h, slot)
+    if is_none(sel):
+        return None
+    for d in [owner, *h.slots]:
+        directory = os.path.join(h.model_dir, d)
+        found = model_path_in(h, directory, sel, False)
+        if found is None or not parts_complete_in(h, directory, sel):
+            continue
+        return found
+    if resolved_files(h, sel):
+        return None
+    return model_path_in(h, os.path.join(h.model_dir, owner), sel, True)
+
+
+def slot_dir_of(h: Halo, path: str) -> str:
+    prefix = h.model_dir + "/"
+    rel = path[len(prefix):] if path.startswith(prefix) else path
+    return rel.split("/", 1)[0]
+
+
+# -- serving ----------------------------------------------------------------------
+
+def model_has_profiles(h: Halo, model_id: str) -> bool:
+    if h.var("HALO_SLOT_PARAMS", "1") == "0":
+        return False
+    m = h.models_by_id.get(model_id)
+    # bash asked jq for `.sampling | keys[0]`: any object (even {}) or list.
+    return m is not None and isinstance(m.get("sampling"), (dict, list))
+
+
+def swap_key(h: Halo, slot: str) -> str:
+    """The llama-swap model id serving a slot: the slot's own name for a model
+    only it uses; the model id (slots as aliases) when shared or profiled."""
+    sel = selected_for_slot(h, slot)
+    n = sum(1 for s in active_slots(h) if selected_for_slot(h, s) == sel)
+    if n > 1 or model_has_profiles(h, sel):
+        return "model-" + sel if valid_slot(h, sel) else sel
+    return slot
+
+
+def slot_think_budget(h: Halo, slot: str) -> str:
+    if slot_kind(h, slot) != "chat":
+        return ""
+    b = h.var("HALO_THINK_" + slot) or slot_field(h, slot, "think_budget")
+    return b if re.fullmatch(r"0|[1-9][0-9]*", b) else ""
+
+
+def slot_profile_params(h: Halo, slot: str) -> dict[str, Any] | None:
+    profile = "" if h.var("HALO_SLOT_PARAMS", "1") == "0" else slot_profile(h, slot)
+    budget = slot_think_budget(h, slot)
+    if not profile and not budget:
+        return None
+    if profile:
+        m = h.models_by_id.get(selected_for_slot(h, slot))
+        sampling = m.get("sampling") if m else None
+        prof = sampling.get(profile) if isinstance(sampling, dict) else None
+        if not truthy(prof):
+            return None
+    else:
+        prof = None
+    params = dict(prof) if isinstance(prof, dict) else {}
+    if budget and not (isinstance(params.get("chat_template_kwargs"), dict)
+                       and params["chat_template_kwargs"].get("enable_thinking") is False):
+        params["reasoning_budget_tokens"] = int(budget)
+    return params or None
+
+
+def model_override(h: Halo, model_id: str, key: str) -> str:
+    u = h.user_catalog_data
+    if not isinstance(u, dict):
+        return ""
+    o = u.get("overrides")
+    if not isinstance(o, dict):
+        return ""
+    e = o.get(model_id)
+    if not isinstance(e, dict):
+        return ""
+    v = e.get(key)
+    return jsonfmt.text(v) if truthy(v) else ""
+
+
+CACHE_TYPES = ("f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1")
+
+
+def model_cache_type(h: Halo, model_id: str, kv: str) -> str:
+    t = model_override(h, model_id, "cache_type_" + kv)
+    if t in CACHE_TYPES:
+        return t
+    t = model_field(h, model_id, "cache_type_" + kv) or ""
+    if t in CACHE_TYPES:
+        return t
+    return "f16"
+
+
+EXTRA_FLAGS = re.compile(r"^(--[a-z0-9][a-z0-9-]*( [A-Za-z0-9._:,=/+-]+)?)( --[a-z0-9][a-z0-9-]*( [A-Za-z0-9._:,=/+-]+)?)*$")
+
+
+def valid_extra_flags(s: str) -> bool:
+    return bool(s) and bool(EXTRA_FLAGS.match(s))
+
+
+def model_mtp_sidecar(h: Halo, model_id: str) -> bool:
+    return model_field(h, model_id, "mtp_sidecar") == "true"
+
+
+def mtp_head_path(h: Halo, slot: str) -> str | None:
+    sel = selected_for_slot(h, slot)
+    mf = resolved_get(h, sel, "mtp_file")
+    if mf is None:
+        return None
+    mpath = slot_model_path(h, slot)
+    if mpath is None:
+        return None
+    directory = os.path.join(h.model_dir, slot_dir_of(h, mpath))
+    p = os.path.join(directory, mf)
+    if os.path.isfile(p):
+        return p
+    return first_named(directory, os.path.basename(mf))
+
+
+def draft_dir(h: Halo, slot: str) -> str:
+    return os.path.join(h.model_dir, owner_slot(h, slot), "draft")
+
+
+def draft_path(h: Halo, slot: str, model_id: str) -> str | None:
+    d = draft_dir(h, slot)
+    return model_path_in(h, d, model_id, False) or model_path_in(h, d, model_id, True)
+
+
+def sq(path: str) -> str:
+    """Escape for the single-quoted paths in the router config."""
+    return path.replace("'", "'\\''")
+
+
+def spec_flags_for(h: Halo, slots: list[str]) -> str:
+    """Speculative-decoding flags for one serving process; a shared process
+    takes the first explicit choice among its slots."""
+    if not slots:
+        return ""
+    first = slots[0]
+    spec = "auto"
+    for s in slots:
+        if slot_spec(h, s) != "auto":
+            spec = slot_spec(h, s)
+            break
+    sel = selected_for_slot(h, first)
+    if spec in ("auto", "mtp"):
+        if spec == "auto" and h.var("HALO_MTP") == "0":
+            return ""
+        mtp = model_field(h, sel, "mtp") or ""
+        if not re.fullmatch(r"[1-9][0-9]*", mtp):
+            return ""
+        if model_mtp_sidecar(h, sel):
+            dpath = mtp_head_path(h, first)
+            if dpath is None:
+                return ""
+            return ("\n      --spec-type draft-mtp\n      --spec-draft-model '%s'\n      --spec-draft-ngl 99"
+                    "\n      --spec-draft-n-max %s" % (sq(dpath), mtp))
+        return "\n      --spec-type draft-mtp\n      --spec-draft-n-max %s" % mtp
+    if spec == "none":
+        return ""
+    if spec.startswith("ngram-"):
+        return "\n      --spec-type %s" % spec
+    if spec.startswith("draft:"):
+        dpath = draft_path(h, first, spec[len("draft:"):])
+        if dpath is None:
+            return ""
+        dn = model_field(h, sel, "draft_n") or ""
+        if not re.fullmatch(r"[1-9][0-9]*", dn):
+            dn = "16"
+        return ("\n      --spec-type draft-simple\n      --spec-draft-model '%s'\n      --spec-draft-ngl 99"
+                "\n      --spec-draft-n-max %s" % (sq(dpath), dn))
+    return ""
+
+
+def apikey_names(h: Halo) -> list[str]:
+    try:
+        if os.path.getsize(h.apikeys_file) == 0:
+            return []
+        with open(h.apikeys_file) as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        m = re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=", line)
+        if m:
+            out.append(m.group(1))
+    return out
+
+
+def apikey_first(h: Halo) -> str:
+    try:
+        with open(h.apikeys_file) as fh:
+            for line in fh.read().splitlines():
+                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
+def slot_server(h: Halo, slot: str) -> str:
+    k = slot_kind(h, slot)
+    return {"stt": "whisper-server", "image": "sd-server"}.get(k, "")
+
+
+def slot_server_missing(h: Halo, slot: str) -> str:
+    srv = slot_server(h, slot)
+    if srv and not os.access(os.path.join(h.bin_dir, srv), os.X_OK):
+        return srv
+    return ""
+
+
+def server_build_hint(srv: str) -> str:
+    return {"whisper-server": "halo setup --whisper-only", "sd-server": "halo setup --sd-only"}.get(srv, "")
+
+
+def warn_missing_servers(h: Halo, slots: list[str] | None = None) -> None:
+    for s in slots or h.slots:
+        if is_none(selected_for_slot(h, s)):
+            continue
+        miss = slot_server_missing(h, s)
+        if miss:
+            h.out.warn("%s needs %s, which is not built yet. Build it with: %s" % (s, miss, server_build_hint(miss)))
