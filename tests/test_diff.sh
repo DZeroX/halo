@@ -253,6 +253,25 @@ resolve bad b.gguf
 both_mut models pull coder
 both_mut --json models pull coder
 
+scenario="diagnostics"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+both doctor
+both --json doctor
+both tune
+both --json tune
+HALO_TEST_ENV="HALO_LLAMA_CPP_REPO=file://$sb/none HALO_LLAMA_SWAP_API=file://$sb/none" both update --check
+HALO_TEST_ENV="HALO_LLAMA_CPP_REPO=file://$sb/none HALO_LLAMA_SWAP_API=file://$sb/none" both --json update --check
+both update --bogus
+both_mut update --rollback
+both_mut setup --bogus
+both_mut setup --whisper-only --with-sd
+echo '{"models": 5}' >"$sb/cfg/halo/models.json"
+echo 'nope' >"$sb/cfg/halo/resolved.json"
+both doctor
+rm -f "$sb/cfg/halo/models.json" "$sb/cfg/halo/resolved.json"
+both doctor
+
 scenario="changes"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf

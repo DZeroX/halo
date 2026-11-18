@@ -1,0 +1,723 @@
+"""Building and installing the stack (setup, update, the whisper.cpp and
+stable-diffusion.cpp builds), and the read-only checks (doctor, tune).
+
+Nothing here uses sudo or writes outside $HOME; system-level suggestions
+are printed for you to run yourself.
+"""
+
+from __future__ import annotations
+
+import filecmp
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+
+from . import jsonfmt
+from . import slots as S
+from .context import Halo
+from .swapconfig import write_swap_config
+from .views import hf_cli
+
+
+def which(h: Halo, name: str) -> str | None:
+    return shutil.which(name, path=h.environ.get("PATH"))
+
+
+def run(argv: list[str], **kw) -> int:
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        return subprocess.run(argv, **kw).returncode
+    except OSError:
+        return 127
+
+
+def capture(argv: list[str]) -> tuple[int, str]:
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        return r.returncode, r.stdout
+    except OSError:
+        return 127, ""
+
+
+def git(*args: str) -> int:
+    return run(["git", *args])
+
+
+# -- setup ---------------------------------------------------------------------------
+
+def check_deps(h: Halo) -> None:
+    o = h.out
+    o.say("Checking dependencies")
+    pkg_of = {"cmake": "cmake", "ninja": "ninja", "git": "git", "curl": "curl", "jq": "jq", "glslc": "shaderc",
+              "vulkaninfo": "vulkan-tools", "python3": "python", "cc": "base-devel"}
+    missing = []
+    for tool in ("cmake", "ninja", "git", "curl", "jq", "glslc", "vulkaninfo", "python3", "cc"):
+        if which(h, tool):
+            o.ok(tool)
+        else:
+            o.bad(tool)
+            missing.append(pkg_of[tool])
+    o.say("Checking build headers")
+    for pkg, f in (("spirv-headers", "/usr/include/spirv/unified1/spirv.h"),
+                   ("vulkan-headers", "/usr/include/vulkan/vulkan.h")):
+        if os.path.exists(f):
+            o.ok(pkg)
+        else:
+            o.bad("%s (no %s)" % (pkg, f))
+            missing.append(pkg)
+    if glob.glob("/usr/lib/cmake/SPIRV-Tools*") or glob.glob("/usr/share/cmake/SPIRV-Tools*") or which(h, "spirv-val"):
+        o.ok("spirv-tools")
+    else:
+        o.bad("spirv-tools")
+        missing.append("spirv-tools")
+    if which(h, "ccache"):
+        o.ok("ccache (rebuilds will reuse cached objects)")
+    else:
+        o.warn("ccache not installed - recommended")
+        o.note("The first build takes ~10 minutes either way, but every later")
+        o.note("'halo update' drops to well under a minute with it.")
+        o.note("  sudo pacman -S ccache")
+    cli = hf_cli(h)
+    if not cli:
+        o.warn("no Hugging Face CLI (needed to download models)")
+        o.note("halo can install it into its own venv, touching nothing system-wide:")
+        o.note("  halo setup --with-hf")
+        o.note("or do it yourself:  pipx install huggingface_hub")
+    else:
+        o.ok(cli)
+    if missing:
+        o.blank()
+        o.warn("Missing packages. Run this yourself when you are ready:")
+        pkgs = sorted(set(missing), key=lambda p: p.encode())
+        o.write("\n    sudo pacman -S --needed %s \n\n" % " ".join(pkgs))
+        raise o.die("cannot continue without the tools above")
+
+
+def install_catalog(h: Halo) -> None:
+    o = h.out
+    source = os.path.join(h.home_dir, "models.json")
+    os.makedirs(h.config_dir, exist_ok=True)
+    h.catalog_file = os.path.join(h.config_dir, "models.json")
+    if not os.path.isfile(source):
+        o.warn("models.json not found beside the script")
+        return
+    if os.path.isfile(h.catalog_file):
+        if filecmp.cmp(source, h.catalog_file, shallow=False):
+            o.ok("catalog up to date")
+        else:
+            backup = "%s.%s.bak" % (h.catalog_file, time.strftime("%Y%m%d-%H%M%S"))
+            shutil.copyfile(h.catalog_file, backup)
+            shutil.copyfile(source, h.catalog_file)
+            h.invalidate()
+            o.ok("catalog updated (previous saved as %s)" % os.path.basename(backup))
+            o.note("If you had edits, diff them back in from that file.")
+    else:
+        shutil.copyfile(source, h.catalog_file)
+        h.invalidate()
+        o.ok("installed catalog to %s" % h.catalog_file)
+
+
+def setup_hf_venv(h: Halo) -> None:
+    o = h.out
+    o.say("Installing the Hugging Face CLI into a private venv")
+    os.makedirs(h.data_dir, exist_ok=True)
+    venv = os.path.join(h.data_dir, "venv")
+    if not os.access(os.path.join(venv, "bin", "python"), os.X_OK):
+        if run(["python3", "-m", "venv", venv]) != 0:
+            raise o.die("could not create a venv; check that python3 -m venv works")
+    pip = os.path.join(venv, "bin", "pip")
+    if run([pip, "install", "--quiet", "--upgrade", "pip"]) != 0:
+        o.warn("could not upgrade pip; continuing")
+    if run([pip, "install", "--quiet", "huggingface_hub"]) != 0:
+        raise o.die("could not install huggingface_hub")
+    cli = hf_cli(h)
+    if cli:
+        o.ok("installed at %s" % cli)
+    else:
+        raise o.die("venv created but no hf binary found in it")
+
+
+def llama_installed_sha(h: Halo) -> str:
+    f = os.path.join(h.data_dir, "llama.cpp.installed")
+    sha = ""
+    try:
+        with open(f) as fh:
+            sha = fh.readline().strip()
+    except OSError:
+        pass
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+        sha = ""
+        if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and os.path.isdir(os.path.join(h.build_dir, ".git")):
+            rc, out = capture(["git", "-C", h.build_dir, "rev-parse", "HEAD"])
+            sha = out.strip() if rc == 0 else ""
+    return sha
+
+
+def head_sha(d: str) -> str:
+    rc, out = capture(["git", "-C", d, "rev-parse", "HEAD"])
+    return out.strip() if rc == 0 else ""
+
+
+def ccache_flag(h: Halo) -> str:
+    return "ON" if which(h, "ccache") else "OFF"
+
+
+def build_llama_cpp(h: Halo, previous: str = "") -> None:
+    o = h.out
+    b = os.path.join(h.build_dir, "build-vulkan")
+    if run(["cmake", "-S", h.build_dir, "-B", b, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_VULKAN=ON",
+            "-DGGML_CCACHE=%s" % ccache_flag(h), "-GNinja"]) != 0:
+        raise o.die("cmake configure failed")
+    if run(["cmake", "--build", b, "-j", h.var("HALO_THREADS")]) != 0:
+        o.bad("build failed")
+        if previous:
+            o.note("Your previous binaries in %s are untouched and still work." % h.bin_dir)
+            o.note("To pin the source back to the last commit that built:")
+            o.note("  git -C %s reset --hard %s" % (h.build_dir, previous))
+        raise o.die("llama.cpp did not build")
+    for name in ("llama-server", "llama-bench"):
+        install_bin(os.path.join(b, "bin", name), os.path.join(h.bin_dir, name))
+    sha = head_sha(h.build_dir)
+    if sha:
+        with open(os.path.join(h.data_dir, "llama.cpp.installed"), "w") as fh:
+            fh.write(sha + "\n")
+    o.ok("binaries installed into %s" % h.bin_dir)
+
+
+def install_bin(src: str, dst: str) -> None:
+    """install -m 0755: copy, never symlink into a build tree a failed build
+    could leave half-written."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    tmp = dst + ".halo-new"
+    shutil.copyfile(src, tmp)
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, dst)
+
+
+def setup_llama_cpp(h: Halo) -> None:
+    o = h.out
+    o.say("Building llama.cpp with the Vulkan backend")
+    for d in (h.data_dir, h.bin_dir, h.model_dir):
+        os.makedirs(d, exist_ok=True)
+    previous = ""
+    if os.path.isdir(os.path.join(h.build_dir, ".git")):
+        previous = llama_installed_sha(h)
+        if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
+            raise o.die("could not fetch llama.cpp source. Network issue?")
+        if git("-C", h.build_dir, "reset", "--hard", "origin/master") != 0:
+            raise o.die("could not update the source tree")
+        now = head_sha(h.build_dir)
+        if previous and previous != now:
+            with open(os.path.join(h.data_dir, "last-known-good.sha"), "w") as fh:
+                fh.write(previous + "\n")
+    else:
+        repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
+        if git("clone", "--depth", "1", repo, h.build_dir) != 0:
+            raise o.die("could not clone llama.cpp. Network issue?")
+    build_llama_cpp(h, previous)
+
+
+SWAP_API = "https://api.github.com/repos/mostlygeek/llama-swap/releases/latest"
+
+
+def fetch(url: str, timeout: float | None = None) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "halo"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def setup_llama_swap(h: Halo, force: bool = False) -> None:
+    o = h.out
+    o.say("Installing llama-swap")
+    dst = os.path.join(h.bin_dir, "llama-swap")
+    if os.access(dst, os.X_OK) and not force:
+        o.ok("already installed")
+        return
+    api = h.var("HALO_LLAMA_SWAP_API", SWAP_API)
+    url = ""
+    try:
+        rel = jsonfmt.loads(fetch(api).decode())
+        for a in rel.get("assets") or []:
+            u = a.get("browser_download_url") or ""
+            if re.search(r"linux.?amd64.*\.(tar\.gz|tgz)$", u, re.I):
+                url = u
+                break
+    except Exception:
+        url = ""
+    if not url:
+        o.warn("could not resolve a llama-swap release asset")
+        o.note("GitHub may be rate-limiting you. Download the linux_amd64 build from")
+        o.note("https://github.com/mostlygeek/llama-swap/releases and place the")
+        o.note("binary at %s" % dst)
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = os.path.join(tmp, "llama-swap.tar.gz")
+        try:
+            with open(archive, "wb") as fh:
+                fh.write(fetch(url))
+        except Exception:
+            raise o.die("could not download llama-swap from %s" % url) from None
+        try:
+            with tarfile.open(archive) as tf:
+                tf.extractall(tmp, filter="data")
+        except Exception:
+            raise o.die("could not extract llama-swap archive") from None
+        found = ""
+        for root, _dirs, names in os.walk(tmp):
+            if "llama-swap" in names and os.path.isfile(os.path.join(root, "llama-swap")):
+                found = os.path.join(root, "llama-swap")
+                break
+        if not found:
+            raise o.die("llama-swap binary not found in archive")
+        install_bin(found, dst)
+    o.ok("installed llama-swap")
+
+
+def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str, cmake_flags: list[str],
+              submodules: bool) -> None:
+    o = h.out
+    d = os.path.join(h.data_dir, name)
+    os.makedirs(h.data_dir, exist_ok=True)
+    os.makedirs(h.bin_dir, exist_ok=True)
+    if os.path.isdir(os.path.join(d, ".git")):
+        if git("-C", d, "fetch", "--depth", "1", "origin", "master") != 0:
+            raise o.die("could not fetch %s. Network issue?" % name)
+        if git("-C", d, "reset", "--hard", "origin/master") != 0:
+            raise o.die("could not update %s" % name)
+        if submodules and git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive") != 0:
+            raise o.die("could not update its submodules")
+    else:
+        extra = ["--recurse-submodules", "--shallow-submodules"] if submodules else []
+        if git("clone", "--depth", "1", *extra, h.var(repo_var, default_repo), d) != 0:
+            raise o.die("could not clone %s. Network issue?" % name)
+    b = os.path.join(d, "build-vulkan")
+    if run(["cmake", "-S", d, "-B", b, "-DCMAKE_BUILD_TYPE=Release", *cmake_flags,
+            "-DGGML_CCACHE=%s" % ccache_flag(h), *(["-DBUILD_SHARED_LIBS=OFF", "-DWHISPER_BUILD_EXAMPLES=ON",
+                                                    "-DWHISPER_BUILD_TESTS=OFF"] if name == "whisper.cpp" else []),
+            "-GNinja"]) != 0:
+        raise o.die("%s cmake configure failed" % name)
+    if run(["cmake", "--build", b, "-j", h.var("HALO_THREADS"), "--target", target]) != 0:
+        raise o.die("%s did not build" % name)
+    install_bin(os.path.join(b, "bin", target), os.path.join(h.bin_dir, target))
+    o.ok("%s installed into %s" % (target, h.bin_dir))
+
+
+def setup_whisper(h: Halo) -> None:
+    h.out.say("Building whisper.cpp with the Vulkan backend (for speech-to-text slots)")
+    build_aux(h, "whisper.cpp", "HALO_WHISPER_REPO", "https://github.com/ggml-org/whisper.cpp", "whisper-server",
+              ["-DGGML_VULKAN=ON"], False)
+
+
+def setup_sd(h: Halo) -> None:
+    h.out.say("Building stable-diffusion.cpp with the Vulkan backend (for image slots)")
+    build_aux(h, "stable-diffusion.cpp", "HALO_SD_REPO", "https://github.com/leejet/stable-diffusion.cpp", "sd-server",
+              ["-DSD_VULKAN=ON"], True)
+
+
+def cmd_setup(h: Halo, args: list[str]) -> None:
+    from .service import setup_service
+    o = h.out
+    with_hf = False
+    whisper = sd = 0
+    for a in args:
+        if a == "--with-hf":
+            with_hf = True
+        elif a == "--with-whisper":
+            whisper = 1
+        elif a == "--whisper-only":
+            whisper = 2
+        elif a == "--with-sd":
+            sd = 1
+        elif a == "--sd-only":
+            sd = 2
+        else:
+            raise o.usage("unknown option: %s  (try: halo help setup)" % a)
+    if whisper == 2 or sd == 2:
+        if with_hf or whisper == 1 or sd == 1:
+            raise o.usage("--whisper-only and --sd-only build just those; run a full setup for --with-* options")
+        for t in ("git", "cmake", "ninja", "cc"):
+            if not which(h, t):
+                raise o.die("%s is required to build it" % t)
+        if whisper == 2:
+            setup_whisper(h)
+        if sd == 2:
+            setup_sd(h)
+        write_swap_config(h)
+        return
+    o.say("halo %s - setting up (nothing outside $HOME is touched)" % h.version)
+    if with_hf:
+        setup_hf_venv(h)
+    check_deps(h)
+    setup_llama_cpp(h)
+    setup_llama_swap(h)
+    setup_service(h)
+    install_catalog(h)
+    if whisper == 1:
+        setup_whisper(h)
+    if sd == 1:
+        setup_sd(h)
+    write_swap_config(h)
+    o.blank()
+    o.say("Setup complete.")
+    o.note("Everything lives under %s and %s." % (h.data_dir, h.config_dir))
+    o.note("Detected GTT: %s GiB. See 'halo tune' for optional system tuning." % h.gtt_gib)
+    o.blank()
+    if hf_cli(h):
+        o.note("Next:  halo models select  ->  halo models refresh  ->  halo models pull all")
+    else:
+        o.note("Next:  install the Hugging Face CLI (halo setup --with-hf), then")
+        o.note("       halo models select  ->  halo models refresh  ->  halo models pull all")
+
+
+# -- update -------------------------------------------------------------------------------
+
+def cmd_update(h: Halo, args: list[str]) -> None:
+    from .lock import with_lock
+    o = h.out
+    a = args[0] if args else ""
+    if a == "--check":
+        o.stream = False
+        update_check(h)
+        return
+    if a == "--rollback":
+        with_lock(h, update_rollback, h)
+        return
+    if a:
+        raise o.usage("usage: halo update [--check|--rollback]")
+    with_lock(h, update_all, h)
+
+
+def update_all(h: Halo) -> None:
+    from .service import cmd_restart, is_active
+    setup_llama_cpp(h)
+    setup_llama_swap(h, True)
+    write_swap_config(h)
+    if is_active(h):
+        cmd_restart(h, [])
+
+
+def update_check(h: Halo) -> None:
+    from .views import llama_swap_version
+    o = h.out
+    local = head_sha(h.build_dir) if os.path.isdir(os.path.join(h.build_dir, ".git")) else ""
+    _rc, out = capture(["git", "ls-remote", h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp"),
+                       "refs/heads/master"])
+    remote = out.split("\t", 1)[0].strip() if out else ""
+    swap_local = llama_swap_version(h)
+    try:
+        swap_remote = jsonfmt.loads(fetch(h.var("HALO_LLAMA_SWAP_API", SWAP_API), timeout=10).decode()).get("tag_name") or ""
+    except Exception:
+        swap_remote = ""
+    lkg = ""
+    try:
+        with open(os.path.join(h.data_dir, "last-known-good.sha")) as fh:
+            lkg = fh.readline().rstrip("\n")
+    except OSError:
+        pass
+    if h.json:
+        def n(v: str):
+            return v or None
+        o.line(jsonfmt.pretty({
+            "llama_cpp": {"local": n(local), "remote": n(remote), "update": bool(local and remote and local != remote),
+                          "last_known_good": n(lkg), "can_rollback": bool(lkg and lkg != local)},
+            "llama_swap": {"local": n(swap_local), "remote": n(swap_remote),
+                           "update": bool(swap_local and swap_remote and swap_local != swap_remote)}}))
+        return
+    o.say("llama.cpp")
+    if not local:
+        o.warn("not built yet: halo setup")
+    elif not remote:
+        o.warn("could not reach GitHub")
+    elif local == remote:
+        o.ok("up to date (%s)" % local[:12])
+    else:
+        o.ok("update available: %s -> %s" % (local[:12], remote[:12]))
+    if lkg and lkg != local:
+        o.note("rollback target: %s (halo update --rollback)" % lkg[:12])
+    o.say("llama-swap")
+    if not swap_local:
+        o.warn("not installed: halo setup")
+    elif not swap_remote:
+        o.warn("could not reach GitHub")
+    elif swap_local == swap_remote:
+        o.ok("up to date (%s)" % swap_local)
+    else:
+        o.ok("update available: %s -> %s" % (swap_local, swap_remote))
+
+
+def update_rollback(h: Halo) -> None:
+    from .modelcmds import confirm
+    from .service import cmd_restart, is_active
+    o = h.out
+    lkg_file = os.path.join(h.data_dir, "last-known-good.sha")
+    if not os.path.isfile(lkg_file):
+        raise o.die("no previous build recorded; nothing to roll back to")
+    if not os.path.isdir(os.path.join(h.build_dir, ".git")):
+        raise o.die("llama.cpp is not built yet. Run: halo setup")
+    with open(lkg_file) as fh:
+        target = fh.readline().rstrip("\n")
+    if not re.fullmatch(r"[0-9a-f]{7,40}", target):
+        raise o.die("last-known-good.sha does not hold a commit")
+    current = llama_installed_sha(h)
+    if target == current:
+        raise o.die("already at %s" % target[:12])
+    if not confirm(h, "Roll llama.cpp back from %s to %s and rebuild?" % (current[:12], target[:12])):
+        o.note("kept")
+        return
+    o.say("Rolling llama.cpp back to %s" % target[:12])
+    if capture(["git", "-C", h.build_dir, "cat-file", "-e", target + "^{commit}"])[0] != 0:
+        if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", target) != 0:
+            raise o.die("could not fetch %s. Network issue?" % target)
+    if git("-C", h.build_dir, "reset", "--hard", target) != 0:
+        raise o.die("could not check out %s" % target)
+    build_llama_cpp(h, current)
+    if current:
+        with open(lkg_file, "w") as fh:
+            fh.write(current + "\n")
+    write_swap_config(h)
+    o.ok("now at %s; 'halo update --rollback' again returns to %s" % (target[:12], current[:12]))
+    if is_active(h):
+        cmd_restart(h, [])
+
+
+# -- doctor / tune ---------------------------------------------------------------------------
+
+def jq_length(v) -> str:
+    """jq's length: items, keys or characters; a number's absolute value; 0 for null."""
+    if isinstance(v, (list, dict, str)):
+        return str(len(v))
+    if isinstance(v, bool):
+        return "0"
+    if isinstance(v, (int, float)):
+        return jsonfmt.text(jsonfmt.num(abs(v)))
+    return "0"
+
+
+def pacman_has(h: Halo, pkg: str) -> bool:
+    return capture(["pacman", "-Qq", pkg])[0] == 0
+
+
+def cmd_doctor(h: Halo, args: list[str]) -> None:
+    o = h.out
+    o.say("halo")
+    o.ok("version %s  (%s)" % (h.version, h.self_path))
+    o.say("System")
+    g = h.gtt_gib
+    o.ok("GTT available to the GPU: %s GiB" % g)
+    if g < 16:
+        o.warn("That is very low for local inference. Is this a Strix Halo machine?")
+    elif g < 100:
+        o.note("Untuned. Fine for models under %d GiB." % (g * 60 // 100))
+        o.note("To raise it, see: halo tune")
+    try:
+        with open("/proc/cmdline") as fh:
+            iommu_off = "amd_iommu=off" in fh.read()
+    except OSError:
+        iommu_off = False
+    if iommu_off:
+        o.ok("IOMMU disabled (reported ~6-7% on prompt processing)")
+    else:
+        o.note("IOMMU active. Optional tuning; see: halo tune")
+    if which(h, "vulkaninfo"):
+        _rc, out = capture(["vulkaninfo", "--summary"])
+        if "radv" in out.lower():
+            o.ok("Vulkan driver: RADV")
+        else:
+            o.warn("RADV is not the default driver")
+            o.note("halo forces AMD_VULKAN_ICD=RADV for its own service regardless.")
+    else:
+        o.warn("vulkaninfo not installed; cannot check the Vulkan driver")
+    if pacman_has(h, "amdvlk"):
+        o.note("amdvlk installed; harmless here since the service pins RADV")
+    # $(tuned-adm active | sed 's/.*: //' || echo "not managed by tuned"), with pipefail
+    rc, out = capture(["tuned-adm", "active"])
+    text = "".join(re.sub(r".*: ", "", line, count=1) for line in out.splitlines(keepends=True))
+    if rc != 0:
+        text += "not managed by tuned\n"
+    o.note("Power profile: %s" % text.rstrip("\n"))
+    o.say("Stack")
+    for b in ("llama-server", "llama-bench", "llama-swap"):
+        if os.access(os.path.join(h.bin_dir, b), os.X_OK):
+            o.ok(b)
+        else:
+            o.bad("%s missing - run: halo setup" % b)
+    o.say("Catalog")
+    cat_doc = None
+    if os.path.isfile(h.catalog_file):
+        try:
+            with open(h.catalog_file) as fh:
+                cat_doc = jsonfmt.load(fh)
+            ok_json = cat_doc is not None and cat_doc is not False
+        except ValueError:
+            ok_json = False
+        if ok_json:
+            cat = h.catalog or {}
+            models = cat.get("models")
+            o.ok("catalog valid (%s models, updated %s)" % (jq_length(models),
+                                                            jsonfmt.text(cat.get("updated"))))
+        else:
+            o.bad("catalog at %s is not valid JSON" % h.catalog_file)
+    else:
+        o.bad("no catalog - run: halo setup")
+    if os.access(h.resolver, os.X_OK):
+        o.ok("halo-resolve present")
+    else:
+        o.bad("halo-resolve missing beside the script")
+    if os.path.isfile(h.resolved_file):
+        r = h.resolved
+        if r is not None and r is not False:
+            o.ok("quants resolved for %d model(s)" % (len(r) if isinstance(r, (dict, list)) else 0))
+        else:
+            o.bad("resolved.json is corrupt - run: halo models refresh")
+    else:
+        o.warn("quants not resolved - run: halo models refresh")
+    from .views import catalog_ok
+    if not catalog_ok(h):
+        o.note("Skipping model checks until the catalog is readable.")
+        return
+    o.say("Models")
+    total = 0
+    counted: set[str] = set()
+    for slot in h.slots:
+        sel = S.selected_for_slot(h, slot)
+        if S.is_none(sel):
+            o.note("%s: no model selected" % slot)
+            continue
+        if S.slot_model_path(h, slot) is not None:
+            o.ok("%s: %s" % (slot, sel))
+        else:
+            o.warn("%s: %s not downloaded" % (slot, sel))
+        if sel in counted:
+            continue
+        counted.add(sel)
+        try:
+            total += int(S.resolved_get(h, sel, "bytes") or 0)
+        except ValueError:
+            pass
+    for s in h.slots:
+        if S.is_none(S.selected_for_slot(h, s)):
+            continue
+        miss = S.slot_server_missing(h, s)
+        if miss:
+            o.bad("%s: %s is not built; requests to '%s' fail until you run: %s" % (s, miss, s, S.server_build_hint(miss)))
+    o.note("Selected models total %s of weights." % S.human_gib(total))
+    if total > g * 1073741824:
+        o.note("That exceeds GTT, which is fine: llama-swap loads them on demand.")
+
+
+def cmd_tune(h: Halo, args: list[str]) -> None:
+    o = h.out
+    pages = 112 * 1024 * 1024 // 4
+    amdvlk = pacman_has(h, "amdvlk")
+    if h.json:
+        o.line(jsonfmt.pretty(tune_json(h.gtt_gib, pages, amdvlk)))
+        return
+    B, R, D = o.BOLD, o.RESET, o.DIM
+    o.write(f"""{B}Optional system tuning{R}
+
+halo does not apply any of this. Detected GTT right now: {h.gtt_gib} GiB.
+The stack works fine untuned; these changes raise the ceiling on model size.
+Read each one before running it, and understand the rollback.
+
+{B}1. Raise GPU-addressable memory (biggest effect){R}
+
+TTM defaults to roughly half of RAM. On 128 GiB that is ~64 GiB, which fits a
+45 GiB coder model but not a 63 GiB one alongside anything else.
+
+  {D}# The bootloader route: no initramfs rebuild needed, since the kernel
+  # parses its own command line before any module loads. Add to your kernel
+  # cmdline (limine.conf, /etc/kernel/cmdline, or GRUB_CMDLINE_LINUX_DEFAULT):
+  ttm.pages_limit={pages} amdgpu.gttsize=114688 amd_iommu=off{R}
+
+  {D}# The modprobe route: needs an initramfs rebuild, because amdgpu loads
+  # from the initramfs, which carries its own frozen copy of /etc/modprobe.d.
+  echo "options ttm pages_limit={pages}" | sudo tee /etc/modprobe.d/halo-amdgpu.conf
+  sudo mkinitcpio -P    # or limine-mkinitcpio, or dracut-rebuild{R}
+
+  Rollback: remove the cmdline entry or delete the file, then rebuild.
+  Verify:   cat /sys/module/ttm/parameters/pages_limit
+
+{B}2. BIOS{R}
+
+  UMA frame buffer -> 512 MB. On Linux the iGPU is fed through GTT, so a large
+  frame buffer only removes memory from the pool you actually use.
+
+{B}3. Reduce ZRAM competition{R}
+
+  CachyOS's ZRAM default competes with large model loads.
+
+  {D}sudo mkdir -p /etc/systemd/zram-generator.conf.d
+  printf '[zram0]\\nzram-size = ram / 8\\n' | \\
+    sudo tee /etc/systemd/zram-generator.conf.d/10-halo.conf{R}
+
+  Rollback: delete that file. The packaged default returns on reboot.
+
+{B}4. Performance profile while docked{R}
+
+  {D}sudo tuned-adm profile accelerator-performance{R}
+
+  Rollback: sudo tuned-adm profile balanced
+
+{B}5. Vulkan driver{R}
+
+""")
+    if amdvlk:
+        o.write("  amdvlk is installed and can take priority over RADV, which is\n")
+        o.write("  faster for inference here. halo already forces AMD_VULKAN_ICD=RADV\n")
+        o.write("  for its own service, so removing it is optional.\n\n")
+        o.write("  %sIf you want it gone:  sudo pacman -Rns amdvlk%s\n" % (D, R))
+    else:
+        o.write("  amdvlk is not installed. RADV will be used. Nothing to do.\n")
+    o.blank()
+
+
+def tune_json(gtt: int, pages: int, amdvlk: bool) -> dict:
+    return {
+        "gtt_gib": gtt,
+        "note": "halo applies none of this. Read each item and its rollback before running anything.",
+        "items": [
+            {"id": "gtt", "title": "Raise GPU-addressable memory (biggest effect)",
+             "why": "TTM defaults to roughly half of RAM. On 128 GiB that is ~64 GiB, which fits a 45 GiB coder model "
+                    "but not a 63 GiB one alongside anything else.",
+             "options": [
+                 {"label": "Kernel command line (no initramfs rebuild)",
+                  "commands": ["ttm.pages_limit=%d amdgpu.gttsize=114688 amd_iommu=off" % pages],
+                  "detail": "Add to limine.conf, /etc/kernel/cmdline, or GRUB_CMDLINE_LINUX_DEFAULT."},
+                 {"label": "modprobe option (needs an initramfs rebuild)",
+                  "commands": ['echo "options ttm pages_limit=%d" | sudo tee /etc/modprobe.d/halo-amdgpu.conf' % pages,
+                               "sudo mkinitcpio -P"],
+                  "detail": "Or limine-mkinitcpio, or dracut-rebuild."}],
+             "rollback": "Remove the cmdline entry or delete the file, then rebuild.",
+             "verify": "cat /sys/module/ttm/parameters/pages_limit",
+             "applied": gtt >= 100},
+            {"id": "bios", "title": "BIOS: UMA frame buffer 512 MB",
+             "why": "On Linux the iGPU is fed through GTT, so a large frame buffer only removes memory from the pool you "
+                    "actually use.",
+             "options": [], "rollback": "Set it back in the BIOS.", "verify": None, "applied": None},
+            {"id": "zram", "title": "Reduce ZRAM competition",
+             "why": "CachyOS's ZRAM default competes with large model loads.",
+             "options": [{"label": "Smaller ZRAM", "detail": None, "commands": [
+                 "sudo mkdir -p /etc/systemd/zram-generator.conf.d",
+                 "printf '[zram0]\\nzram-size = ram / 8\\n' | sudo tee /etc/systemd/zram-generator.conf.d/10-halo.conf"]}],
+             "rollback": "Delete that file. The packaged default returns on reboot.", "verify": "zramctl", "applied": None},
+            {"id": "tuned", "title": "Performance profile while docked",
+             "why": "Higher sustained clocks while on AC.",
+             "options": [{"label": "tuned", "detail": None, "commands": ["sudo tuned-adm profile accelerator-performance"]}],
+             "rollback": "sudo tuned-adm profile balanced", "verify": "tuned-adm active", "applied": None},
+            {"id": "vulkan", "title": "Vulkan driver",
+             "why": ("amdvlk is installed and can take priority over RADV, which is faster for inference here. halo "
+                     "already forces AMD_VULKAN_ICD=RADV for its own service, so removing it is optional.")
+             if amdvlk else "amdvlk is not installed. RADV will be used. Nothing to do.",
+             "options": [{"label": "Remove amdvlk", "detail": None, "commands": ["sudo pacman -Rns amdvlk"]}] if amdvlk else [],
+             "rollback": "sudo pacman -S amdvlk" if amdvlk else None, "verify": "vulkaninfo --summary",
+             "applied": not amdvlk},
+        ],
+    }

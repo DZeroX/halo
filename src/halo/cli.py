@@ -168,6 +168,20 @@ def _service(name, lock=False, stream=False):
     return run
 
 
+def _setup_cmd(name, lock=False, stream=False):
+    def run(h, args):
+        from . import setup
+        from .lock import with_lock
+        fn = getattr(setup, "cmd_" + name)
+        if stream:
+            h.out.stream = True
+        if lock:
+            with_lock(h, fn, h, args)
+        else:
+            fn(h, args)
+    return run
+
+
 def _plan(h, args):
     from .plan import cmd_plan
     cmd_plan(h, args)
@@ -203,6 +217,10 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "logs": (lambda a: True, _service("logs")),
     "load": (lambda a: True, _service("load", stream=True)),
     "unload": (lambda a: True, _service("unload", stream=True)),
+    "setup": (lambda a: True, _setup_cmd("setup", lock=True, stream=True)),
+    "update": (lambda a: True, _setup_cmd("update", stream=True)),
+    "doctor": (lambda a: True, _setup_cmd("doctor", stream=True)),
+    "tune": (lambda a: True, _setup_cmd("tune")),
     "config": (_config_route, _config),
 }
 
