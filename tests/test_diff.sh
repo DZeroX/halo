@@ -29,6 +29,36 @@ both() {
   fi
 }
 
+# both_mut <args...>: a command that changes things, run by each
+# implementation in its own copy of the sandbox. Output, exit code and every
+# file left behind must match.
+both_mut() {
+  # The same paths for both, so file contents can be compared: run one,
+  # keep its result, put the starting state back, run the other.
+  rm -rf "${sb:?}/orig" "${sb:?}/res-py" "${sb:?}/res-sh"; mkdir -p "$sb/orig"
+  cp -a "$sb/cfg" "$sb/data" "$sb/home" "$sb/orig/"
+  local a b ra rb
+  a=$(cd "$sb" && env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+        HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1 </dev/null); ra=$?
+  mkdir -p "$sb/res-py"; cp -a "$sb/cfg" "$sb/data" "$sb/home" "$sb/res-py/"
+  rm -rf "${sb:?}/cfg" "${sb:?}/data" "${sb:?}/home"; cp -a "$sb/orig/cfg" "$sb/orig/data" "$sb/orig/home" "$sb/"
+  b=$(cd "$sb" && env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+        HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 HALO_SELF="$repo/halo" ${HALO_TEST_ENV:-} \
+        bash "$legacy" "$@" 2>&1 </dev/null); rb=$?
+  mkdir -p "$sb/res-sh"; cp -a "$sb/cfg" "$sb/data" "$sb/home" "$sb/res-sh/"
+  local trees
+  trees=$(diff -r "$sb/res-sh" "$sb/res-py" 2>&1 | sed "s#$sb#SB#g")
+  # Continue from the bash result, so a sequence builds up state.
+  if [ "$a" = "$b" ] && [ "$ra" = "$rb" ] && [ -z "$trees" ]; then
+    echo "  PASS  $scenario: $* (changes)"; pass=$(( pass + 1 ))
+  else
+    echo "  FAIL  $scenario: $* (rc $ra vs $rb)"
+    diff <(printf '%s\n' "$b") <(printf '%s\n' "$a") | head -20 | sed 's/^/        /'
+    printf '%s\n' "$trees" | head -20 | sed 's/^/        /'
+    fail=$(( fail + 1 ))
+  fi
+}
+
 commands() {
   both version
   both --json version
@@ -114,5 +144,49 @@ check "and reports the defaults" grep -q "no overrides" <<<"$out"
 echo '{}' >"$sb/cfg/halo/models.json"
 both models list
 both --json state
+
+scenario="changes"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+both_mut --json models select --set fast=none-fast
+both_mut models select coder qwen3-coder-next
+both_mut models select fast=qwen3-coder-next reason=none
+both_mut models select --set nosuch=x
+both_mut models select coder nosuch
+both_mut models select coder a b
+both_mut --json models spec coder ngram-mod
+both_mut models spec coder mtp
+both_mut models spec fast draft:qwen3.6-35b
+both_mut models spec coder bogus
+both_mut models spec nosuch auto
+both_mut --json models flags qwen3.6-35b --set ctx=32768 --set cache_type_k=q8_0
+both_mut models flags qwen3.6-35b ubatch=512 parallel=2 threads=8 extra=--no-warmup
+both_mut models flags qwen3.6-35b --unset ctx
+both_mut models flags qwen3.6-35b --show
+both_mut models flags qwen3.6-35b --set ctx=12
+both_mut models flags qwen3.6-35b --set bogus=1
+both_mut models flags qwen3.6-35b --unset bogus
+both_mut models flags qwen3.6-35b --set
+both_mut models forget nosuch
+both_mut slots
+both_mut --json slots list
+both_mut --json slots add embed --kind embedding
+both_mut slots add talk --kind stt --purpose "speech in"
+both_mut slots add pics --kind image --group fast
+both_mut slots add Bad
+both_mut slots add coder
+both_mut slots add x --kind bogus
+both_mut slots rm coder
+both_mut slots bogus
+printf '%s\n' '{"models":[{"id":"mine","slot":"coder","repo":"x/y","note":"n"}],' \
+  '"slots":{"embed":{"purpose":"v","default":"none","group":"aux","kind":"embedding"}},' \
+  '"overrides":{"mine":{"ctx":"4096"}}}' >"$sb/cfg/halo/models.user.json"
+printf 'HALO_PORT=1\nHALO_QUANT_embed=Q8_0\nHALO_THINK_embed=5\n' >"$sb/cfg/halo/config.env"
+both_mut --json models forget mine
+both_mut models select coder mine
+both_mut slots rm embed
+both_mut --yes slots rm embed
+both_mut --json --yes slots rm embed
+both_mut --json models flags mine --unset ctx
 
 finish

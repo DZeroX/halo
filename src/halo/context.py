@@ -93,6 +93,12 @@ class Halo:
         if not self.vars.get("HALO_CTX_SIZES"):
             self.vars["HALO_CTX_SIZES"] = "32768 65536 131072 262144"
 
+    def invalidate(self) -> None:
+        """Forget what was read from the catalog, resolved.json and the disk,
+        after a command changed them."""
+        for k in ("catalog", "user_catalog_data", "slots", "models_by_id", "resolved", "_path_cache"):
+            self.__dict__.pop(k, None)
+
     # -- settings -----------------------------------------------------------------
     def _load_vars(self, env: dict[str, str]) -> dict[str, str]:
         v: dict[str, str] = {}

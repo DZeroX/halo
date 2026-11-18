@@ -73,14 +73,24 @@ def _state(h, args):
 
 def _models_route(a: list[str]) -> bool:
     sub = a[0] if a else "list"
-    if sub in ("list", "options"):
+    if sub in ("list", "options", "spec", "flags", "forget"):
         return True
-    if sub == "spec":
-        return len(a) - 1 < 2
-    if sub == "flags":
-        rest = a[1:]
-        return not any(x in ("--set", "--unset") or "=" in x for x in rest)
+    if sub == "select":
+        # The interactive menu still runs in bash.
+        from .modelcmds import select_pairs
+        try:
+            pairs, _only = select_pairs(a[1:], _NoOut())
+        except Exception:
+            return False
+        return bool(pairs)
     return False
+
+
+class _NoOut:
+    class out:
+        @staticmethod
+        def usage(msg):
+            return ValueError(msg)
 
 
 def _models(h, args):
@@ -91,8 +101,23 @@ def _models(h, args):
         views.models_list(h)
     elif sub == "options":
         views.models_options(h)
+    elif sub == "spec" and len(args) - 1 >= 2:
+        from .modelcmds import locked, models_spec_set
+        locked(h, models_spec_set, args[1], args[2])
     elif sub == "spec":
         views.models_spec_list(h, args[1] if len(args) > 1 else "")
+    elif sub == "flags" and len(args) - 1 >= 2:
+        from .lock import with_lock
+        from .modelcmds import models_flags_set
+        if any(x in ("--set", "--unset") or "=" in x for x in args[2:]):
+            h.out.stream = True
+        with_lock(h, models_flags_set, h, args[1:])
+    elif sub == "select":
+        from .modelcmds import locked, models_select
+        locked(h, models_select, args[1:])
+    elif sub == "forget":
+        from .modelcmds import locked, models_forget
+        locked(h, models_forget, args[1:])
     elif sub == "flags":
         from . import slots as S
         mid = args[1] if len(args) > 1 else ""
@@ -104,6 +129,20 @@ def _models(h, args):
             if x != "--show":
                 raise h.out.usage("expected --set key=value or --unset key, got '%s'" % x)
         views.models_flags_show(h, mid)
+
+
+def _slots(h, args):
+    from . import modelcmds as M
+    h.require_catalog()
+    sub = args[0] if args else "list"
+    if sub == "list":
+        M.slots_list(h)
+    elif sub == "add":
+        M.locked(h, M.slots_add, args[1:])
+    elif sub == "rm":
+        M.locked(h, M.slots_rm, args[1:])
+    else:
+        raise h.out.usage("usage: halo slots [list|add <name> [--kind K] [--group G] [--purpose TEXT]|rm <name>]")
 
 
 def _plan(h, args):
@@ -131,6 +170,7 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "state": (lambda a: True, _state),
     "models": (_models_route, _models),
     "plan": (lambda a: True, _plan),
+    "slots": (lambda a: True, _slots),
     "config": (_config_route, _config),
 }
 
@@ -155,6 +195,8 @@ def main(argv: list[str]) -> int:
         rc = 130
     finally:
         sys.stdout.flush()
+        from .lock import LOCK
+        LOCK.release()
     if h.json and h.out.stream:
         sys.stdout.write('{"ev":"done","rc":%d}\n' % rc)
         sys.stdout.flush()
