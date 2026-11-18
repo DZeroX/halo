@@ -39,6 +39,7 @@ TYPES = {
     "also": list, "discover": list, "files": list,
     "sampling": dict, "bytes": int, "quant": str, "args": str,
     "cache_type_k": str, "cache_type_v": str, "include": str,
+    "mtp_sidecar": bool, "mtp_quant": str,
 }
 CACHE_TYPES = {"f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"}
 REQUIRED = ("id", "slot", "note")
@@ -71,6 +72,10 @@ for m in models:
             t(f"{mid}.include compiles", True)
         except re.error as exc:
             t(f"{mid}.include compiles", False, str(exc))
+    if m.get("mtp_sidecar"):
+        t(f"{mid} with an MTP sidecar has a draft length", "mtp" in m)
+    if "mtp_quant" in m:
+        t(f"{mid}.mtp_quant is a head quant", m["mtp_quant"] in {"Q8_0", "Q6_K", "Q5_K_M", "Q5_K", "Q5_0", "Q4_K_M", "Q4_K", "Q4_0", "Q3_K_M", "Q2_K", "Q2_0"}, m["mtp_quant"])
     if "mtp" in m:
         t(f"{mid}.mtp is a draft length", 1 <= m["mtp"] <= 8, str(m["mtp"]))
     for prof, s in m.get("sampling", {}).items():

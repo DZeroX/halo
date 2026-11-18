@@ -42,6 +42,11 @@ Environment:
                                        `hf auth login` is used if present.
   HALO_VERSION                         reported in the User-Agent; halo sets
                                        this automatically.
+  HALO_RESOLVE_MTP=1                   resolve also picks the model's separate
+                                       MTP head (mtp-*.gguf; Q8_0 preferred,
+                                       HALO_RESOLVE_MTP_QUANT pins one), lists
+                                       it as a FILE, adds its bytes, and prints
+                                       MTP<tab>path<tab>bytes.
   HALO_RESOLVE_INCLUDE                 resolve and info consider only weight
                                        files whose path matches this regex
                                        (case-insensitive); halo sets it from
@@ -83,7 +88,7 @@ QUANT_RANK = [
     "UD-Q4_K_XL", "Q4_K_M", "Q4_K", "Q4_K_S", "Q4_0",
     "MXFP4",
     "UD-IQ4_XS", "UD-IQ4_NL", "IQ4_XS", "IQ4_NL",
-    "UD-Q3_K_XL", "UD-Q3_K_M", "Q3_K_M", "Q3_K", "UD-IQ3_S", "IQ3_M",
+    "UD-Q3_K_XL", "Q3_K_L", "UD-Q3_K_M", "Q3_K_M", "Q3_K", "UD-IQ3_S", "IQ3_M",
     "UD-IQ3_XXS", "IQ3_XXS",
     "UD-Q2_K_XL", "Q2_K", "UD-IQ2_M", "IQ2_M", "IQ2_XS", "Q2_0",
     "UD-IQ2_XXS", "IQ2_XXS",
@@ -112,6 +117,42 @@ IMATRIX_RE = re.compile(r"imatrix", re.IGNORECASE)
 # Patch files (huihui-ai's patch-unsloth/) rewrite tensors of another repo's
 # quant with a script; llama.cpp cannot load them, so they are never a model.
 PATCH_RE = re.compile(r"(?:^|[/_.-])patch(?:[/_.-]|$)", re.IGNORECASE)
+
+
+# A separate MTP head: a file whose name starts with "mtp" (mtp-<model>-Q8_0.gguf,
+# MTP/mtp-...gguf). Only these are heads; "...-IQ3_S-mtp.gguf" is a model file
+# with its MTP layer built in.
+MTP_HEAD_RE = re.compile(r"^mtp[-_.]", re.IGNORECASE)
+# Head quants in order of preference. A head is a single layer read for every
+# draft token, so Q8_0 costs little and keeps acceptance up; unquantized heads
+# are never picked automatically.
+MTP_PREFERENCE = ["Q8_0", "Q6_K", "Q5_K_M", "Q5_K", "Q5_0", "Q4_K_M", "Q4_K", "Q4_0", "Q3_K_M", "Q2_K", "Q2_0"]
+
+
+def pick_mtp(files, preferred=None, include=None):
+    """The separate MTP head to serve with a model, as (path, bytes), or None.
+
+    llama.cpp loads one with --spec-type draft-mtp --spec-draft-model <path>.
+    A head named "...-shared-..." is passed over for a plain one of the same
+    quant. The include pattern of the model's entry does not apply: heads
+    usually sit at the top of a repo, outside the quant folders.
+    """
+    heads = {}
+    for path, size in files:
+        if not MTP_HEAD_RE.search(os.path.basename(path)):
+            continue
+        quant = quant_of(path)
+        if quant not in MTP_PREFERENCE:
+            continue
+        shared = "shared" in os.path.basename(path).lower()
+        best = heads.get(quant)
+        if best is None or (best[2] and not shared):
+            heads[quant] = (path, size, shared)
+    order = ([preferred] if preferred else []) + MTP_PREFERENCE
+    for quant in order:
+        if quant in heads:
+            return heads[quant][0], heads[quant][1]
+    return None
 
 
 def include_pattern():
@@ -506,12 +547,20 @@ def cmd_resolve(argv):
         return 1
 
     groups = group_by_quant(files, include)
-    quant, reason = choose_quant(groups, budget_bytes, preferred, ceiling)
+    # HALO_RESOLVE_MTP=1: the model's MTP head ships as its own file. It is
+    # served beside the weights, so its bytes come out of the same budget.
+    mtp = None
+    if os.environ.get("HALO_RESOLVE_MTP") == "1":
+        mtp = pick_mtp(files, os.environ.get("HALO_RESOLVE_MTP_QUANT") or None)
+    head_bytes = mtp[1] if mtp else 0
+    quant, reason = choose_quant(groups, budget_bytes - head_bytes, preferred, ceiling)
     if quant is None:
         sys.stderr.write("no recognised quantization in %s\n" % repo)
         return 1
 
     chosen = groups[quant]
+    if mtp:
+        chosen = dict(chosen, files=sorted(chosen["files"] + [mtp[0]]), bytes=chosen["bytes"] + head_bytes)
     if chosen.get("dropped"):
         sys.stderr.write("warning: %s has more than one %s file set; using %s, ignoring %s\n" % (
             repo, quant, ", ".join(chosen["files"]), ", ".join(chosen["dropped"])))
@@ -519,6 +568,8 @@ def cmd_resolve(argv):
     print("QUANT\t%s\t%d\t%s\t%d" % (quant, chosen["bytes"], reason, len(groups)))
     for path in chosen["files"]:
         print("FILE\t%s" % path)
+    if mtp:
+        print("MTP\t%s\t%d" % mtp)
     for other in sorted(groups, key=lambda q: groups[q]["bytes"]):
         if other != quant:
             print("ALT\t%s\t%d" % (other, groups[other]["bytes"]))

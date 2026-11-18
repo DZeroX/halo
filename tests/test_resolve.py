@@ -310,5 +310,60 @@ _bad = _sp2.run(["./halo-resolve", "resolve", "x/y", "67"], capture_output=True,
                 env=dict(os.environ, HALO_RESOLVE_INCLUDE="(["))
 t("a bad include pattern is refused before the network", (_bad.returncode, "include" in _bad.stderr), (2, True))
 
+# --- Q3_K_L (llmfan46's 122B ships Q3_K_S/M/L) ranks above Q3_K_M ---
+t("Q3_K_L recognised", hr.quant_of("m-Q3_K_L.gguf"), "Q3_K_L")
+t("Q3_K_L ranks above Q3_K_M", hr.rank_of("Q3_K_L") < hr.rank_of("Q3_K_M"), True)
+t("Q3_K_L ranks below Q4_K_S", hr.rank_of("Q3_K_L") > hr.rank_of("Q4_K_S"), True)
+
+# --- MTP heads shipped as separate files (every Qwen3.8-Flash-Next build) ---
+fn = [("IQ2_XS/F-IQ2_XS-00001-of-00002.gguf", 40), ("IQ2_XS/F-IQ2_XS-00002-of-00002.gguf", 28),
+      ("Q2_0/F-Q2_0-00001-of-00002.gguf", 38), ("Q2_0/F-Q2_0-00002-of-00002.gguf", 28),
+      ("mtp-F-Q8_0.gguf", 4), ("mtp-F-Q4_0.gguf", 2), ("mtp-q2_0.gguf", 1), ("mmproj-F-BF16.gguf", 1)]
+t("sidecars never form a quant group", sorted(hr.group_by_quant(fn)), ["IQ2_XS", "Q2_0"])
+t("MTP head: Q8_0 preferred", hr.pick_mtp(fn), ("mtp-F-Q8_0.gguf", 4))
+t("MTP head: a pin is honoured", hr.pick_mtp(fn, "Q4_0"), ("mtp-F-Q4_0.gguf", 2))
+t("MTP head: an unknown pin falls back to the preference", hr.pick_mtp(fn, "Q6_K"), ("mtp-F-Q8_0.gguf", 4))
+t("MTP head: none offered", hr.pick_mtp([("m-Q4_K_M.gguf", 9)]), None)
+t("MTP head: unquantized heads are not picked",
+  hr.pick_mtp([("mtp-F-BF16.gguf", 8), ("mtp-F-Q4_0.gguf", 2)]), ("mtp-F-Q4_0.gguf", 2))
+t("MTP head: a plain one beats a 'shared' one of the same quant",
+  hr.pick_mtp([("MTP/mtp-F-shared-Q8_0.gguf", 2), ("MTP/mtp-F-Q8_0.gguf", 4)]), ("MTP/mtp-F-Q8_0.gguf", 4))
+t("MTP head: files that only mention mtp later in the name are not heads",
+  hr.pick_mtp([("F-IQ3_S-mtp.gguf", 9)]), None)
+t("MTP head: include pattern does not hide it",
+  hr.pick_mtp(fn, include=hr.re.compile("^IQ2_XS/", hr.re.I)), ("mtp-F-Q8_0.gguf", 4))
+
+# resolve with HALO_RESOLVE_MTP=1, the Hub listing stubbed: the head's bytes
+# count against the budget and it is listed as a file and on an MTP line.
+import io as _io, contextlib as _cl
+_orig = hr.list_gguf_files
+hr.list_gguf_files = lambda repo: [(p_, s_ * 1024 ** 3) for p_, s_ in fn]
+def _resolve(budget, env):
+    old = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    buf = _io.StringIO()
+    try:
+        with _cl.redirect_stdout(buf), _cl.redirect_stderr(_io.StringIO()):
+            rc = hr.cmd_resolve(["x/y", str(budget)])
+    finally:
+        for k, v in old.items():
+            if v is None: os.environ.pop(k, None)
+            else: os.environ[k] = v
+    return rc, [l.split("\t") for l in buf.getvalue().splitlines()]
+rc, out = _resolve(74, {"HALO_RESOLVE_MTP": "1"})
+quant = [l for l in out if l[0] == "QUANT"][0]
+t("resolve+MTP: picks the quant that fits with the head", quant[1], "IQ2_XS")
+t("resolve+MTP: bytes include the head and projector", int(quant[2]), (68 + 1 + 4) * 1024 ** 3)
+t("resolve+MTP: MTP line", [l[1] for l in out if l[0] == "MTP"], ["mtp-F-Q8_0.gguf"])
+t("resolve+MTP: the head is a file to download", ["FILE", "mtp-F-Q8_0.gguf"] in out, True)
+rc, out = _resolve(72, {"HALO_RESOLVE_MTP": "1"})
+t("resolve+MTP: the head's bytes can push the choice down a quant",
+  [l[1] for l in out if l[0] == "QUANT"], ["Q2_0"])
+rc, out = _resolve(74, {"HALO_RESOLVE_MTP": "1", "HALO_RESOLVE_MTP_QUANT": "Q4_0"})
+t("resolve+MTP: head pin", [l[1] for l in out if l[0] == "MTP"], ["mtp-F-Q4_0.gguf"])
+rc, out = _resolve(74, {})
+t("resolve without MTP: no head", [l for l in out if l[0] == "MTP" or l[-1].startswith("mtp-")], [])
+hr.list_gguf_files = _orig
+
 print(f"\npassed={p} failed={f}")
 sys.exit(1 if f else 0)

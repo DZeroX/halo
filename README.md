@@ -234,9 +234,9 @@ drift.
 
 | Slot | Purpose | Default |
 |---|---|---|
-| `coder` | Where real coding work goes; thinks first | Qwen3.6-35B-A3B abliterated (MTP) |
-| `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen3.6-35B-A3B abliterated (MTP) |
-| `reason` | Harder problems; thinks at length | Qwen3.6-35B-A3B abliterated (MTP) |
+| `coder` | Where real coding work goes; thinks first | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
+| `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
+| `reason` | Harder problems; thinks at length | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
 
 You can add your own, including embedding, rerank, speech-to-text and image
 slots ([More kinds of model](#more-kinds-of-model)). By default all three chat
@@ -289,7 +289,7 @@ The default is built for tokens per second at a 256K context:
   Profiles override the client's sampling, because greedy decoding
   (`temperature: 0`, which some clients send) makes these models loop while
   thinking. To control sampling yourself, request the model id
-  (`qwen3.6-35b-abliterated`), which passes your parameters through, or set
+  (`qwen3.6-35b-opus-abliterated`), which passes your parameters through, or set
   `HALO_SLOT_PARAMS=0`. The app's Chat page does the former in its "Custom"
   sampling mode.
 - **Why Qwen3.6-35B-A3B.** It activates 3B parameters per token and only 10
@@ -303,6 +303,13 @@ The default is built for tokens per second at a 256K context:
   +9% at 196K, with the same prompt speed, MTP acceptance, 172K needle
   result, tool calls and coding answers. Unsloth's `qwen3.6-35b` stays one
   `halo models select` away.
+- **Why the Opus distill.** huihui-ai's abliteration of a Claude-4.7-Opus
+  reasoning distill of the same model. Same quant and the same speed per
+  token, but it thinks far less before answering: measured 13.9 s to a
+  finished coder answer instead of 19.3 s, 5.6 s instead of 37.5 s on a
+  logic puzzle, with correct code, tool calls and the 197K needle. Its MTP
+  drafts are accepted a little less often (80-83% vs 84-92%), so MTP decode
+  is about 79 t/s instead of 81.
 - **Why Q5, not Q4** (measured on Unsloth's quants). UD-Q4_K_XL decodes 5% faster on its own, but its MTP
   drafts are accepted less often (72% vs 80%), so both land at about 78 t/s.
   Q5 is the same speed at higher quality.
@@ -390,15 +397,21 @@ t/s, no MTP, always thinks) · `laguna-s` (118B-A8B, 54G) ·
 `qwen3.8-27b` (dense, MTP, slow) · `devstral-small-2` (24B dense, 384K ctx) ·
 `seed-oss-36b` (36B dense, 512K ctx)
 
-**fast** — `qwen3.6-35b-abliterated` (huihui-ai's abliteration, refusals
-removed; 25G Q5_K, ~70 t/s, ~81 with MTP; the default everywhere) ·
+**fast** — `qwen3.6-35b-opus-abliterated` (huihui-ai's abliteration of an
+Opus reasoning distill; 25G Q5_K, ~70 t/s, ~79 with MTP, short thinking; the
+default everywhere) · `qwen3.6-35b-abliterated` (huihui-ai, 25G Q5_K, ~70
+t/s, ~81 with MTP; the default until 2026-11-17) · `qwen3.6-35b-heretic`
+(llmfan46's Heretic build, 25G Q5_K_M, ~70 t/s, ~79 with MTP) ·
 `qwen3.6-35b` (Unsloth, 26G, ~60 t/s, 79 with MTP) · `nemotron-3.5-lightning` (28G, 1M ctx, MTP) ·
 `granite-4-small` (32B, 9B active, Mamba, 1M ctx)
 
 **reason** — `qwen3.5-122b` (58G, 10B active, ~25 t/s, 36 with MTP) ·
 `qwen3.8-flash-next` (125B-A6B, UD-IQ1_M 64 GiB; run it alone) ·
-`qwen3.8-flash-next-abliterated` (88 GiB UD-IQ4_XS; needs
-`HALO_QUANT_BUDGET_GIB=92`) · `gemma-4-26b` (14G, QAT) · `gemma-4-31b` (17G, dense, QAT) · `none`
+`qwen3.8-27b-abliterated` (dense, 19 GiB, ~11 t/s, 24 with MTP 3) ·
+`qwen3.5-122b-heretic` (Q3_K_L 65 GiB, MTP; run it alone) ·
+`qwen3.8-flash-next-abliterated` (SC117, IQ2_XS 64 GiB plus a separate MTP
+head; run it alone) · `qwen3.8-flash-next-abliterated-unsloth` (huihui-ai,
+88 GiB UD-IQ4_XS; needs `HALO_QUANT_BUDGET_GIB=92`) · `gemma-4-26b` (14G, QAT) · `gemma-4-31b` (17G, dense, QAT) · `none`
 
 **For slots you add** — embeddings: `nomic-embed-1.5` (768 dimensions, tiny),
 `qwen3-embedding-0.6b` (multilingual, 32K) · rerank: `bge-reranker-v2-m3` ·
@@ -784,7 +797,7 @@ That is a real constraint, not a fatal one:
 
 | Model | Size | Untuned (~64 GiB) |
 |---|---|---|
-| `qwen3.6-35b-abliterated` | ~25 GB | comfortable |
+| `qwen3.6-35b-opus-abliterated` | ~25 GB | comfortable |
 | `qwen3-coder-next` | ~46-55 GB | fits alone |
 | `qwen3.5-122b` | ~58 GB at 4-bit | needs tuning; untuned budget forces a 2-bit quant |
 
@@ -822,12 +835,20 @@ it will pick larger quants on its own.
   catalog ships the measured best rather than vendor suggestions. No draft
   model is downloaded for MTP. Set `HALO_MTP=0` to turn it off everywhere, or
   choose per slot with `halo models spec`.
+- Some models ship their MTP head as a separate file instead (every
+  Qwen3.8-Flash-Next build: `mtp-<model>-Q8_0.gguf`). Catalog entries with
+  `"mtp_sidecar": true` resolve, download and budget that head with the
+  weights (Q8_0 preferred; `"mtp_quant"` picks another), and halo serves it
+  with `--spec-type draft-mtp --spec-draft-model <head>`. Without the head on
+  disk the model is served without MTP.
 - `HALO_UBATCH` sets `--ubatch-size`. Unset, llama.cpp's default applies.
   A larger physical batch can speed prefill; measure with
   `llama-bench -ub 512,1024,2048` before changing it.
-- The resolver ignores speculative-decoding sidecars (`MTP/`, `mtp-*`,
-  `dspark*`, `dflash*`). They carry quant labels of their own, and counted
-  as quants, a 2.5 GB MTP head would "fit" in place of a 100 GB model.
+- The resolver never treats speculative-decoding sidecars (`MTP/`, `mtp-*`,
+  `dspark*`, `dflash*`) as quants. They carry quant labels of their own, and
+  counted as quants, a 2.5 GB MTP head would "fit" in place of a 100 GB
+  model. An MTP head is only added beside the weights for `mtp_sidecar`
+  entries.
 - API keys reach llama-swap as `${env.HALO_KEY_*}` macros, loaded by the unit
   from `apikeys.env`, so the router config can be pasted into an issue
   without leaking a key. A macro whose variable is unset stops llama-swap
@@ -940,6 +961,28 @@ none of them touches your service, config, weights or other programs' files.
   | Prompt, empty / 64K | 1407 / 471 t/s | 1425 / 479 t/s |
   | Server with MTP, acceptance | 70-73 t/s, 84-91% | 79-83 t/s, 84-92% |
   | 172K needle | found | found |
+- 2026-11-17: abliterated and Heretic Qwen builds with MTP. The default in
+  every slot is now `qwen3.6-35b-opus-abliterated`. Added
+  `qwen3.6-35b-heretic`, `qwen3.8-27b-abliterated` and `qwen3.5-122b-heretic`.
+  `qwen3.8-flash-next-abliterated` now points at SC117's build; huihui-ai's
+  is `qwen3.8-flash-next-abliterated-unsloth`. Measured with llama.cpp
+  e0949d0, q8_0 KV and ub 1024:
+
+  | | Abliterated (old default) | Opus distill | Heretic | Qwen3.8-27B |
+  |---|---|---|---|---|
+  | Decode, empty / 64K / 196K (t/s) | 69.8 / 53.9 / 37.7 | 70.4 / 53.4 / 37.6 | 69.5 / 53.6 / 36.7 | 10.7 / 9.5 / 7.8 |
+  | With MTP, acceptance | 79-83 t/s, 84-92% | 77-80 t/s, 80-83% | 78-80 t/s, 85-87% | 24 t/s (draft 3), 80-84% |
+  | Coder answer / bash / puzzle | 19.3 / 12.9 / 37.5 s | 13.9 / 9.8 / 5.6 s | 22.1 / 14.0 / 40.3 s | 60.6 / 52.6 / 38.4 s |
+  | Code correct, tool call, 197K needle | yes | yes | yes | yes |
+
+  A Fable-5 distill Heretic build (mradermacher) was dropped: its MTP block
+  is incomplete and llama.cpp refuses to load it. The 122B heretic and
+  Flash-Next builds have not been measured yet.
+- MTP heads shipped as separate files: catalog `mtp_sidecar: true` makes
+  `halo models refresh` resolve one `mtp-*.gguf` head beside the weights
+  (`mtp_quant` picks its quant; its bytes count toward the budget), and halo
+  serves it with `--spec-type draft-mtp --spec-draft-model`. `halo-resolve`
+  ranks `Q3_K_L`.
 - `halo-resolve`: llama-quantize's short names `Q5_K`, `Q4_K` and `Q3_K` are
   ranked (they had been ignored, so huihui-ai's repo resolved to Q2_K);
   patch files are never weights; a catalog entry's `include` regex limits

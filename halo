@@ -426,15 +426,15 @@ resolved_get() {
 }
 
 resolved_set() {
-  local id="$1" quant="$2" bytes="$3" files_json="$4" tmp
+  local id="$1" quant="$2" bytes="$3" files_json="$4" mtp_file="${5:-}" tmp
   mkdir -p "$CONFIG_DIR"
   [ -f "$RESOLVED_FILE" ] || echo '{}' >"$RESOLVED_FILE"
   # Same directory, so the rename is atomic. mktemp's default /tmp is usually
   # a different filesystem, making mv a non-atomic copy+unlink.
   tmp=$(mktemp "$CONFIG_DIR/.resolved.XXXXXX")
   jq --arg id "$id" --arg quant "$quant" --argjson bytes "$bytes" \
-     --argjson files "$files_json" \
-     '.[$id] = {quant: $quant, bytes: $bytes, files: $files}' \
+     --argjson files "$files_json" --arg mtp "$mtp_file" \
+     '.[$id] = ({quant: $quant, bytes: $bytes, files: $files} + (if $mtp != "" then {mtp_file: $mtp} else {} end))' \
      "$RESOLVED_FILE" >"$tmp" && mv "$tmp" "$RESOLVED_FILE" || { rm -f "$tmp"; die "could not update $RESOLVED_FILE"; }
 }
 
@@ -536,7 +536,7 @@ model_path_in() {
   # alphabetically can put them before the first shard.
   first=$(jq -r --arg id "$id" \
             '.[$id].files[]? // empty' "$RESOLVED_FILE" 2>/dev/null \
-          | grep -ivE 'mmproj' \
+          | grep -ivE 'mmproj|(^|/)mtp[-_.]' \
           | grep -E '(-00001-of-|^[^/]*\.(gguf|bin|safetensors)$|/[^/]*\.(gguf|bin|safetensors)$)' | LC_ALL=C sort | head -n1 || true)
   if [ -n "$first" ] && [ -f "$dir/$first" ]; then
     printf '%s' "$dir/$first"
@@ -1174,7 +1174,13 @@ spec_flags_for() {
       # 1.5-2x decode at --parallel 1. The catalog's "mtp" is the draft length.
       [ "$spec" = "auto" ] && [ "$HALO_MTP" = "0" ] && return 0
       mtp=$(model_field "$sel" mtp 2>/dev/null || true)
-      if [[ "$mtp" =~ ^[1-9][0-9]*$ ]]; then
+      [[ "$mtp" =~ ^[1-9][0-9]*$ ]] || return 0
+      if model_mtp_sidecar "$sel"; then
+        # The head ships as its own file; without it there is nothing to draft with.
+        dpath=$(mtp_head_path "$s") || return 0
+        dpath=${dpath//\'/\'\\\'\'}
+        printf "\n      --spec-type draft-mtp\n      --spec-draft-model '%s'\n      --spec-draft-ngl 99\n      --spec-draft-n-max %s" "$dpath" "$mtp"
+      else
         printf '\n      --spec-type draft-mtp\n      --spec-draft-n-max %s' "$mtp"
       fi ;;
     none) ;;
@@ -1785,6 +1791,25 @@ model_include() {
   [ "$v" = "null" ] || printf '%s' "$v"
 }
 
+# model_mtp_sidecar <id>: the catalog says this model's MTP head ships as a
+# separate file (mtp-*.gguf), served with --spec-draft-model.
+model_mtp_sidecar() {
+  [ "$(model_field "$1" mtp_sidecar 2>/dev/null || true)" = "true" ]
+}
+
+# mtp_head_path <slot>: the downloaded separate MTP head for the slot's model,
+# beside its weights. Fails when the model has none or it is not downloaded.
+mtp_head_path() {
+  local sel mf mpath dir
+  sel=$(selected_for_slot "$1")
+  mf=$(resolved_get "$sel" mtp_file 2>/dev/null) || return 1
+  mpath=$(slot_model_path "$1" 2>/dev/null) || return 1
+  dir="$MODEL_DIR/$(slot_dir_of "$mpath")"
+  if [ -f "$dir/$mf" ]; then printf '%s' "$dir/$mf"; return 0; fi
+  mpath=$(find "$dir" -type f -name "$(basename "$mf")" 2>/dev/null | LC_ALL=C sort | head -n1)
+  [ -n "$mpath" ] && printf '%s' "$mpath"
+}
+
 models_refresh() {
   command -v python3 >/dev/null 2>&1 || die "python3 is required for model resolution"
   [ -x "$RESOLVER" ] || die "resolver not found at $RESOLVER"
@@ -1846,6 +1871,8 @@ models_refresh() {
     local errfile
     errfile=$(mktemp "${TMPDIR:-/tmp}/halo-resolve.XXXXXX")
     if ! output=$(HALO_RESOLVE_INCLUDE="$(model_include "$sel")" \
+        HALO_RESOLVE_MTP="$(model_mtp_sidecar "$sel" && echo 1)" \
+        HALO_RESOLVE_MTP_QUANT="$(model_field "$sel" mtp_quant 2>/dev/null || true)" \
         "$RESOLVER" resolve "$repo" "$budget" "$pin" "$HALO_QUANT_CEILING" 2>"$errfile"); then
       local err_msg
       err_msg=$(grep -E '^error:' "$errfile" | head -n1 | sed 's/^error: //')
@@ -1860,11 +1887,13 @@ models_refresh() {
     rm -f "$errfile"
 
     quant=""; bytes=0; reason=""; count=0
+    local mtp_file="" mtp_bytes=0
     local -a file_list=()
     while IFS=$'\t' read -r kind a b c d; do
       case "$kind" in
         QUANT) quant="$a"; bytes="$b"; reason="$c"; count="$d" ;;
         FILE)  file_list+=("$a") ;;
+        MTP)   mtp_file="$a"; mtp_bytes="$b" ;;
       esac
     done <<<"$output"
 
@@ -1875,8 +1904,12 @@ models_refresh() {
     fi
 
     files_json=$(printf '%s\n' "${file_list[@]}" | jq -R . | jq -s .)
-    resolved_set "$sel" "$quant" "$bytes" "$files_json"
+    resolved_set "$sel" "$quant" "$bytes" "$files_json" "$mtp_file"
     ok "$slot: $quant  $(human_gib "$bytes")  ($reason, $count quants available)"
+    [ -z "$mtp_file" ] || note "  with its MTP head ${mtp_file##*/} ($(human_gib "$mtp_bytes"), included)"
+    if model_mtp_sidecar "$sel" && [ -z "$mtp_file" ]; then
+      warn "  $repo offers no separate MTP head; serving without MTP"
+    fi
     case "$reason" in
       *"nothing fits; smallest shown") warn "  even the smallest quant exceeds the ${budget} GiB budget" ;;
     esac

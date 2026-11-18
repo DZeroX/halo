@@ -135,6 +135,29 @@ check "a shared process takes the first explicit choice" bash -c "! grep -q -- '
 out=$(run models spec --json)
 expect "spec lists every slot" "$(jq '.slots | length' <<<"$out")" "3"
 
+echo "MTP heads shipped as separate files"
+stage $'SLOT_coder="none-coder"\nSLOT_fast="none-fast"\nSLOT_reason="qwen3.8-flash-next-abliterated"' \
+  reason/z-IQ2_XS/F-IQ2_XS-00001-of-00002.gguf reason/z-IQ2_XS/F-IQ2_XS-00002-of-00002.gguf reason/mtp-F-Q4_0.gguf
+r="$sb/cfg/halo/resolved.json"
+jq -n '{"qwen3.8-flash-next-abliterated": {quant: "IQ2_XS", bytes: 1, mtp_file: "mtp-F-Q4_0.gguf",
+  files: ["z-IQ2_XS/F-IQ2_XS-00001-of-00002.gguf", "z-IQ2_XS/F-IQ2_XS-00002-of-00002.gguf", "mtp-F-Q4_0.gguf"]}}' >"$r"
+run _regen
+check "the model is the first shard, not the head" has "--model '$sb/data/halo/models/reason/z-IQ2_XS/F-IQ2_XS-00001-of-00002.gguf'"
+check "the head is the draft model" has "--spec-draft-model '$sb/data/halo/models/reason/mtp-F-Q4_0.gguf'"
+check "drafting with MTP" has "--spec-type draft-mtp"
+check "head offloaded" has "--spec-draft-ngl 99"
+check "the catalog draft length" has "--spec-draft-n-max 2"
+check "head config validates" validate
+rm "$sb/data/halo/models/reason/mtp-F-Q4_0.gguf"
+run _regen
+check "no head on disk: no MTP flags" bash -c "! grep -q -- '--spec-type' '$sb/cfg/halo/llama-swap.yaml'"
+check "no head on disk: the model is still served" has "F-IQ2_XS-00001-of-00002.gguf"
+: >"$sb/data/halo/models/reason/mtp-F-Q4_0.gguf"
+HALO_TEST_ENV="HALO_MTP=0" run _regen
+check "HALO_MTP=0 turns the head off too" bash -c "! grep -q -- '--spec-draft-model' '$sb/cfg/halo/llama-swap.yaml'"
+run models spec reason none >/dev/null
+check "spec none turns the head off" bash -c "! grep -q -- '--spec-draft-model' '$sb/cfg/halo/llama-swap.yaml'"
+
 echo "Clean keeps draft models"
 stage "$CODER_ONLY" coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf
 for f in coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf; do printf x >"$sb/data/halo/models/$f"; done

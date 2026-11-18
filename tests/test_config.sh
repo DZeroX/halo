@@ -216,6 +216,8 @@ cat >"$sb/bin/halo-resolve" <<'STUB'
 printf '%s %s\n' "$2" "${HALO_RESOLVE_INCLUDE:-<none>}" >>"$(dirname "$0")/include.log"
 q=$4; [ "$q" = - ] && q=UD-Q5_K_XL
 printf 'QUANT\t%s\t1\tbest fit\t3\nFILE\tQ-%s.gguf\n' "$q" "$q"
+[ "${HALO_RESOLVE_MTP:-}" = 1 ] && printf 'FILE\tmtp-%s.gguf\nMTP\tmtp-%s.gguf\t2\n' "${HALO_RESOLVE_MTP_QUANT:-Q8_0}" "${HALO_RESOLVE_MTP_QUANT:-Q8_0}"
+exit 0
 STUB
 chmod +x "$sb/bin/halo" "$sb/bin/halo-resolve"
 halo_real="$halo"; halo="$sb/bin/halo"
@@ -229,13 +231,22 @@ case "$out" in
   *) echo "  FAIL  conflicting pins are reported: $out"; fail=$(( fail + 1 )) ;;
 esac
 # A catalog entry's "include" pattern reaches the resolver; others pass none.
-stage $'SLOT_coder="qwen3.6-35b"\nSLOT_fast="none-fast"\nSLOT_reason="qwen3.8-flash-next-abliterated"'
+stage $'SLOT_coder="qwen3.6-35b"\nSLOT_fast="none-fast"\nSLOT_reason="qwen3.8-flash-next-abliterated-unsloth"'
 rm -f "$sb/bin/include.log"
 run_halo models refresh >/dev/null
 expect "include pattern passed for its entry" \
   "$(grep -c '^huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF \^unsloth-$' "$sb/bin/include.log")" "1"
 expect "no include for an entry without one" \
   "$(grep -c '^unsloth/Qwen3.6-35B-A3B-MTP-GGUF <none>$' "$sb/bin/include.log")" "1"
+expect "an entry without a separate head records none" \
+  "$(jq -r '."qwen3.6-35b".mtp_file // "none"' "$sb/cfg/halo/resolved.json")" "none"
+# An entry whose MTP head ships separately asks for it, with its head quant.
+stage $'SLOT_coder="qwen3.6-35b"\nSLOT_fast="none-fast"\nSLOT_reason="qwen3.8-flash-next-abliterated"'
+run_halo models refresh >/dev/null
+expect "a separate MTP head is recorded, with the catalog's head quant" \
+  "$(jq -r '."qwen3.8-flash-next-abliterated".mtp_file' "$sb/cfg/halo/resolved.json")" "mtp-Q4_0.gguf"
+expect "the head is a file to download" \
+  "$(jq -r '."qwen3.8-flash-next-abliterated".files | index("mtp-Q4_0.gguf") != null' "$sb/cfg/halo/resolved.json")" "true"
 halo="$halo_real"
 
 # Every slot's menu lists its current model, even one filed under another
