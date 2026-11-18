@@ -7,6 +7,7 @@ aliases). With "Custom" it names the serving process directly, so the
 sliders here take effect.
 """
 
+import functools
 import html
 import json
 import os
@@ -112,6 +113,24 @@ class Stream(QObject):
         self.reply.deleteLater()
         self.reply = None
         self.done.emit(self.stats)
+
+
+def message_html(role, content, reasoning, model, stats, live=False):
+    if role == "user":
+        return "<p style='margin-top:12px'><b>You</b></p><div>%s</div>" % html.escape(content).replace("\n", "<br>")
+    head = "<p style='margin-top:12px'><b>%s</b> <span style='color:gray'>%s</span></p>" % (
+        html.escape(model or "assistant"), html.escape(stats))
+    think = ""
+    if reasoning:
+        think = ("<div style='color:gray; border-left: 3px solid gray; padding-left: 6px'>"
+                 "<i>Thinking</i><br>%s</div>" % html.escape(reasoning).replace("\n", "<br>"))
+    body = render_markdown_html(content) if content else ("<i style='color:gray'>…</i>" if live else "")
+    return head + think + body
+
+
+@functools.lru_cache(maxsize=512)
+def cached_message_html(role, content, reasoning, model, stats):
+    return message_html(role, content, reasoning, model, stats)
 
 
 def render_markdown_html(text):
@@ -471,25 +490,18 @@ class ChatTab(QWidget):
         self.save()
 
     def show_messages(self, live=False):
-        parts = []
         msgs = list(self.messages)
         if live or self.stream:
             msgs.append({"role": "assistant", "content": self.answer, "reasoning": self.reasoning,
                          "model": self.slot.currentData(), "live": True})
-        for m in msgs:
-            if m["role"] == "user":
-                parts.append("<p style='margin-top:12px'><b>You</b></p><div>%s</div>" %
-                             html.escape(m["content"]).replace("\n", "<br>"))
-            else:
-                head = "<p style='margin-top:12px'><b>%s</b> <span style='color:gray'>%s</span></p>" % (
-                    html.escape(m.get("model") or "assistant"), html.escape(m.get("stats") or ""))
-                think = ""
-                if m.get("reasoning"):
-                    think = ("<div style='color:gray; border-left: 3px solid gray; padding-left: 6px'>"
-                             "<i>Thinking</i><br>%s</div>" % html.escape(m["reasoning"]).replace("\n", "<br>"))
-                body = render_markdown_html(m["content"]) if m.get("content") else (
-                    "<i style='color:gray'>…</i>" if m.get("live") else "")
-                parts.append(head + think + body)
+        # Finished messages never change: render each once. Only the answer
+        # being streamed is rendered again, so a long chat stays smooth.
+        parts = [message_html(m["role"], m.get("content") or "", m.get("reasoning") or "", m.get("model") or "",
+                              m.get("stats") or "", bool(m.get("live")))
+                 if m.get("live") else
+                 cached_message_html(m["role"], m.get("content") or "", m.get("reasoning") or "",
+                                     m.get("model") or "", m.get("stats") or "")
+                 for m in msgs]
         self.view.setHtml("".join(parts))
         bar = self.view.verticalScrollBar()
         bar.setValue(bar.maximum())

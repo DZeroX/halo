@@ -9,24 +9,41 @@ for models /running already reports as ready when polling.
 import json
 import os
 import re
+import time
 
 from PyQt6.QtCore import QByteArray, QObject, QTimer, QUrl, pyqtSignal
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
 from . import paths
 
+_key_cache = (None, None)
+
 
 def api_key():
-    """The first key from halo's apikeys.env, when the router requires one."""
+    """The first key from halo's apikeys.env, when the router requires one.
+    Read again only when the file changes: every request asks."""
+    global _key_cache
+    path = os.path.join(paths.config_dir(), "apikeys.env")
     try:
-        with open(os.path.join(paths.config_dir(), "apikeys.env"), encoding="utf-8") as fh:
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        _key_cache = (None, None)
+        return None
+    if _key_cache[0] == stamp:
+        return _key_cache[1]
+    key = None
+    try:
+        with open(path, encoding="utf-8") as fh:
             for line in fh:
                 m = re.match(r"^HALO_KEY_[A-Za-z0-9_]+=(\S+)$", line.strip())
                 if m:
-                    return m.group(1)
+                    key = m.group(1)
+                    break
     except OSError:
         pass
-    return None
+    _key_cache = (stamp, key)
+    return key
 
 
 class Router(QObject):
@@ -46,7 +63,10 @@ class Router(QObject):
         self._timer = QTimer(self, interval=2000)
         self._timer.timeout.connect(self.poll)
         self._timer.start()
-        store.state_changed.connect(lambda _s: self.poll())
+        self._last_poll = 0.0
+        # Poll at once when halo's state changes (a start or stop shows
+        # immediately), but not again if the timer just did.
+        store.state_changed.connect(lambda _s: self.poll() if time.monotonic() - self._last_poll > 1.0 else None)
 
     def base(self):
         # Loopback, unless the router serves on one specific other address
@@ -112,6 +132,7 @@ class Router(QObject):
 
     # -- polling ---------------------------------------------------------------
     def poll(self):
+        self._last_poll = time.monotonic()
         if not self.store.active:
             if self.running:
                 self.running = []

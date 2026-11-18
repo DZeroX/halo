@@ -35,6 +35,7 @@ class Telemetry(QObject):
         self.metrics = load_metrics()
         self.samples = collections.deque(maxlen=self.HISTORY)
         self.last = None
+        self._busy = False
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self.tick)
         if self.metrics:
@@ -49,10 +50,19 @@ class Telemetry(QObject):
         self._timer.setInterval(ms)
 
     def tick(self):
-        try:
-            s = self.metrics.sample()
-        except Exception:
+        # Reading sysfs takes a few milliseconds; do it off the UI thread,
+        # one read at a time.
+        if self._busy:
             return
+        self._busy = True
+        from . import core
+        core.run_async(self.metrics.sample, self._got, self._lost)
+
+    def _lost(self, _text):
+        self._busy = False
+
+    def _got(self, s):
+        self._busy = False
         self.last = s
         self.samples.append(s)
         self.sampled.emit(s)

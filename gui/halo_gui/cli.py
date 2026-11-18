@@ -257,10 +257,15 @@ class HaloCli(QObject):
         self._waiting = []               # jobs to retry when the lock frees
 
     # -- reads ---------------------------------------------------------------
+    # A read command (state, a Hub search, a model card) that has not
+    # answered in this long is stopped, so nothing waits on it forever.
+    READ_TIMEOUT_MS = 180000
+
     def read(self, args, callback=None, error=None):
         """Run a read command; callback(doc) on success, error(job) otherwise."""
         job = Job(args, stream=False, parent=self)
         self._readers.add(job)
+        QTimer.singleShot(self.READ_TIMEOUT_MS, lambda j=job: j.cancel() if j in self._readers else None)
 
         def done(j):
             self._readers.discard(j)
@@ -279,6 +284,7 @@ class HaloCli(QObject):
         """Run a command for its plain-text output; callback(text, job)."""
         job = Job(args, stream=False, raw=True, parent=self)
         self._readers.add(job)
+        QTimer.singleShot(self.READ_TIMEOUT_MS, lambda j=job: j.cancel() if j in self._readers else None)
 
         def done(j):
             self._readers.discard(j)

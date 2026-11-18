@@ -349,6 +349,11 @@ def cmd_state(h: Halo, args: list[str]) -> None:
     o = h.out
     if not h.json:
         raise o.usage("state is machine-readable only: halo state --json")
+    o.line(jsonfmt.pretty(state_doc(h)))
+
+
+def state_doc(h: Halo) -> dict[str, Any]:
+    """One snapshot for a GUI's first paint (halo state --json)."""
     cat_ok = catalog_ok(h)
     res_ok = truthy(h.resolved) if os.path.isfile(h.resolved_file) else False
     hf = hf_cli(h)
@@ -365,7 +370,7 @@ def cmd_state(h: Halo, args: list[str]) -> None:
                   "unit": os.path.join(h.unit_dir, h.service), "swap_config": h.swap_config,
                   "catalog": h.catalog_file, "user_catalog": h.user_catalog},
     })
-    o.line(jsonfmt.pretty(doc))
+    return doc
 
 
 # -- models spec / flags (read-only forms) ---------------------------------------------

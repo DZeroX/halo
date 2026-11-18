@@ -5,10 +5,15 @@ a terminal, or an editor), when a job finishes, and on a slow timer.
 """
 
 import os
+import time
 
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
 
-from . import paths
+from . import core, paths
+
+# A read still pending after this long is treated as lost, so one hung read
+# can never stop the window from refreshing again.
+STALE_S = 30
 
 WATCHED = ("slots.conf", "config.env", "models.user.json", "resolved.json",
            "llama-swap.yaml", "models.json", ".halo.lock")
@@ -62,30 +67,39 @@ class StateStore(QObject):
         self._timer.setInterval(ms)
 
     # -- refreshers --------------------------------------------------------
-    def _once(self, key, args, signal, attr):
-        if self._pending.get(key):
+    def _once(self, key, args, signal, attr, fn):
+        started = self._pending.get(key)
+        if started and time.monotonic() - started < STALE_S:
             return
-        self._pending[key] = True
+        self._pending[key] = time.monotonic()
 
         def ok(doc):
-            self._pending[key] = False
+            self._pending[key] = None
             setattr(self, attr, doc)
             signal.emit(doc)
 
-        def bad(job):
-            self._pending[key] = False
+        def bad_job(job):
+            self._pending[key] = None
             self.error.emit("halo %s: %s" % (" ".join(args), job.error_text() or "exit %s" % job.rc))
 
-        self.cli.read(args, ok, bad)
+        def bad_text(text):
+            # The in-process read failed: fall back to the command.
+            self._pending[key] = None
+            self.cli.read(args, ok, bad_job)
+
+        if core.core() is not None:
+            core.run_async(fn, ok, bad_text)
+        else:
+            self.cli.read(args, ok, bad_job)
 
     def refresh(self):
-        self._once("state", ["state"], self.state_changed, "state")
+        self._once("state", ["state"], self.state_changed, "state", core.state_doc)
 
     def refresh_options(self):
-        self._once("options", ["models", "options"], self.options_changed, "options")
+        self._once("options", ["models", "options"], self.options_changed, "options", core.options_doc)
 
     def refresh_config(self):
-        self._once("config", ["config", "--show"], self.config_changed, "config")
+        self._once("config", ["config", "--show"], self.config_changed, "config", core.config_doc)
 
     def refresh_all(self):
         self.refresh()
