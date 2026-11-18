@@ -302,12 +302,17 @@ confirm() {
 # helpers, drops the lock holder record, and ends an event stream.
 HALO_BG_PIDS=""
 LOCK_FILE="$CONFIG_DIR/.halo.lock"
+# Temporary files and directories to remove on exit (tmp_track). Removing a
+# path that was already renamed into place or cleaned up is harmless.
+HALO_TMPS=()
+tmp_track() { HALO_TMPS+=("$@"); }
 halo_exit_hook() {
   local rc="$1"
   if [ -n "$HALO_BG_PIDS" ]; then
     # shellcheck disable=SC2086
     kill $HALO_BG_PIDS 2>/dev/null || true
   fi
+  if [ ${#HALO_TMPS[@]} -gt 0 ]; then rm -rf -- "${HALO_TMPS[@]}" 2>/dev/null || true; fi
   if [ "${HALO_LOCK_OWNER:-}" = "$$" ]; then : >"$LOCK_FILE" 2>/dev/null || true; fi
   if [ "$HALO_JSON" = "1" ] && [ "$HALO_STREAM" = "1" ]; then
     printf '{"ev":"done","rc":%d}\n' "$rc"
@@ -433,7 +438,7 @@ resolved_set() {
   [ -f "$RESOLVED_FILE" ] || echo '{}' >"$RESOLVED_FILE"
   # Same directory, so the rename is atomic. mktemp's default /tmp is usually
   # a different filesystem, making mv a non-atomic copy+unlink.
-  tmp=$(mktemp "$CONFIG_DIR/.resolved.XXXXXX")
+  tmp=$(mktemp "$CONFIG_DIR/.resolved.XXXXXX"); tmp_track "$tmp"
   jq --arg id "$id" --arg quant "$quant" --argjson bytes "$bytes" \
      --argjson files "$files_json" --arg mtp "$mtp_file" --argjson parts "$parts_json" \
      '.[$id] = ({quant: $quant, bytes: $bytes, files: $files}
@@ -993,22 +998,41 @@ setup_llama_cpp() {
   say "Building llama.cpp with the Vulkan backend"
   mkdir -p "$DATA_DIR" "$BIN_DIR" "$MODEL_DIR"
 
-  local previous=""
+  local previous="" now=""
   if [ -d "$BUILD_DIR/.git" ]; then
-    # llama.cpp master does break from time to time. Record where we were so a
-    # bad upstream commit is recoverable; a shallow reset otherwise discards it.
-    previous=$(git -C "$BUILD_DIR" rev-parse HEAD 2>/dev/null || true)
+    # llama.cpp master does break from time to time. Record the commit the
+    # installed binaries came from, so a bad upstream commit is recoverable; a
+    # shallow reset otherwise discards it. Only a commit that built is ever
+    # recorded, and an update that brings nothing new keeps the old target.
+    previous=$(llama_installed_sha)
     git -C "$BUILD_DIR" fetch --depth 1 origin master \
       || die "could not fetch llama.cpp source. Network issue?"
     if ! git -C "$BUILD_DIR" reset --hard origin/master; then
       die "could not update the source tree"
     fi
-    [ -n "$previous" ] && printf '%s\n' "$previous" >"$DATA_DIR/last-known-good.sha"
+    now=$(git -C "$BUILD_DIR" rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$previous" ] && [ "$previous" != "$now" ]; then
+      printf '%s\n' "$previous" >"$DATA_DIR/last-known-good.sha"
+    fi
   else
     git clone --depth 1 "${HALO_LLAMA_CPP_REPO:-https://github.com/ggml-org/llama.cpp}" "$BUILD_DIR" \
       || die "could not clone llama.cpp. Network issue?"
   fi
   build_llama_cpp "$previous"
+}
+
+# llama_installed_sha -> the llama.cpp commit the installed binaries were
+# built from. Installs from before this was recorded fall back to the source
+# tree's HEAD, which is what they were built from unless a build failed.
+llama_installed_sha() {
+  local f="$DATA_DIR/llama.cpp.installed" sha=""
+  [ -f "$f" ] && sha=$(head -n1 "$f" 2>/dev/null || true)
+  if ! [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]]; then
+    sha=""
+    [ -x "$BIN_DIR/llama-server" ] && [ -d "$BUILD_DIR/.git" ] \
+      && sha=$(git -C "$BUILD_DIR" rev-parse HEAD 2>/dev/null || true)
+  fi
+  printf '%s' "$sha"
 }
 
 # build_llama_cpp [previous-sha]: configure, build and install the binaries
@@ -1043,6 +1067,7 @@ build_llama_cpp() {
   for b in llama-server llama-bench; do
     install -m 0755 "$BUILD_DIR/build-vulkan/bin/$b" "$BIN_DIR/$b"
   done
+  git -C "$BUILD_DIR" rev-parse HEAD >"$DATA_DIR/llama.cpp.installed" 2>/dev/null || true
   ok "binaries installed into $BIN_DIR"
 }
 
@@ -1070,7 +1095,7 @@ setup_llama_swap() {
     return 0
   fi
 
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d); tmp_track "$tmp"
   archive="$tmp/llama-swap.tar.gz"
   if ! curl -fsSL "$url" -o "$archive"; then
     rm -rf "$tmp"
@@ -1099,7 +1124,6 @@ setup_service() {
   cat >"$UNIT_DIR/$SERVICE" <<EOF
 [Unit]
 Description=halo - llama-swap router for local LLMs
-After=network.target
 StartLimitIntervalSec=300
 StartLimitBurst=3
 
@@ -1108,7 +1132,7 @@ Type=simple
 Environment=AMD_VULKAN_ICD=RADV
 # API keys (halo apikey) for the \${env.HALO_KEY_*} macros in the router config.
 EnvironmentFile=-$APIKEYS_FILE
-ExecStart=$BIN_DIR/llama-swap --config $SWAP_CONFIG --listen ${HALO_LISTEN:-127.0.0.1}:$HALO_PORT
+ExecStart="$BIN_DIR/llama-swap" --config "$SWAP_CONFIG" --listen ${HALO_LISTEN:-127.0.0.1}:$HALO_PORT
 Restart=on-failure
 RestartSec=5
 # llama-server has historically ignored SIGTERM; SIGINT shuts it down cleanly.
@@ -1279,6 +1303,10 @@ write_swap_config() {
   mkdir -p "$CONFIG_DIR"
   local server="$BIN_DIR/llama-server"
   local slot key path ctx heavy_members fast_members aux_members spec_flags sel params s
+  # Written beside the target and renamed into place, so a failure part-way
+  # leaves the previous config intact instead of a truncated one.
+  local out
+  out=$(mktemp "$CONFIG_DIR/.llama-swap.XXXXXX"); tmp_track "$out"
 
   heavy_members=""
   fast_members=""
@@ -1572,7 +1600,9 @@ HALO_ENTRY
       echo "    preload:"
       echo "      - \"${chat_keys[0]}\""
     fi
-  } >"$SWAP_CONFIG"
+  } >"$out"
+  chmod "$(printf '%04o' $(( 0666 & ~0$(umask) )))" "$out"
+  mv -f "$out" "$SWAP_CONFIG"
 }
 
 # ---------------------------------------------------------------------------
@@ -1914,7 +1944,7 @@ models_refresh() {
     done
 
     local errfile
-    errfile=$(mktemp "${TMPDIR:-/tmp}/halo-resolve.XXXXXX")
+    errfile=$(mktemp "${TMPDIR:-/tmp}/halo-resolve.XXXXXX"); tmp_track "$errfile"
     if ! output=$(HALO_RESOLVE_INCLUDE="$(model_include "$sel")" \
         HALO_RESOLVE_MTP="$(model_mtp_sidecar "$sel" && echo 1)" \
         HALO_RESOLVE_MTP_QUANT="$(model_field "$sel" mtp_quant 2>/dev/null || true)" \
@@ -2316,7 +2346,7 @@ models_add() {
   say "Checking $repo"
   local budget output quant bytes errfile
   budget=$(quant_budget_gib)
-  errfile=$(mktemp "${TMPDIR:-/tmp}/halo-resolve.XXXXXX")
+  errfile=$(mktemp "${TMPDIR:-/tmp}/halo-resolve.XXXXXX"); tmp_track "$errfile"
   if ! output=$("$RESOLVER" resolve "$repo" "$budget" - "$HALO_QUANT_CEILING" 2>"$errfile"); then
     local err_msg
     err_msg=$(grep -E '^error:' "$errfile" | head -n1 | sed 's/^error: //')
@@ -2333,7 +2363,7 @@ models_add() {
 
   ensure_user_catalog
   local tmp
-  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX")
+  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX"); tmp_track "$tmp"
   jq --arg id "$id" --arg slot "$slot" --arg repo "$repo" \
      '.models += [{
         id: $id, slot: $slot, repo: $repo,
@@ -2356,7 +2386,7 @@ models_forget() {
   [ -s "$USER_CATALOG" ] || die "no user-added models"
   jq -e --arg id "$id" '.models[] | select(.id==$id)' "$USER_CATALOG" >/dev/null 2>&1 \
     || die "'$id' is not a user-added model (shipped models cannot be removed)"
-  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX")
+  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX"); tmp_track "$tmp"
   jq --arg id "$id" '.models |= map(select(.id != $id))' "$USER_CATALOG" >"$tmp" \
     && mv "$tmp" "$USER_CATALOG" || { rm -f "$tmp"; die "could not update $USER_CATALOG"; }
   catalog_invalidate
@@ -2454,10 +2484,10 @@ models_pull() {
       -- '{slot: $slot, model: $model, repo: $repo, dir: $dir, bytes: $bytes, files: $files}'
     if [ "$HALO_JSON" = "1" ]; then
       # Progress comes from file sizes on disk, not from parsing hf's bars.
-      download_progress "$slot" "$sel" "$MODEL_DIR/$owner" "${dl_total:-0}" &
+      download_progress "$slot" "$sel" "$MODEL_DIR/$owner" "${dl_total:-0}" 9>&- &
       sampler=$!
       HALO_BG_PIDS="$HALO_BG_PIDS $sampler"
-      HF_HUB_DISABLE_PROGRESS_BARS=1 "$cli" download "$repo" "${includes[@]}" --local-dir "$MODEL_DIR/$owner" >&2 || dl_rc=$?
+      HF_HUB_DISABLE_PROGRESS_BARS=1 "$cli" download 9>&- "$repo" "${includes[@]}" --local-dir "$MODEL_DIR/$owner" >&2 || dl_rc=$?
       kill "$sampler" 2>/dev/null || true
       wait "$sampler" 2>/dev/null || true
       # Reaped: drop it, so the exit hook never signals a reused PID.
@@ -2465,7 +2495,7 @@ models_pull() {
       for p in $HALO_BG_PIDS; do [ "$p" = "$sampler" ] || kept="$kept $p"; done
       HALO_BG_PIDS="$kept"
     else
-      "$cli" download "$repo" "${includes[@]}" --local-dir "$MODEL_DIR/$owner" || dl_rc=$?
+      "$cli" download 9>&- "$repo" "${includes[@]}" --local-dir "$MODEL_DIR/$owner" || dl_rc=$?
     fi
     # An image model in parts: the text encoder and VAE come from their own
     # repos, into the same directory. One download per repo.
@@ -2479,9 +2509,9 @@ models_pull() {
         done < <(resolved_parts "$sel")
         note "parts from $prepo"
         if [ "$HALO_JSON" = "1" ]; then
-          HF_HUB_DISABLE_PROGRESS_BARS=1 "$cli" download "$prepo" "${pinc[@]}" --local-dir "$MODEL_DIR/$owner" >&2 || dl_rc=$?
+          HF_HUB_DISABLE_PROGRESS_BARS=1 "$cli" download 9>&- "$prepo" "${pinc[@]}" --local-dir "$MODEL_DIR/$owner" >&2 || dl_rc=$?
         else
-          "$cli" download "$prepo" "${pinc[@]}" --local-dir "$MODEL_DIR/$owner" || dl_rc=$?
+          "$cli" download 9>&- "$prepo" "${pinc[@]}" --local-dir "$MODEL_DIR/$owner" || dl_rc=$?
         fi
       done < <(resolved_parts "$sel" | cut -f2 | awk '!seen[$0]++')
     fi
@@ -3101,8 +3131,8 @@ cmd_bench() {
   local out err rc=0 bflags
   # Word-split on purpose: bench_flags emits plain "-flag value" pairs.
   read -ra bflags <<<"$(bench_flags "$sel")"
-  out=$(mktemp "${TMPDIR:-/tmp}/halo-bench.XXXXXX")
-  err=$(mktemp "${TMPDIR:-/tmp}/halo-bench.XXXXXX")
+  out=$(mktemp "${TMPDIR:-/tmp}/halo-bench.XXXXXX"); tmp_track "$out"
+  err=$(mktemp "${TMPDIR:-/tmp}/halo-bench.XXXXXX"); tmp_track "$err"
   if [ "$HALO_JSON" = "1" ]; then
     AMD_VULKAN_ICD=RADV "$BIN_DIR/llama-bench" \
       -m "$path" -p 512 -n 128 -r 3 --flash-attn on "${bflags[@]}" -o jsonl >"$out" 2>"$err" || rc=$?
@@ -3184,10 +3214,8 @@ cmd_bench_ctx() {
   model_bytes=$(du -sb "$(dirname "$path")" 2>/dev/null | cut -f1 || echo 0)
   free_gib=$(( GTT_GIB - model_bytes / 1073741824 ))
 
-  # Clean up bench stderr captures even if the run is interrupted, and still
-  # run the common exit hook.
-  BENCH_TMP=$(mktemp -d "${TMPDIR:-/tmp}/halo-bench.XXXXXX")
-  trap 'rc=$?; rm -rf "$BENCH_TMP"; halo_exit_hook $rc' EXIT
+  # The exit hook removes the stderr captures even if the run is interrupted.
+  BENCH_TMP=$(mktemp -d "${TMPDIR:-/tmp}/halo-bench.XXXXXX"); tmp_track "$BENCH_TMP"
 
   say "Context benchmark: $slot ($sel)"
   note "Model is $(human_gib "$model_bytes"); about ${free_gib} GiB left for KV cache."
@@ -3222,7 +3250,7 @@ cmd_bench_ctx() {
     # sizes the context itself from -p and -d; there is no context flag.
     local errfile rc reason bflags
     read -ra bflags <<<"$(bench_flags "$sel")"
-    errfile=$(mktemp "$BENCH_TMP/err.XXXXXX")
+    errfile=$(mktemp "$BENCH_TMP/err.XXXXXX"); tmp_track "$errfile"
     rc=0
     json=$("$BIN_DIR/llama-bench" \
              --model "$path" \
@@ -3426,7 +3454,7 @@ set_config_var() {
 
 EOF
   fi
-  tmp=$(mktemp "$CONFIG_DIR/.config.XXXXXX")
+  tmp=$(mktemp "$CONFIG_DIR/.config.XXXXXX"); tmp_track "$tmp"
   # Drop the old line, commented or not, then append the new one.
   # Escape the key for grep -E so metacharacters in key names are literal.
   local escaped_key
@@ -3693,7 +3721,7 @@ config_source() {
 unset_config_var() {
   local key="$1" tmp
   [ -f "$CONFIG_FILE" ] || return 0
-  tmp=$(mktemp "$CONFIG_DIR/.config.XXXXXX")
+  tmp=$(mktemp "$CONFIG_DIR/.config.XXXXXX"); tmp_track "$tmp"
   grep -vE "^[[:space:]]*${key}=" "$CONFIG_FILE" >"$tmp" || true
   mv "$tmp" "$CONFIG_FILE"
 }
@@ -3871,7 +3899,13 @@ cmd_update() {
     "") ;;
     *) die_usage "usage: halo update [--check|--rollback]" ;;
   esac
-  with_lock setup_llama_cpp
+  with_lock update_all
+}
+
+# The whole update runs under one lock: a pull or config change racing the
+# llama-swap swap or the config rewrite could otherwise interleave with it.
+update_all() {
+  setup_llama_cpp
   setup_llama_swap 1
   write_swap_config
   if systemctl --user is-active --quiet "$SERVICE"; then cmd_restart; fi
@@ -3916,7 +3950,7 @@ update_rollback() {
   [ -d "$BUILD_DIR/.git" ] || die "llama.cpp is not built yet. Run: halo setup"
   target=$(head -n1 "$DATA_DIR/last-known-good.sha")
   [[ "$target" =~ ^[0-9a-f]{7,40}$ ]] || die "last-known-good.sha does not hold a commit"
-  current=$(git -C "$BUILD_DIR" rev-parse HEAD 2>/dev/null || true)
+  current=$(llama_installed_sha)
   [ "$target" != "$current" ] || die "already at ${target:0:12}"
   confirm "Roll llama.cpp back from ${current:0:12} to ${target:0:12} and rebuild?" || { note "kept"; return 0; }
   say "Rolling llama.cpp back to ${target:0:12}"
@@ -3925,8 +3959,10 @@ update_rollback() {
     || git -C "$BUILD_DIR" fetch --depth 1 origin "$target" \
     || die "could not fetch $target. Network issue?"
   git -C "$BUILD_DIR" reset --hard "$target" || die "could not check out $target"
-  printf '%s\n' "$current" >"$DATA_DIR/last-known-good.sha"
   build_llama_cpp "$current"
+  # Only now, with the target built: the commit left behind becomes the next
+  # rollback target, and only if its binaries were actually installed.
+  [ -n "$current" ] && printf '%s\n' "$current" >"$DATA_DIR/last-known-good.sha"
   write_swap_config
   ok "now at ${target:0:12}; 'halo update --rollback' again returns to ${current:0:12}"
   if systemctl --user is-active --quiet "$SERVICE"; then cmd_restart; fi
@@ -5172,7 +5208,7 @@ models_options_json() {
 
 models_disk_json() {
   local slot dir size files quant orphan cache=0 free_b mount scratch
-  scratch=$(mktemp "${TMPDIR:-/tmp}/halo-disk.XXXXXX")
+  scratch=$(mktemp "${TMPDIR:-/tmp}/halo-disk.XXXXXX"); tmp_track "$scratch"
   {
     for slot in "${SLOTS[@]}"; do
       dir="$MODEL_DIR/$slot"
@@ -5462,13 +5498,12 @@ cmd_monitor() {
       cat >"$UNIT_DIR/$MONITOR_SERVICE" <<EOF
 [Unit]
 Description=halo - telemetry recorder and guard
-After=default.target
 
 [Service]
 Type=simple
 # No --port: halo-metrics reads HALO_PORT from config.env on every check, so a
 # later port change reaches the recorder and the guard without re-enabling.
-ExecStart=$METRICS record --interval 5 --db $TELEMETRY_DB --guard
+ExecStart="$METRICS" record --interval 5 --db "$TELEMETRY_DB" --guard
 Restart=on-failure
 RestartSec=10
 Nice=10
@@ -5661,7 +5696,7 @@ models_flags() {
     n=$(( n + 1 ))
   done
   filter+=' | if (.overrides[$id] // {}) == {} then del(.overrides[$id]) else . end'
-  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX")
+  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX"); tmp_track "$tmp"
   jq "${jargs[@]}" "$filter" "$USER_CATALOG" >"$tmp" && mv "$tmp" "$USER_CATALOG" \
     || { rm -f "$tmp"; die "could not update $USER_CATALOG"; }
   for arg in "${sets[@]+"${sets[@]}"}"; do ok "$id: ${arg%%=*} = ${arg#*=}"; done
@@ -5706,7 +5741,7 @@ models_quants() {
   [ -s "$BENCH_HISTORY" ] && [ -n "$sel" ] && hist=$(jq -s --arg m "$sel" --arg kv "$(model_cache_type "$sel" k)" \
     '[.[] | select(.model == $m and .kind == "bench" and .n_gen > 0 and (.cache_type_k // "f16") == $kv) | {quant, avg_ts}]' "$BENCH_HISTORY")
   local qtmp
-  qtmp=$(mktemp "${TMPDIR:-/tmp}/halo-quants.XXXXXX")
+  qtmp=$(mktemp "${TMPDIR:-/tmp}/halo-quants.XXXXXX"); tmp_track "$qtmp"
   info_to_json <<<"$info" | jq --argjson total "${total:-0}" --argjson active "${active:-0}" \
       --arg ref_ts "$ref_ts" --arg ref_bytes "$ref_bytes" --arg cur "$cur_quant" --argjson hist "$hist" \
       --argjson budget "$budget" --arg slot "$slot" --arg model "$sel" '
@@ -5885,10 +5920,10 @@ draft_slots() {
     say "Downloading draft $id for $slot"
     mkdir -p "$(draft_dir "$slot")"
     if [ "$HALO_JSON" = "1" ]; then
-      HF_HUB_DISABLE_PROGRESS_BARS=1 "$cli" download "$(model_field "$id" repo)" "${inc[@]}" --local-dir "$(draft_dir "$slot")" >&2 \
+      HF_HUB_DISABLE_PROGRESS_BARS=1 "$cli" download 9>&- "$(model_field "$id" repo)" "${inc[@]}" --local-dir "$(draft_dir "$slot")" >&2 \
         || { bad "draft download failed; re-run to resume"; PULL_FAILED=$(( PULL_FAILED + 1 )); continue; }
     else
-      "$cli" download "$(model_field "$id" repo)" "${inc[@]}" --local-dir "$(draft_dir "$slot")" \
+      "$cli" download 9>&- "$(model_field "$id" repo)" "${inc[@]}" --local-dir "$(draft_dir "$slot")" \
         || { bad "draft download failed; re-run to resume"; PULL_FAILED=$(( PULL_FAILED + 1 )); continue; }
     fi
     ok "$slot: draft $id ready"
@@ -5976,7 +6011,7 @@ cmd_apikey() {
       fi
       confirm "Revoke key '$name'? Clients using it stop working." || { note "kept"; return 0; }
       local tmp
-      tmp=$(mktemp "$CONFIG_DIR/.apikeys.XXXXXX")
+      tmp=$(mktemp "$CONFIG_DIR/.apikeys.XXXXXX"); tmp_track "$tmp"
       grep -v "^HALO_KEY_${name}=" "$APIKEYS_FILE" >"$tmp" || true
       chmod 600 "$tmp"
       mv "$tmp" "$APIKEYS_FILE"
@@ -6268,7 +6303,7 @@ export_apply() {
     cp -p "$file" "$backup"
     note "backup: ${backup/#$HOME/\~}"
   fi
-  tmp=$(mktemp "$(dirname "$file")/.halo-export.XXXXXX")
+  tmp=$(mktemp "$(dirname "$file")/.halo-export.XXXXXX"); tmp_track "$tmp"
   if [ "$mode" = "merge" ] && [ "$exists" = true ]; then
     jq -e . "$file" >/dev/null 2>&1 || { rm -f "$tmp"; die "${file/#$HOME/\~} is not plain JSON (comments?); add the halo provider yourself"; }
     case "$target" in
@@ -6353,7 +6388,7 @@ slots_add() {
   [ -n "$purpose" ] || purpose="$kind slot added by you"
   ensure_user_catalog
   local tmp
-  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX")
+  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX"); tmp_track "$tmp"
   jq --arg n "$name" --arg k "$kind" --arg g "$group" --arg p "$purpose" \
     '.slots[$n] = {purpose: $p, default: "none", group: $g, kind: $k}' "$USER_CATALOG" >"$tmp" \
     && mv "$tmp" "$USER_CATALOG" || { rm -f "$tmp"; die "could not update $USER_CATALOG"; }
@@ -6375,7 +6410,7 @@ slots_rm() {
     || die "'$name' is a built-in slot and cannot be removed"
   confirm "Remove slot '$name'? Its weights stay until 'halo models clean'." || { note "kept"; return 0; }
   local tmp
-  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX")
+  tmp=$(mktemp "$CONFIG_DIR/.models.user.XXXXXX"); tmp_track "$tmp"
   jq --arg n "$name" 'del(.slots[$n])' "$USER_CATALOG" >"$tmp" && mv "$tmp" "$USER_CATALOG" \
     || { rm -f "$tmp"; die "could not update $USER_CATALOG"; }
   catalog_invalidate
@@ -6558,7 +6593,7 @@ profile_load() {
 
 profile_import() {
   local file="$1" as="$2" tmp member top=""
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d); tmp_track "$tmp"
   # Only a single directory of the expected files is accepted: no paths, no
   # links, nothing that could land outside the profile directory.
   while IFS= read -r member; do

@@ -360,6 +360,8 @@ run apikey revoke test --yes >/dev/null
 expect "revoked" "$(run apikey list --json | jq -r '.keys | join(",")')" "second"
 run expose local >/dev/null
 check "back to loopback" grep -q -- "--listen 127.0.0.1:18999" "$sb/cfg/systemd/user/halo-swap.service"
+check "unit ExecStart paths are quoted" grep -qF "ExecStart=\"$sb/data/halo/bin/llama-swap\" --config \"$sb/cfg/halo/llama-swap.yaml\"" "$sb/cfg/systemd/user/halo-swap.service"
+check "unit has no network.target ordering" bash -c "! grep -q network.target '$sb/cfg/systemd/user/halo-swap.service'"
 run expose tailscale >/dev/null; rc=$?
 check "tailscale needs tailscale0" bash -c "[ $rc -ne 0 ] || ip -4 addr show tailscale0 >/dev/null 2>&1"
 
@@ -775,5 +777,40 @@ expect "rollback succeeds" "$rc" "0"
 expect "rolled back to A" "$("$sb/data/halo/bin/llama-server")" "$shaA"
 upd update --rollback --yes >/dev/null
 expect "rolling back again returns to B" "$("$sb/data/halo/bin/llama-server")" "$shaB"
+expect "A is the target again" "$(cat "$sb/data/halo/last-known-good.sha")" "$shaA"
+upd update >/dev/null; rc=$?
+expect "an update with nothing new succeeds" "$rc" "0"
+expect "and keeps the rollback target" "$(cat "$sb/data/halo/last-known-good.sha")" "$shaA"
+expect "check still offers the rollback" "$(upd update --check --json | jq -r '.llama_cpp.can_rollback')" "true"
+# A commit that does not build: the binaries and the recorded target must
+# both stay on commits that did build.
+cat >"$sb/fakebin/cmake" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "--build" ]; then
+  [ "$(cat "$(dirname "$2")/f")" = bad ] && exit 1
+  sha=$(git -C "$(dirname "$2")" rev-parse HEAD)
+  mkdir -p "$2/bin"
+  for b in llama-server llama-bench; do printf '#!/bin/sh\necho %s\n' "$sha" >"$2/bin/$b"; chmod +x "$2/bin/$b"; done
+fi
+exit 0
+STUB
+echo bad >"$src/f" && git -C "$src" commit -qam C
+upd update >/dev/null; rc=$?
+expect "a failed build fails the update" "$rc" "1"
+expect "binaries still from B" "$("$sb/data/halo/bin/llama-server")" "$shaB"
+expect "B, which built, is the target" "$(cat "$sb/data/halo/last-known-good.sha")" "$shaB"
+upd update --rollback --yes >/dev/null; rc=$?
+expect "rollback to the installed commit is refused" "$rc" "1"
+
+echo "atomic router config"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+run _regen >/dev/null
+before=$(cat "$sb/cfg/halo/llama-swap.yaml")
+HALO_TEST_ENV="HALO_CACHE_RAM=bogus" run _regen >/dev/null; rc=$?
+expect "a bad setting fails the rewrite" "$rc" "1"
+expect "the previous config is untouched" "$(cat "$sb/cfg/halo/llama-swap.yaml")" "$before"
+check "no temp file is left behind" bash -c "! ls '$sb/cfg/halo'/.llama-swap.* 2>/dev/null"
+expect "config mode follows the umask" "$(stat -c %a "$sb/cfg/halo/llama-swap.yaml")" "$(printf '%o' $(( 0666 & ~0$(umask) )))"
 
 finish

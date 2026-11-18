@@ -208,7 +208,7 @@ if [ -d "$DATA_DIR" ]; then
     note "Skipped: it still contains the models you kept."
     note "Removing everything except the models instead:"
     subs_found=0
-    for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha halo halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats; do
+    for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed halo halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats; do
       if [ -e "$DATA_DIR/$sub" ]; then
         printf '    %s  (%s)\n' "$DATA_DIR/$sub" "$(size_of "$DATA_DIR/$sub")"
         subs_found=1
@@ -216,7 +216,7 @@ if [ -d "$DATA_DIR" ]; then
     done
     [ "$subs_found" -eq 1 ] || note "nothing left to remove here"
     if [ "$subs_found" -eq 1 ] && confirm; then
-      for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha halo halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats; do
+      for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed halo halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats; do
         [ -e "$DATA_DIR/$sub" ] && { remove_path "$DATA_DIR/$sub" || true; }
       done
     fi
