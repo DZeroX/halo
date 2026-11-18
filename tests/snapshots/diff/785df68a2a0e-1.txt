@@ -21,4 +21,4 @@ home/.config/crush/crush.json.halo-backup-TS a3dfa49e9e0b7633
 home/.config/fish/conf.d/halo.fish 9afdb5235b1628a4
 home/.config/opencode/opencode.json d41b8371fd182a88
 home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
-home/claude.calls 1fd613c93fdad260
+home/claude.calls 5f3b21761a26c11e

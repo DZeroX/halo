@@ -16,8 +16,9 @@ declare -A seen_case=()
 
 # What differs between machines or runs, never between implementations.
 normalize() {
-  sed -E -e "s#$sb#SB#g" \
-    -e 's/"(available|swap_used|free_bytes)": [0-9]+/"\1": N/' \
+  sed -E -e "s#$sb#SB#g" -e "s#$repo#REPO#g" \
+    -e 's/"(available|swap_used|free_bytes|swap_total)": [0-9]+/"\1": N/' \
+    -e '/"memory": \{/,/\}/ s/"total": [0-9]+/"total": N/' \
     -e 's/Free space: .*/Free space: N/' \
     -e 's/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}(-[0-9]+)?/halo-backup-TS/g' \
     -e 's/"ts":[0-9]+/"ts":T/g; s/finished in [0-9]+s/finished in Ns/g; s/autosave-[0-9]{8}-[0-9]{6}/autosave-TS/g' \

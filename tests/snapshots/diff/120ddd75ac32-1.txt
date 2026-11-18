@@ -6,13 +6,13 @@ rc=0
   "path": null,
   "exists": false,
   "mode": "command",
-  "command": "claude mcp add --scope user halo -- /home/dzerox/Development/halo/halo mcp",
+  "command": "claude mcp add --scope user halo -- REPO/halo mcp",
   "steps": [
-    "Claude Code: Apply runs 'claude mcp add --scope user halo -- /home/dzerox/Development/halo/halo mcp' (or run it yourself). Restart Claude Code; /mcp lists halo.",
+    "Claude Code: Apply runs 'claude mcp add --scope user halo -- REPO/halo mcp' (or run it yourself). Restart Claude Code; /mcp lists halo.",
     "Other MCP clients (Crush, Cursor, ...): add the JSON below under their MCP servers setting.",
     "Read-only by default; Add --allow-mutations after 'mcp' to let the client start, stop and switch models."
   ],
-  "content": "{\n  \"mcpServers\": {\n    \"halo\": {\n      \"command\": \"/home/dzerox/Development/halo/halo\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}",
+  "content": "{\n  \"mcpServers\": {\n    \"halo\": {\n      \"command\": \"REPO/halo\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}",
   "hint": "Add --allow-mutations after 'mcp' to let the client start, stop and switch models.",
-  "apply": "Run: claude mcp add --scope user halo -- /home/dzerox/Development/halo/halo mcp"
+  "apply": "Run: claude mcp add --scope user halo -- REPO/halo mcp"
 }

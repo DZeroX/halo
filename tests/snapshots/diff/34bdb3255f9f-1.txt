@@ -85,6 +85,6 @@ halo 3.0 - local LLM stack for AMD Strix Halo on CachyOS
     Model names are the slot names: coder fast reason
 
   Removal
-    bash /home/dzerox/Development/halo/uninstall.sh
+    bash REPO/uninstall.sh
                          Remove everything halo created (asks first;
                          add --dry-run to preview, --keep-models to keep weights)

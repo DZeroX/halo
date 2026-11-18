@@ -39,5 +39,5 @@ rc=0
 --- hub
 /api/models/acme/Widget-7B-GGUF
 /api/models/acme/Widget-7B-GGUF/tree/main?recursive=true
-/api/models?search=Qwen3.6-35B&filter=gguf&sort=downloads&direction=-1&limit=20
 /api/models/unsloth/Qwen3.6-35B-A3B-MTP-GGUF
+/api/models?search=Qwen3.6-35B&filter=gguf&sort=downloads&direction=-1&limit=20

@@ -67,16 +67,16 @@ rc=0
   ],
   "running": null,
   "memory": {
-    "total": 134150823936,
+    "total": N,
     "available": N,
-    "swap_total": 134150615040,
+    "swap_total": N,
     "swap_used": N
   },
   "gtt_gib": 112,
   "quant_budget_gib": 67,
   "version": {
     "version": "3.0",
-    "path": "/home/dzerox/Development/halo/halo",
+    "path": "REPO/halo",
     "llama_cpp_sha": null,
     "last_known_good": null,
     "llama_swap_version": null
@@ -98,7 +98,7 @@ rc=0
     "model_dir": "SB/data/halo/models",
     "unit": "SB/cfg/systemd/user/halo-swap.service",
     "swap_config": "SB/cfg/halo/llama-swap.yaml",
-    "catalog": "/home/dzerox/Development/halo/models.json",
+    "catalog": "REPO/models.json",
     "user_catalog": "SB/cfg/halo/models.user.json"
   }
 }

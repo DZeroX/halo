@@ -134,7 +134,7 @@ snap() {
     printf '$ halo %s\nrc=%s\n--- stdout\n%s\n--- stderr\n%s\n' "$*" "$rc" "$out" "$(cat "$sb/stderr")"
     [ -s "$calls" ] && printf -- '--- calls\n%s\n' "$(cat "$calls")"
     [ -s "$state/requests.log" ] && printf -- '--- router\n%s\n' "$(cat "$state/requests.log")"
-    [ -s "$state/hub.log" ] && printf -- '--- hub\n%s\n' "$(sort -u "$state/hub.log")"
+    [ -s "$state/hub.log" ] && printf -- '--- hub\n%s\n' "$(LC_ALL=C sort -u "$state/hub.log")"
     true
   )
   got=$(printf '%s\n' "$got" | norm | ${SNAP_FILTER:-cat})

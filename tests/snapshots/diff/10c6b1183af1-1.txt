@@ -2,7 +2,7 @@ $ halo --json version
 rc=0
 {
   "version": "3.0",
-  "path": "/home/dzerox/Development/halo/halo",
+  "path": "REPO/halo",
   "llama_cpp_sha": null,
   "last_known_good": null,
   "llama_swap_version": null
