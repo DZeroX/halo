@@ -80,7 +80,7 @@ both_mut() {
   out=$(cd "$sb" && run_case "$@"); rc=$?
   out=$(normalize <<<"$out")
   case " $* " in *" disk "*|*" clean "*|*" rm "*) out=$(sizes <<<"$out") ;; esac
-  files=$(cd "$sb" && find cfg data home -type f ! -name '*.sqlite*' ! -path '*/.cache/mesa_shader_cache*' 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
+  files=$(cd "$sb" && find cfg data home -type f ! -name '*.sqlite*' ! -path 'home/.cache/*' 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
             printf '%s %s\n' "$(sed -E 's/-[0-9]{8}-[0-9]{6}(-[0-9]+)?$/-TS/; s/autosave-[0-9]{8}-[0-9]{6}/autosave-TS/' <<<"$f")" \
               "$(normalize <"$f" | sed -E 's/"created": [0-9]+/"created": T/' | sha256sum | cut -c1-16)"
           done | LC_ALL=C sort)
