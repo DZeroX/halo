@@ -7,10 +7,15 @@ export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$(dirname "$here")" || exit 1
 rc=0
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
 run() {
   echo "== $*"
-  "$@" | tail -n 1
-  [ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
+  "$@" >"$log" 2>&1
+  local r=$?
+  tail -n 1 "$log"
+  # A failing suite shows what failed, not just its count.
+  if [ "$r" -ne 0 ]; then grep -E -A8 '^\s*FAIL' "$log" | head -60; rc=1; fi
 }
 run bash tests/test_config.sh
 run bash tests/test_json.sh

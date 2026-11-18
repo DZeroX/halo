@@ -19,7 +19,9 @@ both() {
         bash "$legacy" "$@" 2>&1 </dev/null); rb=$?
   # Live readings differ between two runs; everything else must not.
   local f='s/"(available|swap_used|free_bytes)": [0-9]+/"\1": N/'
-  a=$(sed -E "$f" <<<"$a"); b=$(sed -E "$f" <<<"$b")
+  # So is free disk space, which df -h rounds.
+  local g='s/Free space: .*/Free space: N/'
+  a=$(sed -E "$f; $g" <<<"$a"); b=$(sed -E "$f; $g" <<<"$b")
   if [ "$a" = "$b" ] && [ "$ra" = "$rb" ]; then
     echo "  PASS  $scenario: $*"; pass=$(( pass + 1 ))
   else
