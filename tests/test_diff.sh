@@ -342,6 +342,7 @@ echo '{"model":"other/m","provider":{"other":{}}}' >"$sb/home/.config/opencode/o
 both_mut --yes export crush --write
 both_mut --yes export opencode --write
 echo '// comment' >"$sb/home/.config/opencode/opencode.json"
+rm -f "$sb"/home/.config/*/*.halo-backup-*
 both_mut --yes export opencode --write
 # A stand-in claude CLI: the real one must never run from a test.
 mkdir -p "$sb/claudebin"
@@ -349,6 +350,13 @@ printf '#!/bin/sh\necho "claude $*" >>"$HOME/claude.calls"\n' >"$sb/claudebin/cl
 chmod +x "$sb/claudebin/claude"
 PATH="$sb/claudebin:$PATH" both_mut --yes export mcp --write
 PATH="$sb/claudebin:$PATH" both_mut export mcp --write
+# Intended fix: a second write within the same second kept only one backup
+# (the second overwrote the first, losing the original file).
+echo '{"theme":"light"}' >"$sb/home/.config/crush/crush.json"
+rm -f "$sb"/home/.config/crush/*.halo-backup-*
+run --yes export crush --write >/dev/null; run --yes export crush --write >/dev/null
+expect "back-to-back writes keep both backups" "$(ls "$sb"/home/.config/crush/*.halo-backup-* | wc -l)" "2"
+check "and the first one holds the original" grep -q light "$(ls "$sb"/home/.config/crush/*.halo-backup-* | LC_ALL=C sort | head -n1)"
 both_mut --json apikey new
 both_mut apikey new my_key
 both_mut apikey new "bad name"
@@ -477,6 +485,52 @@ echo garbage >"$sb/bad.tar.gz"
 out=$(run --json profile import "$sb/bad.tar.gz"); rc=$?
 expect "a non-archive is refused" "$rc" "1"
 expect "with one error" "$(jq -r 'select(.ev == "error") | .msg' <<<"$out")" "$sb/bad.tar.gz is not a profile archive"
+
+scenario="telemetry"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+fs="$sb/sysfs"
+put() { mkdir -p "$(dirname "$fs$1")"; printf '%s\n' "$2" >"$fs$1"; }
+put /sys/class/drm/card1/device/vendor 0x1002
+put /sys/class/drm/card1/device/gpu_busy_percent 37
+put /sys/class/drm/card1/device/mem_info_gtt_used 32212254720
+put /sys/class/drm/card1/device/mem_info_gtt_total 120259084288
+put /sys/class/hwmon/hwmon2/name amdgpu
+put /sys/class/hwmon/hwmon2/power1_input 61000000
+put /sys/class/hwmon/hwmon2/temp1_input 70500
+put /sys/class/hwmon/hwmon3/name asus
+put /sys/class/hwmon/hwmon3/fan1_input 2400
+put /sys/class/hwmon/hwmon3/fan1_label cpu_fan
+put /sys/class/power_supply/BAT0/type Battery
+put /sys/class/power_supply/BAT0/capacity 64
+put /sys/class/power_supply/BAT0/status Discharging
+put /proc/meminfo $'MemTotal:  131072000 kB\nMemAvailable: 65536000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB'
+put /proc/loadavg "0.50 0.25 1.00 2/900 1234"
+export HALO_TEST_ENV="HALO_SYSFS_ROOT=$fs"
+both telemetry
+both telemetry --watch x
+both telemetry bogus
+both top
+both top x
+both history
+both --json history --since 60 --points 5
+both history --since x
+both history --bogus
+both monitor
+both --json monitor status
+both monitor bogus
+both_mut monitor disable
+both guard --once
+both gui --bogus-flag-for-argparse
+# A few recorded samples, for the history table.
+env HALO_SYSFS_ROOT="$fs" XDG_CONFIG_HOME="$sb/cfg" PYTHONDONTWRITEBYTECODE=1 \
+  "$repo/halo-metrics" record --interval 1 --db "$sb/data/halo/telemetry.sqlite" >/dev/null 2>&1 & rec=$!
+sleep 3.5; kill "$rec"; wait "$rec" 2>/dev/null
+both history
+both history --since 600
+both --json history --points 2
+both monitor
+unset HALO_TEST_ENV
 
 scenario="changes"
 stage "$SHARED" coder/q.gguf

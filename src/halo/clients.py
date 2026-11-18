@@ -315,6 +315,12 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if exists:
         backup = "%s.halo-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+        # Two writes in one second must not overwrite the first backup (the
+        # one holding your original file).
+        n = 1
+        while os.path.lexists(backup):
+            backup = "%s.halo-backup-%s-%d" % (path, time.strftime("%Y%m%d-%H%M%S"), n)
+            n += 1
         shutil.copy2(path, backup)
         o.note("backup: %s" % tilde(h, backup))
     fd, tmp = tempfile.mkstemp(prefix=".halo-export.", dir=os.path.dirname(path))

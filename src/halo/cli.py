@@ -252,6 +252,12 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "bench": (lambda a: True, _module_cmd("bench", "bench")),
     "bench-ctx": (lambda a: True, _bench_ctx),
     "profile": (lambda a: True, _module_cmd("profiles", "profile")),
+    "telemetry": (lambda a: True, _module_cmd("telemetry", "telemetry")),
+    "top": (lambda a: True, _module_cmd("telemetry", "top")),
+    "monitor": (lambda a: True, _module_cmd("telemetry", "monitor")),
+    "history": (lambda a: True, _module_cmd("telemetry", "history")),
+    "guard": (lambda a: True, _module_cmd("telemetry", "guard")),
+    "gui": (lambda a: True, _module_cmd("telemetry", "gui")),
     "config": (lambda a: True, _config),
 }
 
