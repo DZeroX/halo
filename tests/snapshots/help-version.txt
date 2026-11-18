@@ -1,0 +1,16 @@
+$ halo help version
+rc=0
+--- stdout
+halo version
+
+Prints the version. 'halo doctor' also prints it alongside the resolved path
+of the script being run, which is what you want when behaviour does not match
+the documentation. --json adds the llama.cpp commit, the rollback target and
+the llama-swap version.
+
+Examples
+  halo version
+  halo version --json
+  readlink -f "$(command -v halo)"   # which copy is on your PATH
+  type -a halo                         # more than one line means a stale copy
+--- stderr

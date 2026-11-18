@@ -1,0 +1,8 @@
+$ halo start
+rc=0
+--- stdout
+  [ ok ] already running on http://127.0.0.1:PORT/v1
+--- stderr
+
+--- calls
+systemctl --user is-active --quiet halo-swap.service

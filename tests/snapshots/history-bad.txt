@@ -1,0 +1,6 @@
+$ halo history --since x
+rc=2
+--- stdout
+
+--- stderr
+error: --since and --points take numbers

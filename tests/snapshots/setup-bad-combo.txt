@@ -1,0 +1,6 @@
+$ halo setup --whisper-only --with-hf
+rc=2
+--- stdout
+
+--- stderr
+error: --whisper-only and --sd-only build just those; run a full setup for --with-* options

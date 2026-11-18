@@ -1,0 +1,21 @@
+mcp bench_history {"slot":"coder"} 
+rc=0
+isError=false
+--- result
+{
+  "runs": [
+    {
+      "avg_ts": 71.2,
+      "kind": "bench",
+      "llama_cpp": "abc1234",
+      "model": "qwen3.6-35b",
+      "n_depth": 0,
+      "n_gen": 128,
+      "n_prompt": 0,
+      "quant": "UD-Q5_K_XL",
+      "slot": "coder",
+      "stddev_ts": 0.4,
+      "ts": 1763460000
+    }
+  ]
+}

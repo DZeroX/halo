@@ -1,0 +1,10 @@
+mcp unload {"slot":"all"} --allow-mutations
+rc=0
+isError=false
+--- result
+[
+  "unloaded every model"
+]
+--- router
+GET /running
+GET /unload

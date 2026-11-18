@@ -1,0 +1,60 @@
+mcp list_slots {} 
+rc=0
+isError=false
+--- result
+{
+  "resolved": true,
+  "slots": [
+    {
+      "bytes": 1,
+      "empty": false,
+      "group": "heavy",
+      "kind": "chat",
+      "owner": "coder",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "profile": "coding",
+      "purpose": "where real coding work goes; thinks first",
+      "quant": "UD-Q5_K_XL",
+      "selected": "qwen3.6-35b",
+      "server_missing": null,
+      "slot": "coder",
+      "speed_ts": 79,
+      "status": "downloaded",
+      "swap_key": "qwen3.6-35b"
+    },
+    {
+      "bytes": 1,
+      "empty": false,
+      "group": "fast",
+      "kind": "chat",
+      "owner": "coder",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "profile": "instruct",
+      "purpose": "low-latency edits, tool loops, agent turns; answers without thinking",
+      "quant": "UD-Q5_K_XL",
+      "selected": "qwen3.6-35b",
+      "server_missing": null,
+      "slot": "fast",
+      "speed_ts": 79,
+      "status": "downloaded",
+      "swap_key": "qwen3.6-35b"
+    },
+    {
+      "bytes": 1,
+      "empty": false,
+      "group": "heavy",
+      "kind": "chat",
+      "owner": "coder",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "profile": "thinking",
+      "purpose": "harder problems; thinks at length",
+      "quant": "UD-Q5_K_XL",
+      "selected": "qwen3.6-35b",
+      "server_missing": null,
+      "slot": "reason",
+      "speed_ts": 79,
+      "status": "downloaded",
+      "swap_key": "qwen3.6-35b"
+    }
+  ]
+}

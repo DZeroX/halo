@@ -1,0 +1,6 @@
+$ halo setup --frobnicate
+rc=2
+--- stdout
+
+--- stderr
+error: unknown option: --frobnicate  (try: halo help setup)

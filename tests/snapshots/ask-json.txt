@@ -1,0 +1,29 @@
+$ halo --json ask fast hello
+rc=0
+--- stdout
+{
+  "slot": "fast",
+  "content": "pong",
+  "reasoning": null,
+  "finish": "stop",
+  "usage": {
+    "prompt_tokens": 7,
+    "completion_tokens": 1
+  },
+  "timings": null
+}
+--- stderr
+
+--- router
+GET /running
+POST /v1/chat/completions {
+  "model": "fast",
+  "max_tokens": 2048,
+  "stream": false,
+  "messages": [
+    {
+      "role": "user",
+      "content": "hello"
+    }
+  ]
+}

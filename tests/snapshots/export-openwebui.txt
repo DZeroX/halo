@@ -1,0 +1,9 @@
+$ halo export openwebui
+rc=0
+--- stdout
+# Open WebUI connection to halo. Pass with: docker run --env-file ~/open-webui.env ...
+# From inside a container, use host.docker.internal (add --add-host=host.docker.internal:host-gateway).
+OPENAI_API_BASE_URL=http://host.docker.internal:PORT/v1
+OPENAI_API_KEY=local
+ENABLE_OLLAMA_API=false
+--- stderr

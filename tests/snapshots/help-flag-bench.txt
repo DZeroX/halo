@@ -1,0 +1,26 @@
+$ halo bench --help
+rc=0
+--- stdout
+halo bench [slot] [--save-pp]
+halo bench history [slot]
+
+Measures prompt processing and generation for one slot. Defaults to coder.
+Every run, including bench-ctx, is added to a history at
+~/.local/share/halo/bench.jsonl with the model, quant and llama.cpp commit,
+so a regression after 'halo update' shows up as a drop in the history.
+
+  --save-pp     store the measured prefill speed as HALO_MEASURED_PP, which
+                the fill-time hints in 'halo config' use
+
+Examples
+  halo unload coder && halo bench coder
+  halo bench fast --save-pp
+  halo bench history coder
+
+Notes
+  llama-bench loads its own copy of the model, so benchmarking while the
+  router holds it means two copies in memory. halo refuses if it detects that:
+  'halo unload <slot>' first (or 'halo stop').
+  Output is silent for several minutes, then prints a table. pp512 is prompt
+  processing, tg128 is generation. --json emits one bench_row event per row.
+--- stderr

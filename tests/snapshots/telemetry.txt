@@ -1,0 +1,5 @@
+$ halo --json telemetry
+rc=0
+--- stdout
+{"ts":TS, "gpu": {"device": "/sys/class/drm/card1/device", "busy_pct": 42, "gtt_used": 32212254720, "gtt_total": 120259084288, "vram_used": 1, "vram_total": 2, "power_w": 87.5, "temp_c": 74.0, "sclk_mhz": 2900.0}, "cpu": {"temp_c": 61.25}, "fans": [], "power": {"ac_online": true, "battery_pct": 80, "battery_w": null, "battery_status": "Charging"}, "platform_profile": "performance", "mem": {"total": 134217728000, "available": 67108864000, "swap_used": 0}, "load": [1.5, 1.25, 1.0]}
+--- stderr

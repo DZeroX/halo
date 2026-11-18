@@ -1,0 +1,10 @@
+$ halo unload coder
+rc=0
+--- stdout
+  [ ok ] unloaded qwen3.6-35b
+  the same process also served: fast reason
+--- stderr
+
+--- router
+GET /running
+POST /api/models/unload/qwen3.6-35b 

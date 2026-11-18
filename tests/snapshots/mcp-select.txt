@@ -1,0 +1,8 @@
+mcp select_model {"slot":"fast","model":"none-fast"} --allow-mutations
+rc=0
+isError=false
+--- result
+[
+  "fast -> none-fast",
+  "selections saved to SB/cfg/halo/slots.conf"
+]

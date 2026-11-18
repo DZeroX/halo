@@ -1,0 +1,33 @@
+$ halo help refresh
+rc=0
+--- stdout
+halo models refresh [slot...]
+
+Asks the Hub which quantizations each selected model actually ships, and picks
+the highest-quality one that fits your memory budget (60% of GTT by default).
+
+Examples
+  halo models refresh
+  halo models refresh coder
+  halo config --set HALO_QUANT_coder=Q6_K && halo models refresh coder   # pin
+  HALO_QUANT_BUDGET_GIB=20 halo models refresh        # smaller, this once
+
+Notes
+  Selection stops at HALO_QUANT_CEILING (UD-Q5_K_XL) rather than taking the
+  largest thing that fits. Bytes per parameter set decode speed here, so Q8_0
+  is about half the tokens/sec of Q4_K_M for quality gains that are very hard
+  to hear. Raise it with HALO_QUANT_CEILING=Q8_0, or pin a quant outright.
+  'halo models quants <slot>' compares them all first.
+  Unquantized formats (BF16, F16, F32) are never chosen automatically. Decode
+  here is bandwidth-bound, so 2 bytes per parameter roughly doubles the time
+  per token for no audible quality gain over Q8_0 - and RADV on Strix Halo
+  reports no native BF16, so those tensors are converted on the fly too. Pin
+  one with HALO_QUANT_<slot>=BF16 if you really want it.
+  This is why upstream filename changes do not break 'pull': the file list
+  comes from the Hub, not a hardcoded pattern.
+  Models that are not GGUF quants (whisper's .bin files, some image models)
+  have their files named in the catalog and need no Hub lookup.
+  A slot using a draft model (halo models spec) has that resolved too.
+  Re-run after changing GTT or context size; the budget moves with them.
+  Multimodal projector files are attached to every quant automatically.
+--- stderr

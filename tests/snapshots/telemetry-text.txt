@@ -1,0 +1,10 @@
+$ halo telemetry
+rc=0
+--- stdout
+GPU     42% busy   87.5 W   74.0 C   2900.0 MHz
+GTT     30G of 112G used
+CPU     61.25 C   load 1.5 1.25 1.0
+Fans    -
+Power   on AC  battery 80% Charging  profile performance
+Memory  62.5G available of 125G
+--- stderr

@@ -1,0 +1,37 @@
+$ halo --json models info acme/Widget-7B-GGUF
+rc=0
+--- stdout
+{
+  "repo": "acme/Widget-7B-GGUF",
+  "params": "7.0B",
+  "arch": "qwen3",
+  "context": 262144,
+  "license": "apache-2.0",
+  "downloads": 12345,
+  "modified": "2026-11-01",
+  "gated": false,
+  "fits": true,
+  "quant_error": null,
+  "quants": [
+    {
+      "name": "Q8_0",
+      "bytes": 9126805504,
+      "fits": true
+    },
+    {
+      "name": "UD-Q5_K_XL",
+      "bytes": 5905580032,
+      "fits": true
+    },
+    {
+      "name": "Q4_K_M",
+      "bytes": 4831838208,
+      "fits": true
+    }
+  ]
+}
+--- stderr
+
+--- hub
+/api/models/acme/Widget-7B-GGUF
+/api/models/acme/Widget-7B-GGUF/tree/main?recursive=true

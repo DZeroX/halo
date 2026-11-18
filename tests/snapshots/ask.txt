@@ -1,0 +1,23 @@
+$ halo ask coder ping --system be terse --max-tokens 64
+rc=0
+--- stdout
+pong
+--- stderr
+
+--- router
+GET /running
+POST /v1/chat/completions {
+  "model": "coder",
+  "max_tokens": 64,
+  "stream": false,
+  "messages": [
+    {
+      "role": "system",
+      "content": "be terse"
+    },
+    {
+      "role": "user",
+      "content": "ping"
+    }
+  ]
+}

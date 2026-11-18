@@ -1,0 +1,27 @@
+mcp memory_plan {} 
+rc=0
+isError=false
+--- result
+{
+  "fits": true,
+  "gtt": 120259084288,
+  "headroom": 118648471551,
+  "keys": [
+    {
+      "arch": null,
+      "compute": 1610612736,
+      "ctx": 131072,
+      "downloaded": true,
+      "group": "fast",
+      "key": "qwen3.6-35b",
+      "kv": null,
+      "kv_layers": 0,
+      "layers": 0,
+      "model": "qwen3.6-35b",
+      "total": 1610612737,
+      "weights": 1
+    }
+  ],
+  "note": "Heavy models swap with each other; one heavy, one fast and every aux model can be resident at once. KV is estimated from the GGUF header; compute buffers are a flat 1.5 GiB guess.",
+  "worst_case": 1610612737
+}

@@ -1,0 +1,40 @@
+$ halo --json models quants acme/Widget-7B-GGUF
+rc=0
+--- stdout
+{
+  "slot": null,
+  "model": null,
+  "repo": "acme/Widget-7B-GGUF",
+  "budget_gib": 67,
+  "quants": [
+    {
+      "name": "Q8_0",
+      "bytes": 9126805504,
+      "fits": true,
+      "current": false,
+      "measured_ts": null,
+      "est_ts": null
+    },
+    {
+      "name": "UD-Q5_K_XL",
+      "bytes": 5905580032,
+      "fits": true,
+      "current": false,
+      "measured_ts": null,
+      "est_ts": null
+    },
+    {
+      "name": "Q4_K_M",
+      "bytes": 4831838208,
+      "fits": true,
+      "current": false,
+      "measured_ts": null,
+      "est_ts": null
+    }
+  ]
+}
+--- stderr
+
+--- hub
+/api/models/acme/Widget-7B-GGUF
+/api/models/acme/Widget-7B-GGUF/tree/main?recursive=true

@@ -1,0 +1,11 @@
+$ halo enable
+rc=0
+--- stdout
+  [ ok ] already enabled (starts at login)
+  To keep it running after logout, you can run this yourself:
+    sudo loginctl enable-linger tester
+--- stderr
+
+--- calls
+systemctl --user is-enabled --quiet halo-swap.service
+loginctl show-user tester -p Linger --value

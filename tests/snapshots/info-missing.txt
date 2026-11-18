@@ -1,0 +1,8 @@
+$ halo models info acme/Nope-GGUF
+rc=1
+--- stdout
+
+--- stderr
+error: repository not found
+--- hub
+/api/models/acme/Nope-GGUF

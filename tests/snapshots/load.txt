@@ -1,0 +1,11 @@
+$ halo load coder
+rc=0
+--- stdout
+==> Loading coder (qwen3.6-35b)
+  A cold start can take a minute for large models.
+  [ ok ] coder is loaded
+--- stderr
+
+--- router
+GET /running
+GET /upstream/qwen3.6-35b/health

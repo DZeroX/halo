@@ -1,0 +1,16 @@
+$ halo mcp --print-config
+rc=0
+--- stdout
+claude mcp add halo -- REPO/halo mcp
+
+{
+  "mcpServers": {
+    "halo": {
+      "command": "REPO/halo",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}
+--- stderr

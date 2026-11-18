@@ -1,0 +1,8 @@
+$ halo monitor disable
+rc=0
+--- stdout
+  [ ok ] monitor stopped; recorded history is kept in SB/data/halo/telemetry.sqlite
+--- stderr
+
+--- calls
+systemctl --user disable --now halo-monitor.service

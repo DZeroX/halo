@@ -1,0 +1,12 @@
+$ halo --json --yes models add coder acme/Widget-7B-GGUF widget-7b
+rc=0
+--- stdout
+{"ev":"say","msg":"Checking acme/Widget-7B-GGUF"}
+{"ev":"ok","msg":"found UD-Q5_K_XL, 5.5G"}
+{"ev":"ok","msg":"added 'widget-7b' to slot coder"}
+{"ev":"note","msg":"Select it with:  halo models select coder"}
+{"ev":"done","rc":0}
+--- stderr
+
+--- hub
+/api/models/acme/Widget-7B-GGUF/tree/main?recursive=true

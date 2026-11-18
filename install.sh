@@ -87,12 +87,20 @@ if [ -d "$here/tests" ]; then
   # Replace it whole, so tests removed or renamed upstream do not linger.
   rm -rf "$dest/tests"
   mkdir -p "$dest/tests"
-  for f in "$here"/tests/*.py "$here"/tests/*.sh; do
+  for f in "$here"/tests/*.py "$here"/tests/*.sh "$here"/tests/*.json; do
     [ -f "$f" ] && install -m 0644 "$f" "$dest/tests/$(basename "$f")"
   done
   if compgen -G "$here/tests/golden/*.yaml" >/dev/null; then
     mkdir -p "$dest/tests/golden"
     install -m 0644 "$here"/tests/golden/*.yaml "$dest/tests/golden/"
+  fi
+  if compgen -G "$here/tests/snapshots/*.txt" >/dev/null; then
+    mkdir -p "$dest/tests/snapshots"
+    install -m 0644 "$here"/tests/snapshots/*.txt "$dest/tests/snapshots/"
+  fi
+  if compgen -G "$here/tests/fixtures/*.py" >/dev/null; then
+    mkdir -p "$dest/tests/fixtures"
+    install -m 0755 "$here"/tests/fixtures/*.py "$dest/tests/fixtures/"
   fi
 fi
 ln -sf "$dest/halo" "$HOME/.local/bin/halo"

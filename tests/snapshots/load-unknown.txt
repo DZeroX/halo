@@ -1,0 +1,6 @@
+$ halo load nosuch
+rc=1
+--- stdout
+
+--- stderr
+error: not a known slot: 'nosuch'  (valid: coder fast reason)

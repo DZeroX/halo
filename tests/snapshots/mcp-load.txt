@@ -1,0 +1,11 @@
+mcp load_slot {"slot":"coder"} --allow-mutations
+rc=0
+isError=false
+--- result
+[
+  "Loading coder (qwen3.6-35b)",
+  "coder is loaded"
+]
+--- router
+GET /running
+GET /upstream/qwen3.6-35b/health

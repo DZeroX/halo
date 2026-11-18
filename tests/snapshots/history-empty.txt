@@ -1,0 +1,5 @@
+$ halo history
+rc=0
+--- stdout
+  nothing recorded yet. Start recording with: halo monitor enable
+--- stderr

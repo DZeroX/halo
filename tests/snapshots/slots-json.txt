@@ -1,0 +1,35 @@
+$ halo --json slots
+rc=0
+--- stdout
+{
+  "slots": [
+    {
+      "name": "coder",
+      "purpose": "where real coding work goes; thinks first",
+      "group": "heavy",
+      "kind": "chat",
+      "profile": "coding",
+      "selected": "qwen3.6-35b",
+      "user": false
+    },
+    {
+      "name": "fast",
+      "purpose": "low-latency edits, tool loops, agent turns; answers without thinking",
+      "group": "fast",
+      "kind": "chat",
+      "profile": "instruct",
+      "selected": "qwen3.6-35b",
+      "user": false
+    },
+    {
+      "name": "reason",
+      "purpose": "harder problems; thinks at length",
+      "group": "heavy",
+      "kind": "chat",
+      "profile": "thinking",
+      "selected": "qwen3.6-35b",
+      "user": false
+    }
+  ]
+}
+--- stderr

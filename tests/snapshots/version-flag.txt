@@ -1,0 +1,5 @@
+$ halo --version
+rc=0
+--- stdout
+halo 2.0
+--- stderr

@@ -1,0 +1,9 @@
+$ halo unload
+rc=0
+--- stdout
+  [ ok ] unloaded every model
+--- stderr
+
+--- router
+GET /running
+GET /unload

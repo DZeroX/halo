@@ -1,0 +1,6 @@
+$ halo logs abc
+rc=2
+--- stdout
+
+--- stderr
+error: usage: halo logs [n] [--no-follow] [--since TIME]

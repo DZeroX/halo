@@ -1,0 +1,12 @@
+$ halo profile diff one
+rc=0
+--- stdout
+--- current/slots.conf
++++ one/slots.conf
+@@ -1,4 +1,3 @@
+-# Written by 'halo models select'. Edit by hand if you prefer.
+ SLOT_coder="qwen3.6-35b"
+-SLOT_fast="none-fast"
++SLOT_fast="qwen3.6-35b"
+ SLOT_reason="qwen3.6-35b"
+--- stderr

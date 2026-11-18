@@ -1,0 +1,19 @@
+$ halo models info acme/Widget-7B-GGUF
+rc=0
+--- stdout
+REPO       acme/Widget-7B-GGUF
+PARAMS     7.0B
+ARCH       qwen3
+CONTEXT    262144
+LICENSE    apache-2.0
+DOWNLOADS  12345
+MODIFIED   2026-11-01
+GATED      no
+  Q8_0           8.5G     fits 67 GiB
+  UD-Q5_K_XL     5.5G     fits 67 GiB
+  Q4_K_M         4.5G     fits 67 GiB
+--- stderr
+
+--- hub
+/api/models/acme/Widget-7B-GGUF
+/api/models/acme/Widget-7B-GGUF/tree/main?recursive=true

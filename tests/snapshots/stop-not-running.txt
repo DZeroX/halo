@@ -1,0 +1,8 @@
+$ halo stop
+rc=0
+--- stdout
+  not running
+--- stderr
+
+--- calls
+systemctl --user is-active --quiet halo-swap.service

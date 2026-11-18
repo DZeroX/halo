@@ -1,0 +1,34 @@
+$ halo --json bench history coder
+rc=0
+--- stdout
+{
+  "runs": [
+    {
+      "ts": 1763460000,
+      "kind": "bench",
+      "slot": "coder",
+      "model": "qwen3.6-35b",
+      "quant": "UD-Q5_K_XL",
+      "llama_cpp": "abc1234",
+      "n_prompt": 512,
+      "n_gen": 0,
+      "n_depth": 0,
+      "avg_ts": 812.5,
+      "stddev_ts": 3.1
+    },
+    {
+      "ts": 1763460000,
+      "kind": "bench",
+      "slot": "coder",
+      "model": "qwen3.6-35b",
+      "quant": "UD-Q5_K_XL",
+      "llama_cpp": "abc1234",
+      "n_prompt": 0,
+      "n_gen": 128,
+      "n_depth": 0,
+      "avg_ts": 71.2,
+      "stddev_ts": 0.4
+    }
+  ]
+}
+--- stderr

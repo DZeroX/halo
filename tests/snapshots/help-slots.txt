@@ -1,0 +1,20 @@
+$ halo help slots
+rc=0
+--- stdout
+halo slots [list]
+halo slots add <name> [--kind chat|embedding|rerank|stt|image] [--group heavy|fast|aux] [--purpose TEXT]
+halo slots rm <name>
+
+Add your own API model names. Embedding, rerank, speech-to-text and image
+slots go in the 'aux' group, which stays loaded beside your chat models.
+Speech needs whisper.cpp (halo setup --whisper-only), images need
+stable-diffusion.cpp (halo setup --sd-only). The catalog has models for each
+kind (nomic-embed-1.5, qwen3-embedding-0.6b, bge-reranker-v2-m3, whisper-*,
+sd-turbo, sdxl-turbo).
+
+Examples
+  halo slots add embed --kind embedding
+  halo models select embed nomic-embed-1.5 && halo models pull embed
+  halo slots add ears --kind stt && halo models select ears whisper-large-v3-turbo
+  halo slots add paint --kind image && halo models select paint sdxl-turbo
+--- stderr

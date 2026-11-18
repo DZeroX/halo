@@ -1,0 +1,6 @@
+$ halo start
+rc=1
+--- stdout
+
+--- stderr
+error: no config. Run: halo setup

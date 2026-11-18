@@ -1,0 +1,10 @@
+mcp stop_router {} --allow-mutations
+rc=0
+isError=false
+--- result
+[
+  "stopped"
+]
+--- calls
+systemctl --user is-active --quiet halo-swap.service
+systemctl --user stop halo-swap.service

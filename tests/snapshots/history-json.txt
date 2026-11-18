@@ -1,0 +1,5 @@
+$ halo --json history --since 600 --points 10
+rc=0
+--- stdout
+{"columns": ["ts", "gpu_busy", "gtt_used", "gpu_power", "gpu_temp", "sclk", "cpu_temp", "fan_rpm", "battery_pct", "battery_w", "ac", "mem_avail", "requests", "tokens_in", "tokens_out"], "rows": [], "recording": false}
+--- stderr

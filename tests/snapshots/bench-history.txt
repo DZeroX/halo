@@ -1,0 +1,8 @@
+$ halo bench history
+rc=0
+--- stdout
+  DATE             KIND      SLOT    MODEL                QUANT        KV    TEST      DEPTH   T/S
+  DATE bench     coder   qwen3.6-35b          UD-Q5_K_XL   f16   pp512     0       812.5
+  DATE bench     coder   qwen3.6-35b          UD-Q5_K_XL   f16   tg128     0       71.2
+  DATE bench-ctx fast    qwen3.6-35b          UD-Q5_K_XL   f16   tg64      65536   33
+--- stderr

@@ -1,0 +1,7 @@
+$ halo setup --whisper-only
+rc=0
+--- stdout
+==> Building whisper.cpp with the Vulkan backend (for speech-to-text slots)
+  [ ok ] whisper-server installed into SB/data/halo/bin
+--- stderr
+Cloning into 'SB/data/halo/whisper.cpp'...

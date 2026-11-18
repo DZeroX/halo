@@ -1,0 +1,16 @@
+$ halo help help
+rc=0
+--- stdout
+halo help [command]
+
+With no argument, prints a one-screen overview of every command. With a
+command name, prints detailed help for it: synopsis, examples, and the
+gotchas specific to that command.
+
+Examples
+  halo help
+  halo help bench-ctx
+  halo help models clean         # subcommands take two words
+  halo bench-ctx --help          # equivalent
+  halo help uninstall            # the uninstaller has a topic too
+--- stderr

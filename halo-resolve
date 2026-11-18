@@ -70,7 +70,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-HF_API = "https://huggingface.co/api"
+# HF_ENDPOINT is the Hub's own variable (huggingface_hub and `hf` honour it
+# too), for a mirror or a local test server.
+HF_BASE = (os.environ.get("HF_ENDPOINT") or "https://huggingface.co").rstrip("/")
+HF_API = HF_BASE + "/api"
 # halo passes HALO_VERSION so the version is defined in exactly one place.
 # The fallback only applies when this script is run directly.
 USER_AGENT = "halo/%s (+local Strix Halo model manager)" % os.environ.get(
@@ -606,7 +609,7 @@ def cmd_readme(argv):
     text = None
     for branch in ("main", "master"):
         try:
-            text = fetch_text("https://huggingface.co/%s/raw/%s/README.md" % (repo, branch))
+            text = fetch_text("%s/%s/raw/%s/README.md" % (HF_BASE, repo, branch))
             break
         except HubError as exc:
             if "no model card" in str(exc) and branch == "main":

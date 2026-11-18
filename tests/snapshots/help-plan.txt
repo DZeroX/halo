@@ -1,0 +1,11 @@
+$ halo help plan
+rc=0
+--- stdout
+halo plan [--ctx N]
+
+Whether the selected models fit in GPU memory together: weights, plus a KV
+cache estimated from each GGUF header at the context it is served with (hybrid
+models keep a cache on only some layers), plus a compute buffer allowance.
+Heavy models swap with each other, so the worst case is one heavy, one fast
+and every aux model at once. --ctx tries another context size.
+--- stderr

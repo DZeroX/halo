@@ -1,0 +1,9 @@
+$ halo --json logs --no-follow
+rc=0
+--- stdout
+{"ts":1763460000,"prio":6,"msg":"llama-swap listening"}
+{"ts":1763460001.5,"prio":3,"msg":"hi"}
+--- stderr
+
+--- calls
+journalctl --user -u halo-swap.service -n 50 --no-pager -o json

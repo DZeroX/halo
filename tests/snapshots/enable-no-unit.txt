@@ -1,0 +1,6 @@
+$ halo enable
+rc=1
+--- stdout
+
+--- stderr
+error: service not installed. Run: halo setup

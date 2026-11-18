@@ -1,0 +1,28 @@
+$ halo help tune
+rc=0
+--- stdout
+halo tune
+
+Prints optional system-level tuning. Applies nothing. Read it, take what
+you want, run those commands yourself.
+
+Covers:
+  1. Raising GPU-addressable memory (GTT). The largest single effect. Shows
+     both the kernel-cmdline route and the modprobe.d route, and explains why
+     the second needs an initramfs rebuild.
+  2. BIOS: set the UMA frame buffer to 512 MB.
+  3. Shrinking CachyOS's ZRAM so it stops competing with model loads.
+  4. Setting the tuned profile to accelerator-performance.
+  5. Whether amdvlk is installed and shadowing RADV.
+
+Every item includes its rollback.
+
+Examples
+  halo tune
+  halo tune | less           # it is long
+  halo tune --json           # the same items as data, with copyable commands
+
+Notes
+  On a 128 GB machine, untuned GTT is about 62 GiB; tuned it is 112 GiB.
+  That is the difference between one large model and two resident at once.
+--- stderr

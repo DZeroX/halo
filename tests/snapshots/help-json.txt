@@ -1,0 +1,21 @@
+$ halo help json
+rc=0
+--- stdout
+--json, --yes, --quiet  (accepted by every command, anywhere)
+
+  --json    Read commands print exactly one JSON document. Commands that
+            change things print JSON Lines events as they go, such as
+            {"ev":"ok","msg":"..."} or {"ev":"progress","done":N,"total":N}, and
+            end with {"ev":"done","rc":N}. Errors are {"ev":"error",...}.
+  --yes     answer yes to confirmations
+  --quiet   leave out the dimmed notes
+
+Exit codes
+  0 ok   1 error   2 usage   3 needs --yes   75 another halo command holds
+  the lock (halo state --json says which, and since when). Set
+  HALO_LOCK_WAIT=<seconds> to wait for the lock instead of failing at once.
+
+Examples
+  halo models list --json | jq '.slots[] | {slot, selected, status}'
+  halo models pull coder --json | jq -c 'select(.ev == "progress")'
+--- stderr

@@ -1,0 +1,8 @@
+$ halo disable
+rc=0
+--- stdout
+  already disabled
+--- stderr
+
+--- calls
+systemctl --user is-enabled --quiet halo-swap.service

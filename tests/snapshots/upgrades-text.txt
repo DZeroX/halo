@@ -1,0 +1,20 @@
+$ halo models upgrades
+rc=0
+--- stdout
+==> Checking for newer releases and what fits 67 GiB
+
+  Your slots
+  [ ok ] coder (widget-7b): fits at Q8_0 8.5G
+  [warn] fast (qwen3.6-35b): could not reach the Hub
+  [warn] reason (qwen3.6-35b): could not reach the Hub
+
+  Newer repos in families you already use
+  Searching 2 model families (pass terms to widen).
+  [ ok ] nothing new found
+--- stderr
+
+--- hub
+/api/models/acme/Widget-7B-GGUF
+/api/models/acme/Widget-7B-GGUF/tree/main?recursive=true
+/api/models?search=Qwen3.6-35B&filter=gguf&sort=downloads&direction=-1&limit=20
+/api/models/unsloth/Qwen3.6-35B-A3B-MTP-GGUF

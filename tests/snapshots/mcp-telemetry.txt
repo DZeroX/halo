@@ -1,0 +1,39 @@
+mcp telemetry {} 
+rc=0
+isError=false
+--- result
+{
+  "cpu": {
+    "temp_c": 61.25
+  },
+  "fans": [],
+  "gpu": {
+    "busy_pct": 42,
+    "device": "/sys/class/drm/card1/device",
+    "gtt_total": 120259084288,
+    "gtt_used": 32212254720,
+    "power_w": 87.5,
+    "sclk_mhz": 2900.0,
+    "temp_c": 74.0,
+    "vram_total": 2,
+    "vram_used": 1
+  },
+  "load": [
+    1.5,
+    1.25,
+    1.0
+  ],
+  "mem": {
+    "available": 67108864000,
+    "swap_used": 0,
+    "total": 134217728000
+  },
+  "platform_profile": "performance",
+  "power": {
+    "ac_online": true,
+    "battery_pct": 80,
+    "battery_status": "Charging",
+    "battery_w": null
+  },
+  "ts":TS
+}

@@ -1,0 +1,17 @@
+$ halo help profile
+rc=0
+--- stdout
+halo profile [list] | save <name> [--note TEXT] | show <name> | load <name>
+halo profile rm <name> | export <name> <file.tar.gz> | import <file> [name]
+
+Named snapshots of config.env, slot choices (with speculative decoding),
+your catalog additions and resolved quants. 'load' shows the difference,
+asks, and saves the current setup as an autosave profile first. The guard can
+switch profiles with the power source: HALO_PROFILE_ON_AC and
+HALO_PROFILE_ON_BATTERY (needs 'halo monitor enable').
+
+Examples
+  halo profile save docked --note "256K context, big coder"
+  halo profile load battery
+  halo config --set HALO_PROFILE_ON_BATTERY=battery --set HALO_PROFILE_ON_AC=docked
+--- stderr

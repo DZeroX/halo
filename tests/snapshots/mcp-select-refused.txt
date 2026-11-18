@@ -1,0 +1,12 @@
+mcp select_model {"slot":"fast","model":"none-fast"} 
+rc=0
+isError=false
+--- result
+{
+  "error": {
+    "code": -32602,
+    "message": "unknown tool: select_model"
+  },
+  "id": 1,
+  "jsonrpc": "2.0"
+}

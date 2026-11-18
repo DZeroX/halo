@@ -1,0 +1,9 @@
+$ halo restart
+rc=0
+--- stdout
+  [ ok ] restarted
+--- stderr
+
+--- calls
+systemctl --user daemon-reload
+systemctl --user restart halo-swap.service

@@ -1,0 +1,10 @@
+mcp router_logs {"lines":5} 
+rc=0
+isError=false
+--- result
+[
+  "llama-swap listening",
+  "hi"
+]
+--- calls
+journalctl --user -u halo-swap.service -n 5 --no-pager -o json

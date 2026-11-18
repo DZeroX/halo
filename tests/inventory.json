@@ -1,0 +1,593 @@
+{
+ "note": "Every user-facing surface of halo and the tests that cover it. Checked by tests/test_inventory.py: items are read from the code; add evidence here when adding a command, topic, setting or MCP tool.",
+ "features": {
+  "command --help": [
+   "snapshots/help-long.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*\\-\\-help\\b"
+  ],
+  "command --version": [
+   "snapshots/version-flag.txt"
+  ],
+  "command -h": [
+   "snapshots/help-short.txt"
+  ],
+  "command _regen": [
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*_regen\\b"
+  ],
+  "command apikey": [
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*apikey\\b"
+  ],
+  "command ask": [
+   "snapshots/ask-json.txt",
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*ask\\b"
+  ],
+  "command bench": [
+   "snapshots/bench-history-json.txt",
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*bench\\b"
+  ],
+  "command bench-ctx": [
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*bench\\-ctx\\b"
+  ],
+  "command config": [
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*config\\b"
+  ],
+  "command crush-config": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*crush\\-config\\b"
+  ],
+  "command disable": [
+   "snapshots/disable-again.txt"
+  ],
+  "command doctor": [
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*doctor\\b"
+  ],
+  "command enable": [
+   "snapshots/enable-again.txt"
+  ],
+  "command export": [
+   "snapshots/export-env.txt",
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\b"
+  ],
+  "command expose": [
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*expose\\b"
+  ],
+  "command guard": [
+   "snapshots/guard-once.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*guard\\b"
+  ],
+  "command gui": [
+   "snapshots/gui-help.txt",
+   "test_gui_smoke.py: PARITY"
+  ],
+  "command help": [
+   "snapshots/help-add.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*help\\b"
+  ],
+  "command history": [
+   "snapshots/history-bad.txt",
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*history\\b"
+  ],
+  "command load": [
+   "snapshots/load-no-router-file.txt",
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*load\\b"
+  ],
+  "command logs": [
+   "snapshots/help-flag-logs.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*logs\\b"
+  ],
+  "command mcp": [
+   "snapshots/mcp-ask.txt",
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*mcp\\b"
+  ],
+  "command models": [
+   "snapshots/add.txt",
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\b"
+  ],
+  "command monitor": [
+   "snapshots/monitor-disable.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*monitor\\b"
+  ],
+  "command plan": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*plan\\b"
+  ],
+  "command profile": [
+   "snapshots/help-flag-profile.txt",
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*profile\\b"
+  ],
+  "command restart": [
+   "snapshots/restart.txt",
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*restart\\b"
+  ],
+  "command setup": [
+   "snapshots/help-flag-setup.txt",
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*setup\\b"
+  ],
+  "command slots": [
+   "snapshots/slots-json.txt",
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*slots\\b"
+  ],
+  "command start": [
+   "snapshots/start-already.txt"
+  ],
+  "command state": [
+   "test_json.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*state\\b"
+  ],
+  "command status": [
+   "snapshots/status-json.txt",
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*status\\b"
+  ],
+  "command stop": [
+   "snapshots/stop-not-running.txt"
+  ],
+  "command telemetry": [
+   "snapshots/telemetry-text.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*telemetry\\b"
+  ],
+  "command top": [
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*top\\b"
+  ],
+  "command tune": [
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*tune\\b"
+  ],
+  "command unload": [
+   "snapshots/unload-all.txt",
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*unload\\b"
+  ],
+  "command update": [
+   "test_e2e_rollback.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*update\\b"
+  ],
+  "command version": [
+   "snapshots/version.txt",
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*version\\b"
+  ],
+  "export aider": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ aider\\b"
+  ],
+  "export continue": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ continue\\b"
+  ],
+  "export crush": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ crush\\b"
+  ],
+  "export env": [
+   "snapshots/export-env.txt",
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ env\\b"
+  ],
+  "export fish": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ fish\\b"
+  ],
+  "export litellm": [
+   "snapshots/export-litellm.txt"
+  ],
+  "export mcp": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ mcp\\b"
+  ],
+  "export opencode": [
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ opencode\\b"
+  ],
+  "export openwebui": [
+   "snapshots/export-openwebui.txt"
+  ],
+  "help add": [
+   "snapshots/help-add.txt"
+  ],
+  "help apikey": [
+   "snapshots/help-apikey.txt"
+  ],
+  "help ask": [
+   "snapshots/help-ask.txt"
+  ],
+  "help bench": [
+   "snapshots/help-bench.txt"
+  ],
+  "help bench-ctx": [
+   "snapshots/help-bench-ctx.txt"
+  ],
+  "help clean": [
+   "snapshots/help-clean.txt"
+  ],
+  "help config": [
+   "snapshots/help-config.txt"
+  ],
+  "help crush-config": [
+   "snapshots/help-crush-config.txt"
+  ],
+  "help disable": [
+   "snapshots/help-disable.txt"
+  ],
+  "help discover": [
+   "snapshots/help-discover.txt"
+  ],
+  "help disk": [
+   "snapshots/help-disk.txt"
+  ],
+  "help doctor": [
+   "snapshots/help-doctor.txt"
+  ],
+  "help enable": [
+   "snapshots/help-enable.txt"
+  ],
+  "help export": [
+   "snapshots/help-export.txt"
+  ],
+  "help expose": [
+   "snapshots/help-expose.txt"
+  ],
+  "help flags": [
+   "snapshots/help-flags.txt"
+  ],
+  "help forget": [
+   "snapshots/help-forget.txt"
+  ],
+  "help guard": [
+   "snapshots/help-guard.txt"
+  ],
+  "help gui": [
+   "snapshots/help-gui.txt"
+  ],
+  "help help": [
+   "snapshots/help-help.txt"
+  ],
+  "help history": [
+   "snapshots/help-history.txt"
+  ],
+  "help info": [
+   "snapshots/help-info.txt"
+  ],
+  "help json": [
+   "snapshots/help-json.txt"
+  ],
+  "help list": [
+   "snapshots/help-list.txt"
+  ],
+  "help load": [
+   "snapshots/help-load.txt"
+  ],
+  "help logs": [
+   "snapshots/help-logs.txt"
+  ],
+  "help mcp": [
+   "snapshots/help-mcp.txt"
+  ],
+  "help models": [
+   "snapshots/help-models.txt"
+  ],
+  "help models-add": [
+   "snapshots/help-models-add.txt"
+  ],
+  "help models-clean": [
+   "snapshots/help-models-clean.txt"
+  ],
+  "help models-discover": [
+   "snapshots/help-models-discover.txt"
+  ],
+  "help models-disk": [
+   "snapshots/help-models-disk.txt"
+  ],
+  "help models-flags": [
+   "snapshots/help-models-flags.txt"
+  ],
+  "help models-forget": [
+   "snapshots/help-models-forget.txt"
+  ],
+  "help models-info": [
+   "snapshots/help-models-info.txt"
+  ],
+  "help models-list": [
+   "snapshots/help-models-list.txt"
+  ],
+  "help models-options": [
+   "snapshots/help-models-options.txt"
+  ],
+  "help models-pull": [
+   "snapshots/help-models-pull.txt"
+  ],
+  "help models-quants": [
+   "snapshots/help-models-quants.txt"
+  ],
+  "help models-readme": [
+   "snapshots/help-models-readme.txt"
+  ],
+  "help models-refresh": [
+   "snapshots/help-models-refresh.txt"
+  ],
+  "help models-rm": [
+   "snapshots/help-models-rm.txt"
+  ],
+  "help models-search": [
+   "snapshots/help-models-search.txt"
+  ],
+  "help models-select": [
+   "snapshots/help-models-select.txt"
+  ],
+  "help models-spec": [
+   "snapshots/help-models-spec.txt"
+  ],
+  "help models-upgrades": [
+   "snapshots/help-models-upgrades.txt"
+  ],
+  "help monitor": [
+   "snapshots/help-monitor.txt"
+  ],
+  "help options": [
+   "snapshots/help-options.txt"
+  ],
+  "help plan": [
+   "snapshots/help-plan.txt"
+  ],
+  "help profile": [
+   "snapshots/help-profile.txt"
+  ],
+  "help pull": [
+   "snapshots/help-pull.txt"
+  ],
+  "help quants": [
+   "snapshots/help-quants.txt"
+  ],
+  "help readme": [
+   "snapshots/help-readme.txt"
+  ],
+  "help refresh": [
+   "snapshots/help-refresh.txt"
+  ],
+  "help restart": [
+   "snapshots/help-restart.txt"
+  ],
+  "help rm": [
+   "snapshots/help-rm.txt"
+  ],
+  "help search": [
+   "snapshots/help-search.txt"
+  ],
+  "help select": [
+   "snapshots/help-select.txt"
+  ],
+  "help setup": [
+   "snapshots/help-setup.txt"
+  ],
+  "help slots": [
+   "snapshots/help-slots.txt"
+  ],
+  "help spec": [
+   "snapshots/help-spec.txt"
+  ],
+  "help start": [
+   "snapshots/help-start.txt"
+  ],
+  "help state": [
+   "snapshots/help-state.txt"
+  ],
+  "help status": [
+   "snapshots/help-status.txt"
+  ],
+  "help stop": [
+   "snapshots/help-stop.txt"
+  ],
+  "help telemetry": [
+   "snapshots/help-telemetry.txt"
+  ],
+  "help top": [
+   "snapshots/help-top.txt"
+  ],
+  "help tune": [
+   "snapshots/help-tune.txt"
+  ],
+  "help uninstall": [
+   "snapshots/help-uninstall.txt"
+  ],
+  "help unload": [
+   "snapshots/help-unload.txt"
+  ],
+  "help update": [
+   "snapshots/help-update.txt"
+  ],
+  "help upgrades": [
+   "snapshots/help-upgrades.txt"
+  ],
+  "help version": [
+   "snapshots/help-version.txt"
+  ],
+  "mcp ask_slot": [
+   "snapshots/mcp-ask.txt",
+   "test_commands.sh: \\bask_slot\\b"
+  ],
+  "mcp bench_history": [
+   "snapshots/mcp-bench-history.txt",
+   "test_commands.sh: \\bbench_history\\b"
+  ],
+  "mcp catalog": [
+   "snapshots/mcp-catalog-fast.txt",
+   "test_catalog.py: \\bcatalog\\b"
+  ],
+  "mcp halo_status": [
+   "snapshots/mcp-status.txt",
+   "test_commands.sh: \\bhalo_status\\b"
+  ],
+  "mcp list_slots": [
+   "snapshots/mcp-list-slots.txt",
+   "test_commands.sh: \\blist_slots\\b"
+  ],
+  "mcp load_slot": [
+   "snapshots/mcp-load.txt",
+   "test_commands.sh: \\bload_slot\\b"
+  ],
+  "mcp memory_plan": [
+   "snapshots/mcp-plan.txt",
+   "test_commands.sh: \\bmemory_plan\\b"
+  ],
+  "mcp router_logs": [
+   "snapshots/mcp-logs.txt",
+   "test_commands.sh: \\brouter_logs\\b"
+  ],
+  "mcp select_model": [
+   "snapshots/mcp-select-refused.txt",
+   "snapshots/mcp-select.txt",
+   "test_commands.sh: \\bselect_model\\b"
+  ],
+  "mcp start_router": [
+   "snapshots/mcp-start.txt",
+   "test_commands.sh: \\bstart_router\\b"
+  ],
+  "mcp stop_router": [
+   "snapshots/mcp-stop.txt",
+   "test_commands.sh: \\bstop_router\\b"
+  ],
+  "mcp telemetry": [
+   "snapshots/mcp-telemetry.txt",
+   "test_commands.sh: \\btelemetry\\b"
+  ],
+  "mcp unload": [
+   "snapshots/mcp-unload.txt",
+   "test_commands.sh: \\bunload\\b"
+  ],
+  "models add": [
+   "snapshots/add.txt",
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ add\\b"
+  ],
+  "models clean": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ clean\\b"
+  ],
+  "models discover": [
+   "snapshots/discover.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ discover\\b"
+  ],
+  "models disk": [
+   "test_json.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ disk\\b"
+  ],
+  "models flags": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ flags\\b"
+  ],
+  "models forget": [
+   "snapshots/forget.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ forget\\b"
+  ],
+  "models info": [
+   "snapshots/info-missing.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ info\\b"
+  ],
+  "models list": [
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ list\\b"
+  ],
+  "models options": [
+   "test_config.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ options\\b"
+  ],
+  "models pull": [
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ pull\\b"
+  ],
+  "models quants": [
+   "snapshots/quants-repo-text.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ quants\\b"
+  ],
+  "models readme": [
+   "snapshots/readme.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ readme\\b"
+  ],
+  "models refresh": [
+   "test_config.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ refresh\\b"
+  ],
+  "models rm": [
+   "test_config.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ rm\\b"
+  ],
+  "models search": [
+   "snapshots/search-detail-1.txt",
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ search\\b"
+  ],
+  "models select": [
+   "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ select\\b"
+  ],
+  "models spec": [
+   "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ spec\\b"
+  ],
+  "models upgrades": [
+   "snapshots/upgrades-text.txt",
+   "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ upgrades\\b"
+  ],
+  "setting HALO_CACHE_RAM": [
+   "test_config.sh: HALO_CACHE_RAM"
+  ],
+  "setting HALO_CTX_FAST": [
+   "test_config.sh: HALO_CTX_FAST"
+  ],
+  "setting HALO_CTX_HEAVY": [
+   "test_config.sh: HALO_CTX_HEAVY"
+  ],
+  "setting HALO_CTX_SIZES": [
+   "test_features.sh: HALO_CTX_SIZES"
+  ],
+  "setting HALO_GTT_GIB": [
+   "lib.sh: HALO_GTT_GIB"
+  ],
+  "setting HALO_GUARD_BATTERY_PCT": [
+   "test_metrics.py: HALO_GUARD_BATTERY_PCT"
+  ],
+  "setting HALO_GUARD_ON_BATTERY": [
+   "test_json.sh: HALO_GUARD_ON_BATTERY"
+  ],
+  "setting HALO_GUARD_SUSTAIN_S": [
+   "test_e2e.sh: HALO_GUARD_SUSTAIN_S"
+  ],
+  "setting HALO_GUARD_TEMP_C": [
+   "test_e2e.sh: HALO_GUARD_TEMP_C"
+  ],
+  "setting HALO_IDLE_TTL": [
+   "test_e2e.sh: HALO_IDLE_TTL"
+  ],
+  "setting HALO_LISTEN": [
+   "test_features.sh: HALO_LISTEN"
+  ],
+  "setting HALO_MEASURED_PP": [
+   "test_commands.sh: HALO_MEASURED_PP",
+   "test_commands.sh: HALO_MEASURED_PP is stored"
+  ],
+  "setting HALO_MEMORY_MAX": [
+   "test_commands.sh: HALO_MEMORY_MAX",
+   "test_commands.sh: HALO_MEMORY_MAX sets the unit"
+  ],
+  "setting HALO_METRICS": [
+   "test_features.sh: HALO_METRICS"
+  ],
+  "setting HALO_MTP": [
+   "test_config.sh: HALO_MTP"
+  ],
+  "setting HALO_NO_MMAP": [
+   "test_commands.sh: HALO_NO_MMAP",
+   "test_commands.sh: HALO_NO_MMAP=1 adds --no-mmap"
+  ],
+  "setting HALO_PORT": [
+   "lib.sh: HALO_PORT"
+  ],
+  "setting HALO_PROFILE_ON_AC": [
+   "test_metrics.py: HALO_PROFILE_ON_AC"
+  ],
+  "setting HALO_PROFILE_ON_BATTERY": [
+   "test_metrics.py: HALO_PROFILE_ON_BATTERY"
+  ],
+  "setting HALO_QUANT_<slot>": [
+   "test_config.sh: HALO_QUANT_"
+  ],
+  "setting HALO_QUANT_BUDGET_GIB": [
+   "test_features.sh: HALO_QUANT_BUDGET_GIB"
+  ],
+  "setting HALO_QUANT_CEILING": [
+   "test_json.sh: HALO_QUANT_CEILING"
+  ],
+  "setting HALO_SEARCH_DETAIL": [
+   "snapshots/search-detail-1.txt",
+   "test_commands.sh: HALO_SEARCH_DETAIL"
+  ],
+  "setting HALO_SLOT_PARAMS": [
+   "test_config.sh: HALO_SLOT_PARAMS"
+  ],
+  "setting HALO_THINK_<slot>": [
+   "test_features.sh: HALO_THINK_"
+  ],
+  "setting HALO_THREADS": [
+   "lib.sh: HALO_THREADS"
+  ],
+  "setting HALO_UBATCH": [
+   "test_config.sh: HALO_UBATCH"
+  ],
+  "setting HALO_UPSTREAM_PORT": [
+   "test_e2e.sh: HALO_UPSTREAM_PORT"
+  ]
+ }
+}

@@ -1,0 +1,53 @@
+mcp halo_status {} 
+rc=0
+isError=false
+--- result
+{
+  "busy": {
+    "held": false
+  },
+  "gtt_gib": 112,
+  "loaded": [
+    "qwen3.6-35b"
+  ],
+  "router": {
+    "active": false,
+    "auth": false,
+    "enabled": false,
+    "failed": false,
+    "installed": false,
+    "listen": "127.0.0.1",
+    "listening": true,
+    "port": PORT,
+    "url": "http://127.0.0.1:PORT/v1"
+  },
+  "slots": [
+    {
+      "kind": "chat",
+      "quant": "UD-Q5_K_XL",
+      "selected": "qwen3.6-35b",
+      "slot": "coder",
+      "status": "downloaded"
+    },
+    {
+      "kind": "chat",
+      "quant": "UD-Q5_K_XL",
+      "selected": "qwen3.6-35b",
+      "slot": "fast",
+      "status": "downloaded"
+    },
+    {
+      "kind": "chat",
+      "quant": "UD-Q5_K_XL",
+      "selected": "qwen3.6-35b",
+      "slot": "reason",
+      "status": "downloaded"
+    }
+  ]
+}
+--- calls
+systemctl --user is-active --quiet halo-swap.service
+systemctl --user is-enabled --quiet halo-swap.service
+systemctl --user is-failed --quiet halo-swap.service
+--- router
+GET /running

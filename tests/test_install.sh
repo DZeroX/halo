@@ -44,6 +44,32 @@ expect "backup holds the old catalog" "$(cat "$bak")" "$old"
 expect "your additions untouched" "$(cat "$sb/cfg/halo/models.user.json")" "$user_before"
 check "says what it did" grep -q "Catalog updated: .*previous saved as models.json.*.bak" <<<"$out"
 
+echo "Uninstall"
+# A sudo that refuses and records: nothing here may ever reach for it.
+mkdir -p "$sb/nosudo"
+printf '#!/bin/sh\necho "sudo $*" >>"%s/sudo.log"\nexit 1\n' "$sb" >"$sb/nosudo/sudo"
+chmod +x "$sb/nosudo/sudo"
+unin() {
+  env -i PATH="$sb/nosudo:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+    bash "$sb/data/halo/uninstall.sh" "$@" 2>&1
+}
+mkdir -p "$sb/data/halo/models/coder" "$sb/cfg/halo"
+echo w >"$sb/data/halo/models/coder/w.gguf"
+echo 'HALO_PORT=8080' >"$sb/cfg/halo/config.env"
+out=$(unin --dry-run </dev/null)
+check "dry run removes nothing" test -x "$sb/data/halo/halo"
+check "dry run keeps the models" test -f "$sb/data/halo/models/coder/w.gguf"
+check "dry run says so" grep -q "dry run" <<<"$out"
+out=$(yes y | unin --keep-models)
+check "keep-models keeps the weights" test -f "$sb/data/halo/models/coder/w.gguf"
+check "but removes the program" test ! -e "$sb/data/halo/halo"
+check "and the launcher" test ! -e "$sb/home/.local/bin/halo"
+check "and the config" test ! -e "$sb/cfg/halo/config.env"
+inst >/dev/null
+out=$(yes y | unin)
+check "a full uninstall removes the data dir" test ! -e "$sb/data/halo"
+check "sudo was never called" test ! -e "$sb/sudo.log"
+
 echo
 echo "passed=$pass failed=$fail"
 [ "$fail" -eq 0 ]

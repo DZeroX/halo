@@ -1,0 +1,25 @@
+$ halo help models-search
+rc=0
+--- stdout
+halo models search <name> [more terms]
+
+Searches Hugging Face for GGUF repos and reports what each one is. On a
+terminal it then offers to add a result to a slot; otherwise use
+'halo models add'.
+
+For each result: parameter count, architecture, context length, licence, the
+largest quant that fits your budget, download count and last-modified date.
+Repos already in your catalog are marked. Gated repos are flagged.
+
+Examples
+  halo models search devstral
+  halo models search qwen3 coder
+  HALO_SEARCH_DETAIL=15 halo models search granite
+  halo models search nomic embed --json     # for scripts; never prompts
+
+Notes
+  Details cost one API call per result, so only the first 8 are enriched.
+  "does not fit your N GiB budget" means no quant in that repo is small
+  enough; raise GTT or lower the context.
+  Set HF_TOKEN (or log in with 'hf auth login') to raise the Hub's rate limit.
+--- stderr

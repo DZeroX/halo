@@ -1,0 +1,19 @@
+$ halo help spec
+rc=0
+--- stdout
+halo models spec [slot [auto|mtp|none|ngram-mod|ngram-cache|ngram-simple|draft:<id>]]
+
+Speculative decoding per slot: a cheap guess at the next tokens that the model
+checks in one pass, for faster decoding with the same output.
+  auto        MTP when the model ships MTP layers (the default)
+  ngram-*     reuse text already in the context; no extra memory, best for
+              code edits that repeat what is already there
+  draft:<id>  a small model from the same family (same tokenizer); 'halo
+              models pull <slot>' downloads it into the slot's draft/ folder
+  none        off
+
+Examples
+  halo models spec
+  halo models spec coder ngram-mod
+  halo models spec coder draft:qwen3-0.6b-draft && halo models pull coder
+--- stderr

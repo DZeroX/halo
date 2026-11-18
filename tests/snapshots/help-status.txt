@@ -1,0 +1,19 @@
+$ halo help status
+rc=0
+--- stdout
+halo status
+
+Service state, your slot assignments, what is loaded right now, and memory.
+
+Examples
+  halo status
+  halo status --json | jq .running
+
+Notes
+  "Loaded right now" queries llama-swap directly and shows which slots each
+  process serves. An empty list with the service running means nothing has
+  been requested yet, or a preload is still in progress.
+  With --json the router is asked even when systemd does not report the
+  service (a llama-swap started by hand); "listening" says whether it
+  answered. 'halo state --json' adds the lock holder, binaries and paths.
+--- stderr

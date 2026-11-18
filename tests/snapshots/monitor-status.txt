@@ -1,0 +1,9 @@
+$ halo monitor status
+rc=0
+--- stdout
+  monitor not running (halo monitor enable)
+  history: SB/data/halo/telemetry.sqlite (0B)
+--- stderr
+
+--- calls
+systemctl --user is-active --quiet halo-monitor.service

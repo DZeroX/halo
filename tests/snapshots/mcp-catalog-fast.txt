@@ -1,0 +1,87 @@
+mcp catalog {"slot":"fast"} 
+rc=0
+isError=false
+--- result
+[
+  {
+    "context": 262144,
+    "id": "qwen3.6-35b",
+    "measured_ts": 59.5,
+    "note": "Best coding score per active parameter here; 51.5 on Terminal-Bench 2.0. Ships MTP layers. Was the default until 2026-11-12; Unsloth's dynamic quant keeps more precision than the abliterated Q5_K.",
+    "params_active": 3,
+    "params_total": 35,
+    "selected_by": [
+      "coder",
+      "fast",
+      "reason"
+    ],
+    "slot": "fast",
+    "swebench": 73.4
+  },
+  {
+    "context": 262144,
+    "id": "qwen3.6-35b-abliterated",
+    "measured_ts": 70.6,
+    "note": "huihui-ai's abliteration of Qwen3.6-35B-A3B (refusals removed; Apache); the default everywhere from 2026-11-12 to 2026-11-17. Same architecture and MTP layer as qwen3.6-35b, so the same profiles and KV cache apply. Its plain Q5_K (25 GB) reads fewer bytes per token than Unsloth's UD-Q5_K_XL, so it decodes faster here: +18% empty, +14% at 64K, +9% at 196K, with the same prompt speed, MTP acceptance, needle result and answers. The repo's patch-unsloth/ files need a script and are not used.",
+    "params_active": 3,
+    "params_total": 35,
+    "selected_by": [],
+    "slot": "fast",
+    "swebench": null
+  },
+  {
+    "context": 262144,
+    "id": "qwen3.6-35b-opus-abliterated",
+    "measured_ts": 70.6,
+    "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the default everywhere since 2026-11-17. Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. Its MTP layer accepts fewer drafts (80-83% at draft 2 vs 84-92%), so MTP decode is about 79 t/s instead of 81; draft 2 beats 1 and 3.",
+    "params_active": 3,
+    "params_total": 35,
+    "selected_by": [],
+    "slot": "fast",
+    "swebench": null
+  },
+  {
+    "context": 262144,
+    "id": "qwen3.6-35b-heretic",
+    "measured_ts": 69.7,
+    "note": "llmfan46's Heretic build of Qwen3.6-35B-A3B (Apache): the Heretic tool's automatic abliteration, tuned to change the model as little as possible, with the native MTP layer kept. Measured here it behaves like qwen3.6-35b-abliterated (same decode speed, 85-87% MTP acceptance at draft 2, correct code, tool calls and 197K needle), but answers slightly slower: coder 22.1 s vs 19.3 s.",
+    "params_active": 3,
+    "params_total": 35,
+    "selected_by": [],
+    "slot": "fast",
+    "swebench": null
+  },
+  {
+    "context": 1048576,
+    "id": "nemotron-3.5-lightning",
+    "measured_ts": null,
+    "note": "Hybrid Mamba-2/MoE: tiny KV cache, 1M context. Ships MTP layers.",
+    "params_active": 3,
+    "params_total": 30,
+    "selected_by": [],
+    "slot": "fast",
+    "swebench": 51.56
+  },
+  {
+    "context": 1048576,
+    "id": "granite-4-small",
+    "measured_ts": null,
+    "note": "IBM hybrid Mamba/MoE. 1M context, permissive licence.",
+    "params_active": 9,
+    "params_total": 32,
+    "selected_by": [],
+    "slot": "fast",
+    "swebench": null
+  },
+  {
+    "context": 0,
+    "id": "none-fast",
+    "measured_ts": null,
+    "note": "Leave this slot empty.",
+    "params_active": 0,
+    "params_total": 0,
+    "selected_by": [],
+    "slot": "fast",
+    "swebench": null
+  }
+]

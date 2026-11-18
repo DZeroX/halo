@@ -1,0 +1,377 @@
+#!/usr/bin/env bash
+# Command-level snapshots: every user-facing command whose output does not
+# depend on this machine, run against stubs, with its exit code, stdout,
+# stderr and the external calls it made compared to tests/snapshots/.
+#
+#   bash tests/test_commands.sh            # compare
+#   UPDATE=1 bash tests/test_commands.sh   # rewrite the snapshots (review the diff)
+#
+# Stubs: systemctl/journalctl/loginctl/ss record their arguments and keep unit
+# state in files; a fake llama-swap router and a fake Hugging Face Hub
+# (HF_ENDPOINT) run on free ports; telemetry reads a fake sysfs. No network,
+# no GPU, nothing outside the sandbox.
+set -uo pipefail
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+fixtures="$here/fixtures"
+snapdir="$here/snapshots"
+mkdir -p "$snapdir"
+
+SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
+
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+port=$(free_port)
+hub_port=$(free_port)
+
+# --- stubs -------------------------------------------------------------------
+stub="$sb/stub"; state="$sb/state"
+mkdir -p "$stub" "$state"
+calls="$state/calls.log"
+cat >"$stub/systemctl" <<'EOF'
+#!/usr/bin/env bash
+st="$(dirname "$0")/../state"
+echo "systemctl $*" >>"$st/calls.log"
+args=(); now=0
+for a in "$@"; do
+  case "$a" in --user|--quiet|-q) ;; --now) now=1 ;; *) args+=("$a") ;; esac
+done
+verb="${args[0]:-}"; units=("${args[@]:1}")
+case "$verb" in
+  is-active)  [ -f "$st/active.${units[0]}" ] ;;
+  is-enabled) [ -f "$st/enabled.${units[0]}" ] ;;
+  start|restart) for u in "${units[@]}"; do touch "$st/active.$u"; done ;;
+  stop) for u in "${units[@]}"; do rm -f "$st/active.$u"; done ;;
+  enable)  for u in "${units[@]}"; do touch "$st/enabled.$u"; [ "$now" = 1 ] && touch "$st/active.$u"; done; true ;;
+  disable) for u in "${units[@]}"; do rm -f "$st/enabled.$u"; [ "$now" = 1 ] && rm -f "$st/active.$u"; done; true ;;
+  daemon-reload|reset-failed) ;;
+  *) exit 1 ;;
+esac
+EOF
+cat >"$stub/journalctl" <<'EOF'
+#!/usr/bin/env bash
+echo "journalctl $*" >>"$(dirname "$0")/../state/calls.log"
+case " $* " in
+  *" -o json "*)
+    printf '%s\n' '{"__REALTIME_TIMESTAMP":"1763460000000000","PRIORITY":"6","MESSAGE":"llama-swap listening"}' \
+      '{"__REALTIME_TIMESTAMP":"1763460001500000","PRIORITY":"3","MESSAGE":[104,105]}' ;;
+  *) printf '%s\n' "Nov 18 10:00:00 host llama-swap[1]: listening" "Nov 18 10:00:01 host llama-swap[1]: ready" ;;
+esac
+EOF
+cat >"$stub/loginctl" <<'EOF'
+#!/usr/bin/env bash
+echo "loginctl $*" >>"$(dirname "$0")/../state/calls.log"
+echo no
+EOF
+printf '#!/bin/sh\nexit 0\n' >"$stub/ss"
+cat >"$stub/notify-send" <<'EOF'
+#!/usr/bin/env bash
+echo "notify-send $*" >>"$(dirname "$0")/../state/calls.log"
+EOF
+# A sudo that refuses and records. halo must never call it, on any path.
+cat >"$stub/sudo" <<'EOF'
+#!/usr/bin/env bash
+echo "sudo $*" >>"$(dirname "$0")/../state/sudo.log"
+exit 1
+EOF
+chmod +x "$stub"/*
+
+# --- fake sysfs ----------------------------------------------------------------
+sysfs="$sb/sysfs"
+put() { mkdir -p "$(dirname "$sysfs$1")"; printf '%s\n' "$2" >"$sysfs$1"; }
+put /sys/class/drm/card1/device/vendor 0x1002
+put /sys/class/drm/card1/device/gpu_busy_percent 42
+put /sys/class/drm/card1/device/mem_info_gtt_used $(( 30 * 1073741824 ))
+put /sys/class/drm/card1/device/mem_info_gtt_total $(( 112 * 1073741824 ))
+put /sys/class/drm/card1/device/mem_info_vram_used 1
+put /sys/class/drm/card1/device/mem_info_vram_total 2
+put /sys/class/hwmon/hwmon1/name k10temp
+put /sys/class/hwmon/hwmon1/temp1_input 61250
+put /sys/class/hwmon/hwmon7/name amdgpu
+put /sys/class/hwmon/hwmon7/power1_input 87500000
+put /sys/class/hwmon/hwmon7/temp1_input 74000
+put /sys/class/hwmon/hwmon7/freq1_input 2900000000
+put /sys/class/power_supply/AC0/type Mains
+put /sys/class/power_supply/AC0/online 1
+put /sys/class/power_supply/BAT0/type Battery
+put /sys/class/power_supply/BAT0/capacity 80
+put /sys/class/power_supply/BAT0/status Charging
+put /sys/firmware/acpi/platform_profile performance
+put /proc/meminfo $'MemTotal:  131072000 kB\nMemAvailable: 65536000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB'
+put /proc/loadavg "1.50 1.25 1.00 2/900 1234"
+
+# --- fake servers --------------------------------------------------------------
+python3 "$fixtures/fake_router.py" 127.0.0.1 "$port" "$state" & router_pid=$!
+python3 "$fixtures/fake_hub.py" "$hub_port" "$state/hub.log" & hub_pid=$!
+trap 'kill $router_pid $hub_pid 2>/dev/null; rm -rf "$sb"' EXIT
+for _ in $(seq 50); do
+  curl -fs "http://127.0.0.1:$port/running" >/dev/null 2>&1 \
+    && curl -fs "http://127.0.0.1:$hub_port/api/models?search=x" >/dev/null 2>&1 && break
+  sleep 0.1
+done
+
+# h <args...>: halo with the stubs first on PATH, the fake Hub and sysfs.
+h() {
+  env -i PATH="$stub:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+      USER=tester HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT="$port" \
+      HF_ENDPOINT="http://127.0.0.1:$hub_port" HALO_SYSFS_ROOT="$sysfs" PYTHONDONTWRITEBYTECODE=1 \
+      ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>"$sb/stderr" </dev/null
+}
+reset_calls() { : >"$calls"; : >"$state/requests.log"; : >"$state/hub.log"; }
+norm() { sed -e "s#$sb#SB#g" -e "s#127\.0\.0\.1:$port#127.0.0.1:PORT#g" -e "s#127\.0\.0\.1:$hub_port#127.0.0.1:HUB#g" \
+             -e "s#:$port\\b#:PORT#g" -e "s#\"port\": $port\\b#\"port\": PORT#g" -e "s#$repo#REPO#g"; }
+
+# snap <name> <args...>: run halo, compare everything it did to the snapshot.
+snap() {
+  local name="$1"; shift
+  reset_calls
+  local out rc
+  out=$(h "$@"); rc=$?
+  local got
+  got=$(
+    printf '$ halo %s\nrc=%s\n--- stdout\n%s\n--- stderr\n%s\n' "$*" "$rc" "$out" "$(cat "$sb/stderr")"
+    [ -s "$calls" ] && printf -- '--- calls\n%s\n' "$(cat "$calls")"
+    [ -s "$state/requests.log" ] && printf -- '--- router\n%s\n' "$(cat "$state/requests.log")"
+    [ -s "$state/hub.log" ] && printf -- '--- hub\n%s\n' "$(sort -u "$state/hub.log")"
+    true
+  )
+  got=$(printf '%s\n' "$got" | norm | ${SNAP_FILTER:-cat})
+  local file="$snapdir/$name.txt"
+  if [ "${UPDATE:-0}" = "1" ] || [ ! -f "$file" ]; then
+    printf '%s\n' "$got" >"$file"
+    echo "  WROTE $name"; pass=$(( pass + 1 ))
+    return
+  fi
+  if diff -u "$file" <(printf '%s\n' "$got") >"$sb/diff"; then
+    echo "  PASS  $name"; pass=$(( pass + 1 ))
+  else
+    echo "  FAIL  $name"; sed 's/^/        /' "$sb/diff"; fail=$(( fail + 1 ))
+  fi
+}
+
+# A sandbox with the shared default and its weights on disk.
+ready() {
+  stage "$SHARED" coder/q.gguf
+  resolve qwen3.6-35b q.gguf
+  rm -f "$state"/active.* "$state"/enabled.* "$state/running.json"
+  h _regen >/dev/null
+}
+
+echo "Service"
+stage "$SHARED"
+snap start-no-config start
+ready
+snap start start
+snap start-already start
+SNAP_FILTER="sed /^==>.Memory/q" snap status-text status
+# The memory figures are this machine's, read live.
+SNAP_FILTER="sed -E s/\"(total|available|swap_total|swap_used)\":.[0-9]+/\"\1\":N/" snap status-json --json status
+snap stop stop
+snap stop-not-running stop
+snap enable-no-unit enable
+snap restart restart
+check "restart wrote the unit" test -f "$sb/cfg/systemd/user/halo-swap.service"
+snap enable enable
+snap enable-again enable
+snap disable disable
+snap disable-again disable
+
+echo "Logs"
+snap logs logs
+snap logs-flags logs 5 --no-follow --since "1 hour ago"
+snap logs-n logs -n 7 --no-follow
+snap logs-json --json logs --no-follow
+snap logs-bad logs abc
+
+echo "Load and unload"
+ready
+snap load-no-router-file load
+printf '[{"model":"qwen3.6-35b","state":"ready"}]' >"$state/running.json"
+snap load load coder
+snap unload-all unload
+snap unload-slot unload coder
+snap load-unknown load nosuch
+
+echo "Ask"
+snap ask ask coder "ping" --system "be terse" --max-tokens 64
+snap ask-json --json ask fast "hello"
+
+echo "Hub"
+ready
+snap search --json models search widget
+snap search-text models search widget
+snap discover --json models discover widget
+snap info --json models info acme/Widget-7B-GGUF
+snap info-text models info acme/Widget-7B-GGUF
+snap readme models readme acme/Widget-7B-GGUF
+snap quants-repo --json models quants acme/Widget-7B-GGUF
+snap quants-repo-text models quants acme/Widget-7B-GGUF
+snap info-missing models info acme/Nope-GGUF
+snap add --json --yes models add coder acme/Widget-7B-GGUF widget-7b
+h models select coder widget-7b >/dev/null
+snap upgrades --json models upgrades
+snap upgrades-text models upgrades
+h models select coder qwen3.6-35b >/dev/null
+snap forget --json --yes models forget widget-7b
+
+echo "Telemetry"
+ready
+SNAP_FILTER="sed -E s/\"ts\":.[0-9.]+/\"ts\":TS/" snap telemetry --json telemetry
+snap telemetry-text telemetry
+snap history-empty history
+snap history-json --json history --since 600 --points 10
+snap history-bad history --since x
+snap guard-once guard --once
+snap monitor-status monitor status
+snap monitor-enable monitor enable
+snap monitor-status-on monitor status
+snap monitor-disable monitor disable
+
+echo "Bench history"
+ready
+mkdir -p "$sb/data/halo"
+printf '%s\n' \
+  '{"ts":1763460000,"kind":"bench","slot":"coder","model":"qwen3.6-35b","quant":"UD-Q5_K_XL","llama_cpp":"abc1234","n_prompt":512,"n_gen":0,"n_depth":0,"avg_ts":812.5,"stddev_ts":3.1}' \
+  '{"ts":1763460000,"kind":"bench","slot":"coder","model":"qwen3.6-35b","quant":"UD-Q5_K_XL","llama_cpp":"abc1234","n_prompt":0,"n_gen":128,"n_depth":0,"avg_ts":71.2,"stddev_ts":0.4}' \
+  '{"ts":1763463600,"kind":"bench-ctx","slot":"fast","model":"qwen3.6-35b","quant":"UD-Q5_K_XL","llama_cpp":"abc1234","n_prompt":0,"n_gen":64,"n_depth":65536,"avg_ts":33.0,"stddev_ts":0}' \
+  >"$sb/data/halo/bench.jsonl"
+SNAP_FILTER="sed -E s/[0-9]{4}-[0-9]{2}-[0-9]{2}.[0-9]{2}:[0-9]{2}/DATE/g" snap bench-history bench history
+snap bench-history-json --json bench history coder
+
+echo "Clients"
+ready
+snap export-litellm export litellm
+snap export-openwebui export openwebui
+snap export-env export env
+snap mcp-print-config mcp --print-config
+snap slots-list slots list
+snap slots-json --json slots
+
+echo "Profiles"
+ready
+h profile save one --note "first" >/dev/null
+h models select fast none-fast >/dev/null
+snap profile-diff profile diff one
+
+echo "Setup (whisper and stable-diffusion only)"
+ready
+mkdir -p "$sb/fakebin"
+cat >"$sb/fakebin/cmake" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "--build" ]; then
+  dir="$2"; t=""; shift 2
+  while [ $# -gt 0 ]; do [ "$1" = --target ] && t="$2"; shift; done
+  mkdir -p "$dir/bin"
+  for b in ${t:-llama-server llama-bench}; do printf '#!/bin/sh\necho %s\n' "$b" >"$dir/bin/$b"; chmod +x "$dir/bin/$b"; done
+fi
+exit 0
+STUB
+printf '#!/bin/sh\nexit 0\n' >"$sb/fakebin/ninja"; printf '#!/bin/sh\nexit 0\n' >"$sb/fakebin/cc"
+chmod +x "$sb/fakebin"/*
+for r in whisper sd; do
+  git init -q -b master "$sb/src-$r" && git -C "$sb/src-$r" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+done
+SNAP_FILTER="grep -v ^systemctl" \
+  HALO_TEST_ENV="HALO_WHISPER_REPO=file://$sb/src-whisper HALO_SD_REPO=file://$sb/src-sd" \
+  PATH="$sb/fakebin:$PATH" snap setup-whisper-only setup --whisper-only
+check "whisper-server installed" test -x "$sb/data/halo/bin/whisper-server"
+PATH="$sb/fakebin:$PATH" HALO_TEST_ENV="HALO_SD_REPO=file://$sb/src-sd" snap setup-sd-only setup --sd-only
+check "sd-server installed" test -x "$sb/data/halo/bin/sd-server"
+snap setup-bad-combo setup --whisper-only --with-hf
+snap setup-unknown setup --frobnicate
+
+echo "Help and version"
+snap version version
+snap help help
+# Every topic name and alias that help_topic answers to.
+topics=$(sed -n '/^help_topic() {/,/^}/p' "$halo" | grep -oE '^  [a-z|-]+\)' | tr -d ' )' | tr '|' '\n' | sort -u)
+for t in $topics; do snap "help-$t" help "$t"; done
+snap help-unknown help nosuchtopic
+for c in setup models bench export profile logs; do snap "help-flag-$c" "$c" --help; done
+
+snap version-flag --version
+snap help-short -h
+snap help-long --help
+
+echo "GUI entry point"
+if /usr/bin/python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
+  snap gui-help gui --help
+else
+  echo "  skip  gui-help (no PyQt6)"
+fi
+
+echo "MCP tools against the router"
+ready
+printf '[{"model":"qwen3.6-35b","state":"ready"}]' >"$state/running.json"
+printf '%s\n' '{"ts":1763460000,"kind":"bench","slot":"coder","model":"qwen3.6-35b","quant":"UD-Q5_K_XL","llama_cpp":"abc1234","n_prompt":0,"n_gen":128,"n_depth":0,"avg_ts":71.2,"stddev_ts":0.4}' \
+  >"$sb/data/halo/bench.jsonl"
+# snap reads stdin from /dev/null; MCP needs the request, so feed it directly.
+mcpsnap() {
+  local name="$1" tool="$2" args="$3"; shift 3
+  reset_calls
+  local req out rc
+  req=$(jq -cn --arg t "$tool" --argjson a "$args" \
+    '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":$t,"arguments":$a}}')
+  out=$(printf '%s\n' "$req" | env -i PATH="$stub:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+      USER=tester HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT="$port" HALO_SYSFS_ROOT="$sysfs" \
+      PYTHONDONTWRITEBYTECODE=1 bash "$halo" mcp "$@" 2>"$sb/stderr"); rc=$?
+  # The tool result is JSON inside a text block: unwrap it so the snapshot
+  # shows what halo returned, not escaped quotes.
+  local body
+  body=$(jq -r '.result.content[0].text // . | if type == "string" then (fromjson? // .) else . end' <<<"$out" 2>/dev/null \
+    | jq -S '.' 2>/dev/null || printf '%s' "$out")
+  local got
+  got=$(printf 'mcp %s %s %s\nrc=%s\nisError=%s\n--- result\n%s\n' "$tool" "$args" "$*" "$rc" \
+        "$(jq -r '.result.isError // false' <<<"$out")" "$body"
+        [ -s "$calls" ] && printf -- '--- calls\n%s\n' "$(cat "$calls")"
+        [ -s "$state/requests.log" ] && printf -- '--- router\n%s\n' "$(cat "$state/requests.log")"
+        true)
+  got=$(printf '%s\n' "$got" | norm | ${SNAP_FILTER:-cat})
+  local file="$snapdir/mcp-$name.txt"
+  if [ "${UPDATE:-0}" = "1" ] || [ ! -f "$file" ]; then
+    printf '%s\n' "$got" >"$file"; echo "  WROTE mcp-$name"; pass=$(( pass + 1 )); return
+  fi
+  if diff -u "$file" <(printf '%s\n' "$got") >"$sb/diff"; then
+    echo "  PASS  mcp-$name"; pass=$(( pass + 1 ))
+  else
+    echo "  FAIL  mcp-$name"; sed 's/^/        /' "$sb/diff"; fail=$(( fail + 1 ))
+  fi
+}
+SNAP_FILTER="sed -E s/\"(total|available|swap_total|swap_used)\":.[0-9]+/\"\1\":N/" mcpsnap status halo_status '{}'
+mcpsnap list-slots list_slots '{}'
+mcpsnap catalog-fast catalog '{"slot":"fast"}'
+mcpsnap ask ask_slot '{"slot":"coder","prompt":"ping","system":"terse","max_tokens":8}'
+SNAP_FILTER="sed -E s/\"ts\":.[0-9.]+/\"ts\":TS/" mcpsnap telemetry telemetry '{}'
+mcpsnap plan memory_plan '{}'
+mcpsnap bench-history bench_history '{"slot":"coder"}'
+mcpsnap logs router_logs '{"lines":5}'
+mcpsnap start start_router '{}' --allow-mutations
+mcpsnap stop stop_router '{}' --allow-mutations
+mcpsnap select select_model '{"slot":"fast","model":"none-fast"}' --allow-mutations
+mcpsnap load load_slot '{"slot":"coder"}' --allow-mutations
+mcpsnap unload unload '{"slot":"all"}' --allow-mutations
+mcpsnap select-refused select_model '{"slot":"fast","model":"none-fast"}'
+
+echo "Settings with no other test"
+ready
+HALO_TEST_ENV="HALO_NO_MMAP=1" h _regen >/dev/null
+check "HALO_NO_MMAP=1 adds --no-mmap" grep -q -- '--no-mmap' "$sb/cfg/halo/llama-swap.yaml"
+h _regen >/dev/null
+check "and it is absent by default" bash -c "! grep -q -- --no-mmap '$sb/cfg/halo/llama-swap.yaml'"
+HALO_TEST_ENV="HALO_MEMORY_MAX=99G" h restart >/dev/null
+check "HALO_MEMORY_MAX sets the unit's MemoryHigh" grep -qx 'MemoryHigh=99G' "$sb/cfg/systemd/user/halo-swap.service"
+h --json config --set HALO_MEASURED_PP=500 >/dev/null
+expect "HALO_MEASURED_PP is stored" "$(h --json config --show | jq -r '.settings[] | select(.key == "HALO_MEASURED_PP") | .value')" "500"
+HALO_TEST_ENV="HALO_SEARCH_DETAIL=1" snap search-detail-1 models search widget
+
+echo "Machine-dependent commands (shape only)"
+ready
+out=$(h --json tune); rc=$?
+expect "tune --json exits 0" "$rc" "0"
+check "tune --json lists items" jq -e '.items | length > 0' <<<"$out"
+out=$(h --json doctor); rc=$?
+check "doctor --json is JSON Lines" bash -c "jq -e . >/dev/null <<<'$(printf '%s' "$out" | tr -d "'")'"
+check "doctor ends its stream" bash -c "tail -n1 <<<'$(printf '%s' "$out" | tr -d "'")' | jq -e '.ev == \"done\"'"
+
+check "no command ever called sudo" test ! -e "$state/sudo.log"
+
+finish

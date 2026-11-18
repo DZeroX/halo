@@ -1,0 +1,10 @@
+$ halo monitor enable
+rc=0
+--- stdout
+  [ ok ] recording telemetry to SB/data/halo/telemetry.sqlite
+  The guard acts only on HALO_GUARD_* settings (halo config --show).
+--- stderr
+
+--- calls
+systemctl --user daemon-reload
+systemctl --user enable --now halo-monitor.service

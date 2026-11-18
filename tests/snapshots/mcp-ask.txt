@@ -1,0 +1,32 @@
+mcp ask_slot {"slot":"coder","prompt":"ping","system":"terse","max_tokens":8} 
+rc=0
+isError=false
+--- result
+{
+  "content": "pong",
+  "finish": "stop",
+  "reasoning": null,
+  "slot": "coder",
+  "timings": null,
+  "usage": {
+    "completion_tokens": 1,
+    "prompt_tokens": 7
+  }
+}
+--- router
+GET /running
+POST /v1/chat/completions {
+  "model": "coder",
+  "max_tokens": 8,
+  "stream": false,
+  "messages": [
+    {
+      "role": "system",
+      "content": "terse"
+    },
+    {
+      "role": "user",
+      "content": "ping"
+    }
+  ]
+}

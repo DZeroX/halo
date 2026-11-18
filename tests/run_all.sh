@@ -15,8 +15,10 @@ run() {
 run bash tests/test_config.sh
 run bash tests/test_json.sh
 run bash tests/test_features.sh
+run bash tests/test_commands.sh
 run python3 tests/test_resolve.py
 run python3 tests/test_catalog.py
+run python3 tests/test_inventory.py
 run bash tests/test_install.sh
 run python3 tests/test_metrics.py
 if /usr/bin/python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then

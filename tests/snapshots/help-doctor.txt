@@ -1,0 +1,27 @@
+$ halo help doctor
+rc=0
+--- stdout
+halo doctor
+
+Read-only report. Changes nothing, useful at any time.
+
+Reports:
+  version and the resolved path of the script you are running
+  GTT available to the GPU, and whether it looks untuned
+  whether amd_iommu=off is on the kernel command line
+  which Vulkan driver is active (you want RADV)
+  the tuned power profile
+  whether llama-server, llama-bench and llama-swap exist
+  catalog validity and how many models it holds
+  which slots have weights downloaded, and their total size
+
+Examples
+  halo doctor
+  halo doctor | grep fail    # just the problems
+  halo doctor --json         # one event per check, for scripts
+
+Notes
+  [fail] on the three binaries before setup is normal.
+  If the version line does not say 2.0, you are running an old copy;
+  check with: type -a halo
+--- stderr

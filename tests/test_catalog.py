@@ -109,10 +109,13 @@ for name, s in cat["slots"].items():
         t(f"slot {name} think_budget is -1, 0 or a token count",
           isinstance(tb, int) and not isinstance(tb, bool) and tb >= -1, str(tb))
 
-# These two must stay out (or inert): golden files and the sampling tests rely on it.
-for gone in ("glm-4.7-flash", "gpt-oss-120b"):
-    m = by_id.get(gone, {})
-    t(f"{gone} carries no mtp or sampling", "mtp" not in m and "sampling" not in m)
+# A slot's default model must carry that slot's sampling profile when it has
+# any profiles at all; otherwise HALO_SLOT_PARAMS silently applies nothing.
+for name, s in cat["slots"].items():
+    dm = by_id.get(s.get("default"), {})
+    if dm.get("sampling"):
+        t(f"slot {name} default has the {s.get('profile')} profile", s.get("profile") in dm["sampling"],
+          ",".join(dm["sampling"]))
 
 print(f"\npassed={p} failed={f}")
 sys.exit(1 if f else 0)

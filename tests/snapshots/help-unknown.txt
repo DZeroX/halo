@@ -1,0 +1,7 @@
+$ halo help nosuchtopic
+rc=1
+--- stdout
+
+--- stderr
+No detailed help for: nosuchtopic
+Try: halo help

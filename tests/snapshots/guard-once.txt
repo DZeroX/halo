@@ -1,0 +1,8 @@
+$ halo guard --once
+rc=0
+--- stdout
+{"acted": []}
+--- stderr
+
+--- router
+GET /running

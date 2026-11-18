@@ -1,0 +1,21 @@
+$ halo help models-clean
+rc=0
+--- stdout
+halo models clean [--dry-run] [--yes]
+
+Deletes weights no longer in use: files left behind when you switch quants,
+and directories that no longer match a slot. Asks first on a terminal;
+scripts pass --yes, and get exit code 3 without it.
+
+Examples
+  halo models clean --dry-run
+  halo models clean
+  halo models clean --yes
+
+Notes
+  'hf download' never removes anything, so switching quants leaves both sets
+  on disk. This is what removes the old one.
+  A slot with no resolved file list is skipped, not guessed at.
+  Draft models in use (halo models spec) are kept.
+  Deletion is confined to the models directory.
+--- stderr

@@ -1,0 +1,9 @@
+$ halo disable
+rc=0
+--- stdout
+  [ ok ] will not start at login
+--- stderr
+
+--- calls
+systemctl --user is-enabled --quiet halo-swap.service
+systemctl --user disable halo-swap.service

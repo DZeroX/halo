@@ -1,0 +1,88 @@
+$ halo --json status
+rc=0
+--- stdout
+{
+  "service": {
+    "installed": false,
+    "active": true,
+    "enabled": false,
+    "failed": false,
+    "port": PORT,
+    "url": "http://127.0.0.1:PORT/v1",
+    "listen": "127.0.0.1",
+    "auth": false,
+    "listening": true
+  },
+  "slots": [
+    {
+      "slot": "coder",
+      "purpose": "where real coding work goes; thinks first",
+      "group": "heavy",
+      "profile": "coding",
+      "kind": "chat",
+      "selected": "qwen3.6-35b",
+      "empty": false,
+      "quant": "UD-Q5_K_XL",
+      "bytes": 1,
+      "status": "downloaded",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "speed_ts": 79,
+      "swap_key": "qwen3.6-35b",
+      "owner": "coder",
+      "server_missing": null
+    },
+    {
+      "slot": "fast",
+      "purpose": "low-latency edits, tool loops, agent turns; answers without thinking",
+      "group": "fast",
+      "profile": "instruct",
+      "kind": "chat",
+      "selected": "qwen3.6-35b",
+      "empty": false,
+      "quant": "UD-Q5_K_XL",
+      "bytes": 1,
+      "status": "downloaded",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "speed_ts": 79,
+      "swap_key": "qwen3.6-35b",
+      "owner": "coder",
+      "server_missing": null
+    },
+    {
+      "slot": "reason",
+      "purpose": "harder problems; thinks at length",
+      "group": "heavy",
+      "profile": "thinking",
+      "kind": "chat",
+      "selected": "qwen3.6-35b",
+      "empty": false,
+      "quant": "UD-Q5_K_XL",
+      "bytes": 1,
+      "status": "downloaded",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "speed_ts": 79,
+      "swap_key": "qwen3.6-35b",
+      "owner": "coder",
+      "server_missing": null
+    }
+  ],
+  "running": {
+    "running": []
+  },
+  "memory": {
+    "total":N,
+    "available":N,
+    "swap_total":N,
+    "swap_used":N
+  },
+  "gtt_gib": 112,
+  "quant_budget_gib": 67
+}
+--- stderr
+
+--- calls
+systemctl --user is-active --quiet halo-swap.service
+systemctl --user is-enabled --quiet halo-swap.service
+systemctl --user is-failed --quiet halo-swap.service
+--- router
+GET /running

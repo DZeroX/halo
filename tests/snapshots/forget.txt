@@ -1,0 +1,7 @@
+$ halo --json --yes models forget widget-7b
+rc=0
+--- stdout
+{"ev":"ok","msg":"removed 'widget-7b' from the catalog"}
+{"ev":"note","msg":"Downloaded weights are untouched; use 'halo models rm <slot>' for those."}
+{"ev":"done","rc":0}
+--- stderr

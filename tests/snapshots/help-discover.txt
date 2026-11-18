@@ -1,0 +1,16 @@
+$ halo help discover
+rc=0
+--- stdout
+halo models discover [terms...]
+
+Raw repo search with no per-repo detail. Faster than 'search' but tells you
+only the repo name, download count and date.
+
+Examples
+  halo models discover
+  halo models discover qwen3-coder
+
+Notes
+  With no terms it searches every family in the catalog.
+  Use 'halo models search' when you want to know what a model actually is.
+--- stderr

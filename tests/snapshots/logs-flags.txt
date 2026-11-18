@@ -1,0 +1,9 @@
+$ halo logs 5 --no-follow --since 1 hour ago
+rc=0
+--- stdout
+Nov 18 10:00:00 host llama-swap[1]: listening
+Nov 18 10:00:01 host llama-swap[1]: ready
+--- stderr
+
+--- calls
+journalctl --user -u halo-swap.service -n 5 --no-pager --since 1 hour ago
