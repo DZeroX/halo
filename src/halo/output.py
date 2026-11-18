@@ -105,3 +105,13 @@ def json_str(s: str) -> str:
     s = s.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
     s = "".join(c for c in s if not (ord(c) < 32 or ord(c) == 127))
     return '"%s"' % s
+
+
+def read_answer() -> str:
+    """An answer typed at a prompt, as bash's `read -r` gave it: blanks at
+    either end dropped, and a last line without a newline (EOF) counts as
+    no answer."""
+    line = sys.stdin.readline()
+    if not line.endswith("\n"):
+        return ""
+    return line.rstrip("\n").strip(" \t")

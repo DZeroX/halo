@@ -11,6 +11,7 @@ from . import files, jsonfmt
 from . import slots as S
 from .context import Halo
 from .lock import with_lock
+from .output import read_answer
 from .swapconfig import write_swap_config
 from .views import OVERRIDE_KEYS
 
@@ -27,7 +28,7 @@ def confirm(h: Halo, question: str) -> bool:
         raise h.out.die("%s -- confirmation needed; re-run with --yes" % question, 3)
     sys.stdout.write("  %s [y/N] " % question)
     sys.stdout.flush()
-    answer = sys.stdin.readline().rstrip("\n")
+    answer = read_answer()
     return re.fullmatch(r"[yY]|[yY][eE][sS]", answer) is not None
 
 

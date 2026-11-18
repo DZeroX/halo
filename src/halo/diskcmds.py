@@ -15,7 +15,7 @@ from . import jsonfmt
 from . import slots as S
 from .context import Halo
 from .modelcmds import apply_slot_choice, confirm, save_slots
-from .output import json_str
+from .output import json_str, read_answer
 from .swapconfig import write_swap_config
 from .views import hf_cli
 
@@ -583,7 +583,7 @@ def select_one_slot(h: Halo, slot: str) -> None:
         return
     sys.stdout.write("  Choose 1-%d [enter keeps %s]: " % (len(choices), sel))
     sys.stdout.flush()
-    choice = sys.stdin.readline().rstrip("\n")
+    choice = read_answer()
     if not choice:
         o.note("keeping %s" % sel)
         return

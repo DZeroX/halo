@@ -17,6 +17,7 @@ from typing import Any
 from . import files, jsonfmt
 from . import slots as S
 from .context import Halo, truthy
+from .output import read_answer
 
 
 def hubcall(h: Halo, argv: list[str], env: dict[str, str] | None = None, merge: bool = False) -> tuple[int, str, str]:
@@ -415,7 +416,7 @@ def models_search(h: Halo, args: list[str]) -> None:
         return
     sys.stdout.write("  Add one to a slot? [number, or enter to skip]: ")
     sys.stdout.flush()
-    choice = sys.stdin.readline().rstrip("\n")
+    choice = read_answer()
     if not choice:
         o.note("nothing added")
         return
@@ -425,7 +426,7 @@ def models_search(h: Halo, args: list[str]) -> None:
     picked = repos[int(choice) - 1]
     sys.stdout.write("  Which slot? [%s]: " % " ".join(h.slots))
     sys.stdout.flush()
-    slot = sys.stdin.readline().rstrip("\n")
+    slot = read_answer()
     if not S.valid_slot(h, slot):
         o.warn("not a known slot: '%s'" % slot)
         return

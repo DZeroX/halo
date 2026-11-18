@@ -11,6 +11,7 @@ import sys
 from . import jsonfmt, router
 from . import slots as S
 from .context import Halo
+from .output import HaloExit
 from .swapconfig import write_swap_config
 
 
@@ -106,7 +107,9 @@ def cmd_start(h: Halo, args: list[str]) -> None:
 def cmd_stop(h: Halo, args: list[str]) -> None:
     o = h.out
     if is_active(h):
-        systemctl("stop", h.service, quiet=False)
+        rc = systemctl("stop", h.service, quiet=False)
+        if rc != 0:
+            raise HaloExit(rc)  # systemctl said why
         o.ok("stopped")
     else:
         o.note("not running")
@@ -130,7 +133,9 @@ def cmd_enable(h: Halo, args: list[str]) -> None:
     if systemctl("is-enabled", "--quiet", h.service) == 0:
         o.ok("already enabled (starts at login)")
     else:
-        systemctl("enable", h.service, quiet=False)
+        rc = systemctl("enable", h.service, quiet=False)
+        if rc != 0:
+            raise HaloExit(rc)
         o.ok("will start at login")
     me = h.environ.get("USER") or _whoami()
     try:
@@ -157,13 +162,15 @@ def cmd_disable(h: Halo, args: list[str]) -> None:
     if not os.path.isfile(os.path.join(h.unit_dir, h.service)):
         raise o.die("service not installed. Run: halo setup")
     if systemctl("is-enabled", "--quiet", h.service) == 0:
-        systemctl("disable", h.service, quiet=False)
+        rc = systemctl("disable", h.service, quiet=False)
+        if rc != 0:
+            raise HaloExit(rc)
         o.ok("will not start at login")
     else:
         o.note("already disabled")
 
 
-def cmd_logs(h: Halo, args: list[str]) -> None:
+def cmd_logs(h: Halo, args: list[str]) -> int | None:
     o = h.out
     n, follow, since = "50", True, ""
     i = 0
@@ -196,10 +203,9 @@ def cmd_logs(h: Halo, args: list[str]) -> None:
     sys.stdout.flush()
     if not h.json:
         try:
-            subprocess.run(argv)
+            return subprocess.run(argv).returncode
         except OSError:
-            pass
-        return
+            return 127
     try:
         p = subprocess.Popen(argv + ["-o", "json"], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
     except OSError:
@@ -218,7 +224,7 @@ def cmd_logs(h: Halo, args: list[str]) -> None:
         ts = jsonfmt.num(int(rec.get("__REALTIME_TIMESTAMP") or "0") / 1000000)
         sys.stdout.write(jsonfmt.compact({"ts": ts, "prio": int(rec.get("PRIORITY") or "6"), "msg": msg}) + "\n")
         sys.stdout.flush()
-    p.wait()
+    return p.wait()
 
 
 def cmd_status(h: Halo, args: list[str]) -> None:

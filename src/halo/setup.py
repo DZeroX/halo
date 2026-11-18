@@ -656,8 +656,10 @@ def cmd_doctor(h: Halo, args: list[str]) -> None:
             ok_json = cat_doc is not None and cat_doc is not False
         except ValueError:
             ok_json = False
-        if ok_json:
-            cat = h.catalog or {}
+        if ok_json and not isinstance(cat_doc, dict):
+            o.bad("catalog at %s is JSON but not an object" % h.catalog_file)
+        elif ok_json:
+            cat = h.catalog if isinstance(h.catalog, dict) else {}
             models = cat.get("models")
             o.ok("catalog valid (%s models, updated %s)" % (jq_length(models),
                                                             jsonfmt.text(cat.get("updated"))))

@@ -142,9 +142,8 @@ def _service(name, lock=False, stream=False):
         if stream:
             h.out.stream = True
         if lock:
-            with_lock(h, fn, h, args)
-        else:
-            fn(h, args)
+            return with_lock(h, fn, h, args)
+        return fn(h, args)
     return run
 
 
@@ -156,9 +155,8 @@ def _setup_cmd(name, lock=False, stream=False):
         if stream:
             h.out.stream = True
         if lock:
-            with_lock(h, fn, h, args)
-        else:
-            fn(h, args)
+            return with_lock(h, fn, h, args)
+        return fn(h, args)
     return run
 
 
@@ -172,7 +170,7 @@ def _module_cmd(module, name):
 def _bench_ctx(h, args):
     from .bench import cmd_bench_ctx
     h.out.stream = True
-    cmd_bench_ctx(h, args)
+    return cmd_bench_ctx(h, args)
 
 
 def _help(h, args):

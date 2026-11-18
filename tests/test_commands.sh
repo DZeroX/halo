@@ -36,6 +36,8 @@ for a in "$@"; do
   case "$a" in --user|--quiet|-q) ;; --now) now=1 ;; *) args+=("$a") ;; esac
 done
 verb="${args[0]:-}"; units=("${args[@]:1}")
+# SYSTEMCTL_FAIL=1: actions fail (queries still answer), as on a broken bus.
+case "$verb" in start|stop|restart|enable|disable) [ -n "${SYSTEMCTL_FAIL:-}" ] && exit 4 ;; esac
 case "$verb" in
   is-active)  [ -f "$st/active.${units[0]}" ] ;;
   is-enabled) [ -f "$st/enabled.${units[0]}" ] ;;
@@ -56,6 +58,7 @@ case " $* " in
       '{"__REALTIME_TIMESTAMP":"1763460001500000","PRIORITY":"3","MESSAGE":[104,105]}' ;;
   *) printf '%s\n' "Nov 18 10:00:00 host llama-swap[1]: listening" "Nov 18 10:00:01 host llama-swap[1]: ready" ;;
 esac
+exit "${JOURNAL_RC:-0}"
 EOF
 cat >"$stub/loginctl" <<'EOF'
 #!/usr/bin/env bash
@@ -430,6 +433,36 @@ snap bench-sweep-apply --yes bench sweep coder --apply
 expect "the best is applied" "$(jq -c '.overrides."qwen3.6-35b"' "$sb/cfg/halo/models.user.json")" \
   '{"ubatch":"2048","cache_type_k":"q8_0","cache_type_v":"q8_0"}'
 check "and recorded in the history" grep -q '"kind":"sweep"' "$sb/data/halo/bench.jsonl"
+
+echo "Review fixes"
+ready
+h restart >/dev/null
+HALO_TEST_ENV="SYSTEMCTL_FAIL=1" h stop >/dev/null; rc=$?
+expect "a failing systemctl stop fails halo stop" "$rc" "4"
+HALO_TEST_ENV="SYSTEMCTL_FAIL=1" h disable >/dev/null
+h enable >/dev/null
+HALO_TEST_ENV="SYSTEMCTL_FAIL=1" h disable >/dev/null; rc=$?
+expect "and disable" "$rc" "4"
+rm -f "$state"/enabled.*
+out=$(HALO_TEST_ENV="SYSTEMCTL_FAIL=1" h enable); rc=$?
+expect "and enable" "$rc" "4"
+check "without claiming success" bash -c "! grep -q 'will start' <<<'$out'"
+HALO_TEST_ENV="JOURNAL_RC=3" h logs --no-follow >/dev/null; rc=$?
+expect "logs returns journalctl's exit code" "$rc" "3"
+cp "$sb/cfg/halo/models.json" "$sb/models.json.keep"
+echo '[1,2]' >"$sb/cfg/halo/models.json"
+out=$(h doctor); rc=$?
+expect "doctor survives a catalog that is not an object" "$rc" "0"
+check "and says so" grep -q "not an object" <<<"$out"
+cp "$sb/models.json.keep" "$sb/cfg/halo/models.json"
+gcfg() {
+  env -i PATH="$stub:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" HALO_GTT_GIB=112 \
+    HALO_PORT="$port" PYTHONDONTWRITEBYTECODE=1 bash "$halo" config >/dev/null 2>&1
+}
+printf '\n\n 3 \n\n\n\n\n\n\n' | gcfg
+check "the guided config trims an answer's blanks" grep -qx 'HALO_IDLE_TTL=14400' "$sb/cfg/halo/config.env"
+printf '\n\n\n\n\n\n\n\n8081' | gcfg
+check "and a last line without a newline is no answer" bash -c "! grep -q HALO_PORT '$sb/cfg/halo/config.env'"
 
 echo "Machine-dependent commands (shape only)"
 ready

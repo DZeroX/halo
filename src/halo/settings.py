@@ -15,6 +15,7 @@ from typing import Any
 from . import jsonfmt
 from . import slots as S
 from .context import Halo
+from .output import read_answer
 
 # key, type, group, interactive, description
 KEYS = [
@@ -403,7 +404,7 @@ def ask_setting(h: Halo, var: str, desc: str, presets: list[tuple[str, str]]) ->
             o.line("  %s%2d)%s %-12s %s" % (o.CYAN, i, o.RESET, v, labels[i - 1]))
     o.write("  Choose 1-%d, type a value, or enter to keep: " % len(values))
     sys.stdout.flush()
-    choice = sys.stdin.readline().rstrip("\n")
+    choice = read_answer()
     if not choice:
         return
     if re.fullmatch(r"[0-9]+", choice) and 1 <= int(choice) <= len(values):
