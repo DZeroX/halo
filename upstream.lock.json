@@ -1,0 +1,30 @@
+{
+  "note": "Known-good upstream versions. 'halo setup' installs exactly these; 'halo update' moves to the newest, checks it, and records what it installed in ~/.local/share/halo/upstream.lock.json. Update this file when a newer combination has been tested on the machine.",
+  "updated": "2026-11-18",
+  "llama.cpp": {
+    "repo": "https://github.com/ggml-org/llama.cpp",
+    "commit": "e0949d09b130707b3fa93d2cff616024231cf939",
+    "tested": "built and served on this machine (Vulkan/RADV, Strix Halo)"
+  },
+  "stable-diffusion.cpp": {
+    "repo": "https://github.com/leejet/stable-diffusion.cpp",
+    "commit": "532d2c15c430a785a712b2d94281f04e733008a4",
+    "tested": "built and served on this machine (Qwen-Image-2.1 Turbo)"
+  },
+  "whisper.cpp": {
+    "repo": "https://github.com/ggml-org/whisper.cpp",
+    "commit": "6680804f99c3982b7d59f27ae315ce880570017e",
+    "tested": "not yet built on this machine; master on 2026-11-18"
+  },
+  "llama-swap": {
+    "tag": "v272",
+    "asset": "llama-swap_272_linux_amd64.tar.gz",
+    "url": "https://github.com/mostlygeek/llama-swap/releases/download/v272/llama-swap_272_linux_amd64.tar.gz",
+    "sha256": "3f21b4c13f55ea5576badcd6cc1d114ccdcf74a5d56346d3ac1e777d28e0fdf1",
+    "tested": "served on this machine"
+  },
+  "huggingface_hub": {
+    "version": "1.27.0",
+    "tested": "downloads on this machine"
+  }
+}

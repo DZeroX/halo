@@ -281,7 +281,11 @@ both --json doctor
 both tune
 both --json tune
 HALO_TEST_ENV="HALO_LLAMA_CPP_REPO=file://$sb/none HALO_LLAMA_SWAP_API=file://$sb/none" both update --check
-HALO_TEST_ENV="HALO_LLAMA_CPP_REPO=file://$sb/none HALO_LLAMA_SWAP_API=file://$sb/none" both --json update --check
+# New in the port: the tested pins from upstream.lock.json are reported.
+out=$(HALO_TEST_ENV="HALO_LLAMA_CPP_REPO=file://$sb/none HALO_LLAMA_SWAP_API=file://$sb/none" run --json update --check)
+expect "update --check reports the tested llama.cpp pin" "$(jq -r '.llama_cpp.tested' <<<"$out")" \
+  "$(jq -r '."llama.cpp".commit' "$repo/upstream.lock.json")"
+expect "and the tested llama-swap" "$(jq -r '.llama_swap.tested' <<<"$out")" "$(jq -r '."llama-swap".tag' "$repo/upstream.lock.json")"
 both update --bogus
 both_mut update --rollback
 both_mut setup --bogus

@@ -19,7 +19,7 @@ import tempfile
 import time
 import urllib.request
 
-from . import jsonfmt
+from . import jsonfmt, upstream
 from . import slots as S
 from .context import Halo
 from .swapconfig import write_swap_config
@@ -136,8 +136,10 @@ def setup_hf_venv(h: Halo) -> None:
     pip = os.path.join(venv, "bin", "pip")
     if run([pip, "install", "--quiet", "--upgrade", "pip"]) != 0:
         o.warn("could not upgrade pip; continuing")
-    if run([pip, "install", "--quiet", "huggingface_hub"]) != 0:
-        raise o.die("could not install huggingface_hub")
+    version = upstream.pin(h, "huggingface_hub").get("version")
+    spec = "huggingface_hub==%s" % version if version else "huggingface_hub"
+    if run([pip, "install", "--quiet", spec]) != 0:
+        raise o.die("could not install %s" % spec)
     cli = hf_cli(h)
     if cli:
         o.ok("installed at %s" % cli)
@@ -183,12 +185,22 @@ def build_llama_cpp(h: Halo, previous: str = "") -> None:
             o.note("To pin the source back to the last commit that built:")
             o.note("  git -C %s reset --hard %s" % (h.build_dir, previous))
         raise o.die("llama.cpp did not build")
+    # The new build must take every flag the router config uses, or every
+    # model would fail to load after the swap; keep the working binaries.
+    missing = upstream.missing_server_flags(h, os.path.join(b, "bin", "llama-server"))
+    if missing:
+        o.bad("the new llama-server does not accept: %s" % " ".join(missing))
+        o.note("Your binaries in %s are untouched and still work." % h.bin_dir)
+        if previous:
+            o.note("To pin the source back:  git -C %s reset --hard %s" % (h.build_dir, previous))
+        raise o.die("not installing a llama.cpp build the router config cannot use")
     for name in ("llama-server", "llama-bench"):
         install_bin(os.path.join(b, "bin", name), os.path.join(h.bin_dir, name))
     sha = head_sha(h.build_dir)
     if sha:
         with open(os.path.join(h.data_dir, "llama.cpp.installed"), "w") as fh:
             fh.write(sha + "\n")
+        upstream.record(h, "llama.cpp", {"commit": sha})
     o.ok("binaries installed into %s" % h.bin_dir)
 
 
@@ -222,7 +234,23 @@ def setup_llama_cpp(h: Halo) -> None:
         repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
             raise o.die("could not clone llama.cpp. Network issue?")
+        checkout_pin(h, "llama.cpp", h.build_dir, repo)
     build_llama_cpp(h, previous)
+
+
+def checkout_pin(h: Halo, name: str, d: str, repo: str) -> None:
+    """A fresh clone goes to the tested commit from upstream.lock.json, when
+    it is the repository that pin is for (a repo you point halo at with
+    HALO_*_REPO is followed as is)."""
+    o = h.out
+    p = upstream.pin(h, name)
+    commit = p.get("commit") or ""
+    if not commit or p.get("repo") != repo:
+        return
+    if git("-C", d, "fetch", "--depth", "1", "origin", commit) != 0 or git("-C", d, "reset", "--hard", commit) != 0:
+        o.warn("could not check out the tested %s commit %s; building the newest instead" % (name, commit[:12]))
+        return
+    o.note("%s at the tested commit %s (upstream.lock.json)" % (name, commit[:12]))
 
 
 SWAP_API = "https://api.github.com/repos/mostlygeek/llama-swap/releases/latest"
@@ -235,23 +263,34 @@ def fetch(url: str, timeout: float | None = None) -> bytes:
 
 
 def setup_llama_swap(h: Halo, force: bool = False) -> None:
+    """Install llama-swap: the tested release from upstream.lock.json on a
+    fresh setup, the newest on update. The download is checked against its
+    sha256, and a new binary must accept the current router config before
+    it replaces the old one."""
     o = h.out
     o.say("Installing llama-swap")
     dst = os.path.join(h.bin_dir, "llama-swap")
     if os.access(dst, os.X_OK) and not force:
         o.ok("already installed")
         return
-    api = h.var("HALO_LLAMA_SWAP_API", SWAP_API)
-    url = ""
-    try:
-        rel = jsonfmt.loads(fetch(api).decode())
-        for a in rel.get("assets") or []:
-            u = a.get("browser_download_url") or ""
-            if re.search(r"linux.?amd64.*\.(tar\.gz|tgz)$", u, re.I):
-                url = u
-                break
-    except Exception:
-        url = ""
+    api = h.var("HALO_LLAMA_SWAP_API", "")
+    p = upstream.pin(h, "llama-swap")
+    url = digest = tag = ""
+    if not force and not api and p.get("url"):
+        url, digest, tag = p["url"], p.get("sha256") or "", p.get("tag") or ""
+    else:
+        try:
+            rel = jsonfmt.loads(fetch(api or SWAP_API).decode())
+            tag = rel.get("tag_name") or ""
+            for a in rel.get("assets") or []:
+                u = a.get("browser_download_url") or ""
+                if re.search(r"linux.?amd64.*\.(tar\.gz|tgz)$", u, re.I):
+                    url = u
+                    d = a.get("digest") or ""
+                    digest = d[len("sha256:"):] if d.startswith("sha256:") else ""
+                    break
+        except Exception:
+            url = ""
     if not url:
         o.warn("could not resolve a llama-swap release asset")
         o.note("GitHub may be rate-limiting you. Download the linux_amd64 build from")
@@ -265,6 +304,11 @@ def setup_llama_swap(h: Halo, force: bool = False) -> None:
                 fh.write(fetch(url))
         except Exception:
             raise o.die("could not download llama-swap from %s" % url) from None
+        if digest:
+            got = upstream.sha256_file(archive)
+            if got != digest:
+                raise o.die("llama-swap download does not match its published sha256 (got %s, expected %s); "
+                            "not installing it" % (got[:16], digest[:16]))
         try:
             with tarfile.open(archive) as tf:
                 tf.extractall(tmp, filter="data")
@@ -277,7 +321,14 @@ def setup_llama_swap(h: Halo, force: bool = False) -> None:
                 break
         if not found:
             raise o.die("llama-swap binary not found in archive")
+        os.chmod(found, 0o755)
+        if os.access(dst, os.X_OK) and os.path.isfile(h.swap_config) and upstream.supports_validate(found):
+            ok, msg = upstream.swap_validates(found, h.swap_config)
+            if not ok:
+                o.bad("the new llama-swap rejects the router config: %s" % (msg.splitlines()[-1] if msg else "?"))
+                raise o.die("kept the installed llama-swap")
         install_bin(found, dst)
+    upstream.record(h, "llama-swap", {"tag": tag, "url": url, "sha256": digest or None})
     o.ok("installed llama-swap")
 
 
@@ -296,8 +347,12 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
             raise o.die("could not update its submodules")
     else:
         extra = ["--recurse-submodules", "--shallow-submodules"] if submodules else []
-        if git("clone", "--depth", "1", *extra, h.var(repo_var, default_repo), d) != 0:
+        repo = h.var(repo_var, default_repo)
+        if git("clone", "--depth", "1", *extra, repo, d) != 0:
             raise o.die("could not clone %s. Network issue?" % name)
+        checkout_pin(h, name, d, repo)
+        if submodules and upstream.pin(h, name).get("repo") == repo:
+            git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive")
     b = os.path.join(d, "build-vulkan")
     if run(["cmake", "-S", d, "-B", b, "-DCMAKE_BUILD_TYPE=Release", *cmake_flags,
             "-DGGML_CCACHE=%s" % ccache_flag(h), *(["-DBUILD_SHARED_LIBS=OFF", "-DWHISPER_BUILD_EXAMPLES=ON",
@@ -307,6 +362,9 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
     if run(["cmake", "--build", b, "-j", h.var("HALO_THREADS"), "--target", target]) != 0:
         raise o.die("%s did not build" % name)
     install_bin(os.path.join(b, "bin", target), os.path.join(h.bin_dir, target))
+    sha = head_sha(d)
+    if sha:
+        upstream.record(h, name, {"commit": sha})
     o.ok("%s installed into %s" % (target, h.bin_dir))
 
 
@@ -422,14 +480,17 @@ def update_check(h: Halo) -> None:
             lkg = fh.readline().rstrip("\n")
     except OSError:
         pass
+    pin_cpp = upstream.pin(h, "llama.cpp").get("commit") or ""
+    pin_swap = upstream.pin(h, "llama-swap").get("tag") or ""
     if h.json:
         def n(v: str):
             return v or None
         o.line(jsonfmt.pretty({
             "llama_cpp": {"local": n(local), "remote": n(remote), "update": bool(local and remote and local != remote),
-                          "last_known_good": n(lkg), "can_rollback": bool(lkg and lkg != local)},
+                          "last_known_good": n(lkg), "can_rollback": bool(lkg and lkg != local), "tested": n(pin_cpp)},
             "llama_swap": {"local": n(swap_local), "remote": n(swap_remote),
-                           "update": bool(swap_local and swap_remote and swap_local != swap_remote)}}))
+                           "update": bool(swap_local and swap_remote and swap_local != swap_remote),
+                           "tested": n(pin_swap)}}))
         return
     o.say("llama.cpp")
     if not local:
@@ -442,6 +503,8 @@ def update_check(h: Halo) -> None:
         o.ok("update available: %s -> %s" % (local[:12], remote[:12]))
     if lkg and lkg != local:
         o.note("rollback target: %s (halo update --rollback)" % lkg[:12])
+    if pin_cpp and local and pin_cpp != local:
+        o.note("tested pin: %s (upstream.lock.json)" % pin_cpp[:12])
     o.say("llama-swap")
     if not swap_local:
         o.warn("not installed: halo setup")
@@ -451,6 +514,8 @@ def update_check(h: Halo) -> None:
         o.ok("up to date (%s)" % swap_local)
     else:
         o.ok("update available: %s -> %s" % (swap_local, swap_remote))
+    if pin_swap and swap_local and pin_swap != swap_local:
+        o.note("tested pin: %s (upstream.lock.json)" % pin_swap)
 
 
 def update_rollback(h: Halo) -> None:
@@ -549,6 +614,7 @@ def cmd_doctor(h: Halo, args: list[str]) -> None:
             o.ok(b)
         else:
             o.bad("%s missing - run: halo setup" % b)
+    upstream.compatibility_report(h)
     o.say("Catalog")
     cat_doc = None
     if os.path.isfile(h.catalog_file):

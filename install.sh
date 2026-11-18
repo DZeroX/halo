@@ -46,7 +46,7 @@ EOF
 esac
 
 here="$(cd "$(dirname "$0")" && pwd)"
-for f in halo libexec/halo-legacy src/halo/cli.py halo-resolve halo-metrics halo-mcp models.json uninstall.sh; do
+for f in halo libexec/halo-legacy src/halo/cli.py halo-resolve halo-metrics halo-mcp models.json upstream.lock.json uninstall.sh; do
   [ -f "$here/$f" ] || { echo "error: missing $f beside install.sh" >&2; exit 1; }
 done
 # Where halo, the uninstaller and halo's own paths all look.
@@ -74,6 +74,7 @@ if [ -d "$here/gui/halo_gui" ]; then
     done
 fi
 install -m 0644 "$here/models.json"  "$dest/models.json"
+install -m 0644 "$here/upstream.lock.json" "$dest/upstream.lock.json"
 # halo reads the catalog from its config dir, which only 'halo setup' used to
 # refresh, so an upgrade kept showing the old models. Do what setup's
 # install_catalog does: replace a differing copy, keeping a timestamped

@@ -1,0 +1,185 @@
+"""Pinned, verified upstream versions.
+
+upstream.lock.json beside halo names the llama.cpp, stable-diffusion.cpp and
+whisper.cpp commits, the llama-swap release (with its sha256) and the
+huggingface_hub version known to work together. A fresh `halo setup`
+installs exactly those. `halo update` moves to the newest, but checks a new
+build before it replaces anything: the new llama-server must accept every
+flag the router config uses, and a new llama-swap must accept the config.
+What is installed is recorded in ~/.local/share/halo/upstream.lock.json.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import subprocess
+import time
+from typing import Any
+
+from . import jsonfmt
+from .context import Halo
+
+
+def shipped(h: Halo) -> dict[str, Any]:
+    try:
+        with open(os.path.join(h.home_dir, "upstream.lock.json")) as fh:
+            d = jsonfmt.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def pin(h: Halo, name: str) -> dict[str, Any]:
+    e = shipped(h).get(name)
+    return e if isinstance(e, dict) else {}
+
+
+def state_file(h: Halo) -> str:
+    return os.path.join(h.data_dir, "upstream.lock.json")
+
+
+def installed(h: Halo) -> dict[str, Any]:
+    try:
+        with open(state_file(h)) as fh:
+            d = jsonfmt.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def record(h: Halo, name: str, entry: dict[str, Any]) -> None:
+    """Note what was installed (best effort: never fails the install)."""
+    from .files import atomic_write
+    d = installed(h)
+    d[name] = {**entry, "installed": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    try:
+        atomic_write(state_file(h), jsonfmt.pretty(d) + "\n", mode=0o644)
+    except OSError:
+        pass
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+# -- what the router config needs from the binaries ---------------------------------
+
+def server_flags_in_use(text: str, server: str) -> list[str]:
+    """Every --flag the router config passes to llama-server."""
+    flags: list[str] = []
+    in_server = False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("cmd:"):
+            in_server = False
+            continue
+        if s == server or s.endswith("/llama-server"):
+            in_server = True
+            continue
+        if in_server:
+            if not line.startswith("      "):
+                in_server = False
+                continue
+            for tok in s.split():
+                if tok.startswith("--") and tok not in flags:
+                    flags.append(tok)
+    return flags
+
+
+def server_help_flags(binary: str) -> set[str] | None:
+    """The options a llama-server accepts, from its --help; None when it
+    gives no recognisable list (not a real build)."""
+    try:
+        r = subprocess.run([binary, "--help"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = set(re.findall(r"(?<![\w-])(--[a-z0-9][a-z0-9-]*)", r.stdout.decode("utf-8", "replace")))
+    return found if len(found) >= 10 else None
+
+
+def missing_server_flags(h: Halo, binary: str) -> list[str] | None:
+    """Flags the current config needs that `binary` does not offer; None when
+    that cannot be told."""
+    from .swapconfig import render
+    try:
+        text = render(h)
+    except Exception:
+        return None
+    need = server_flags_in_use(text, os.path.join(h.bin_dir, "llama-server"))
+    if not need:
+        return []
+    have = server_help_flags(binary)
+    if have is None:
+        return None
+    return [f for f in need if f not in have]
+
+
+def swap_validates(binary: str, config: str) -> tuple[bool, str]:
+    """Whether a llama-swap accepts the config (llama-swap -validate)."""
+    env = dict(os.environ)
+    # The API key macros are filled from apikeys.env at service start.
+    for line in _read_lines(os.path.join(os.path.dirname(config), "apikeys.env")):
+        k, _, v = line.partition("=")
+        if k.startswith("HALO_KEY_"):
+            env[k] = v
+    try:
+        r = subprocess.run([binary, "-validate", "-config", config], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, env=env, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+    return r.returncode == 0, r.stdout.decode("utf-8", "replace").strip()
+
+
+def _read_lines(path: str) -> list[str]:
+    try:
+        with open(path) as fh:
+            return fh.read().splitlines()
+    except OSError:
+        return []
+
+
+def supports_validate(binary: str) -> bool:
+    try:
+        r = subprocess.run([binary, "-h"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return b"-validate" in r.stdout
+
+
+def compatibility_report(h: Halo) -> None:
+    """doctor's check that the installed binaries take what halo generates."""
+    o = h.out
+    server = os.path.join(h.bin_dir, "llama-server")
+    swap = os.path.join(h.bin_dir, "llama-swap")
+    if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK)):
+        return
+    o.say("Compatibility")
+    if os.access(server, os.X_OK):
+        missing = missing_server_flags(h, server)
+        if missing is None:
+            o.note("could not read llama-server's options; skipped the flag check")
+        elif missing:
+            o.bad("llama-server does not accept: %s" % " ".join(missing))
+            o.note("A model using them will not load. Roll back with: halo update --rollback")
+        else:
+            o.ok("llama-server accepts every flag the router config uses")
+    if os.access(swap, os.X_OK) and os.path.isfile(h.swap_config) and supports_validate(swap):
+        good, msg = swap_validates(swap, h.swap_config)
+        if good:
+            o.ok("llama-swap accepts the router config")
+        else:
+            o.bad("llama-swap rejects the router config: %s" % (msg.splitlines()[-1] if msg else "no reason given"))
+    lock = shipped(h)
+    have = installed(h)
+    sha = (have.get("llama.cpp") or {}).get("commit") or ""
+    want = (lock.get("llama.cpp") or {}).get("commit") or ""
+    if sha and want and sha != want:
+        o.note("llama.cpp %s is newer than the tested pin %s (halo update moved it)" % (sha[:12], want[:12]))
