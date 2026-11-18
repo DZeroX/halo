@@ -10,6 +10,13 @@ ask_slot, telemetry, memory_plan, bench_history, router_logs. With
 --allow-mutations it can also start and stop the router, switch models, load
 and unload. Every tool runs this CLI, so the same checks and locks apply.
 
+It speaks MCP 2025-11-25 (and the older versions a client asks for).
+Requests run concurrently, so ping and quick tools answer while a model is
+writing; tools that change things still run one at a time. A cancelled
+request stops its halo process. Results come as text and as structured
+content. halo's state, catalog, memory plan and router log are also
+resources: halo://state, halo://catalog, halo://plan, halo://logs.
+
 Examples
   claude mcp add halo -- halo mcp
   halo mcp --print-config

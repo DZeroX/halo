@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# halo 2.0 features: speculative decoding, per-model flags, slot kinds
+# Features: speculative decoding, per-model flags, slot kinds
 # (embedding, rerank, speech, image), the memory plan, API keys and exposure
 # (including a router on a non-loopback address), export with destinations
 # and --write, profiles and their import checks, MCP, update --check and

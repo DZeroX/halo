@@ -104,15 +104,16 @@ home directory, never installs packages.
 What it does, in order:
   1. Checks nine build tools and three header packages. Reports what is
      missing with the pacman line to run, then stops. It does not install.
-  2. Clones llama.cpp and builds it with the Vulkan backend. 5-15 minutes.
-  3. Downloads the llama-swap binary from GitHub releases.
+  2. Clones llama.cpp at the tested commit pinned in upstream.lock.json and
+     builds it with the Vulkan backend. 5-15 minutes.
+  3. Downloads the pinned llama-swap release and checks its sha256.
   4. Writes the systemd {B}user{R} unit (~/.config/systemd/user).
   5. Installs the model catalog and generates the router config.
   6. Optionally builds whisper.cpp and stable-diffusion.cpp (below).
 
 {B}Options{R}
   --with-hf   Also create a private venv at ~/.local/share/halo/venv and
-              install huggingface_hub into it. Without this you must provide
+              install the pinned huggingface_hub into it. Without this you must provide
               the CLI yourself (pipx install huggingface_hub).
   --with-whisper
               Also build whisper.cpp's server with Vulkan, for speech-to-text
@@ -131,8 +132,10 @@ What it does, in order:
 
 {B}Notes{R}
   Idempotent: safe to re-run after installing missing packages.
-  Re-running rebuilds llama.cpp from the latest upstream commit; 'halo update'
-  does the same without the other steps.
+  Re-running on an existing setup rebuilds llama.cpp from the latest upstream
+  commit, as 'halo update' does (without its checks and the other steps).
+  HALO_LLAMA_CPP_REPO, HALO_WHISPER_REPO and HALO_SD_REPO build from another
+  repository; those are followed as they are, not pinned.
   Your edited models.json is backed up with a timestamp before replacement.
   A systemd that cannot be reached (no user session) is reported as a warning;
   the unit is still written.
@@ -143,12 +146,14 @@ What it does, in order:
 Read-only report. Changes nothing, useful at any time.
 
 Reports:
-  version and the resolved path of the script you are running
+  version and the resolved path of the halo you are running
   GTT available to the GPU, and whether it looks untuned
   whether amd_iommu=off is on the kernel command line
   which Vulkan driver is active (you want RADV)
   the tuned power profile
   whether llama-server, llama-bench and llama-swap exist
+  whether llama-server accepts every flag the router config uses, and
+  llama-swap accepts the config (Compatibility)
   catalog validity and how many models it holds
   which slots have weights downloaded, and their total size
 
@@ -191,12 +196,17 @@ Every item includes its rollback.
     'update': """\
 {B}halo update [--check|--rollback]{R}
 
-Rebuilds llama.cpp from the latest upstream commit, re-downloads llama-swap
-from the latest GitHub release, then regenerates the router config and
-restarts the service if it was running.
+Rebuilds llama.cpp from the latest upstream commit, downloads the latest
+llama-swap release, then regenerates the router config and restarts the
+service if it was running. Nothing working is replaced until the new one is
+checked: the new llama-server must accept every flag your router config uses,
+the llama-swap download must match the sha256 GitHub publishes for it, and the
+new llama-swap must accept your config. If a check fails, the installed
+binaries stay and halo says why.
 
-  --check      say whether llama.cpp or llama-swap have updates, and whether
-               a rollback target exists; changes nothing
+  --check      say whether llama.cpp or llama-swap have updates, whether a
+               rollback target exists, and the tested versions pinned in
+               upstream.lock.json; changes nothing
   --rollback   rebuild the last commit that built (last-known-good). The
                commit being left becomes the new target, so a second
                rollback returns. Asks first; scripts pass --yes.
@@ -207,10 +217,12 @@ restarts the service if it was running.
   halo update --rollback       {D}# a new llama.cpp broke something{R}
 
 {B}Notes{R}
-  The previous commit is saved to ~/.local/share/halo/last-known-good.sha
-  before the reset. If upstream is broken, the build fails, your existing
-  binaries are left untouched, and the rollback command is printed.
-  llama-swap is always re-downloaded; the existing binary is replaced.
+  The commit your binaries were built from is saved to
+  ~/.local/share/halo/last-known-good.sha when an update moves to a new one
+  (an update that brings nothing new keeps it). If upstream is broken, the
+  build fails, your existing binaries are left untouched, and the rollback
+  command is printed. What is installed is recorded in
+  ~/.local/share/halo/upstream.lock.json.
   Install ccache first: rebuilds drop from ~10 minutes to under one.
 """,
     'config': """\
@@ -287,7 +299,7 @@ limit on how much context is useful.
 {B}Notes{R}
   Anything set on the command line applies to that invocation only.
   Model choices live in slots.conf, not here; use 'halo models select'.
-  HALO_VERSION is set by the script itself and exported so halo-resolve can
+  HALO_VERSION is set by halo itself and exported so halo-resolve can
   report it; do not set it yourself.
 """,
     'start|stop|restart': """\
@@ -771,7 +783,7 @@ gotchas specific to that command.
 {B}halo version{R}
 
 Prints the version. 'halo doctor' also prints it alongside the resolved path
-of the script being run, which is what you want when behaviour does not match
+of the halo being run, which is what you want when behaviour does not match
 the documentation. --json adds the llama.cpp commit, the rollback target and
 the llama-swap version.
 
@@ -782,14 +794,17 @@ the llama-swap version.
   type -a halo                         {D}# more than one line means a stale copy{R}
 """,
     'ask': """\
-{B}halo ask <slot> [prompt] [--system TEXT] [--max-tokens N]{R}
+{B}halo ask <slot> [prompt] [--system TEXT] [--max-tokens N] [--image FILE]{R}
 
 One question to a local model through the router; the prompt can also come on
-stdin. --json adds the reasoning, token counts and speed.
+stdin. --json adds the reasoning, token counts and speed. --image (repeatable)
+sends a picture; the model needs its vision projector, so set HALO_VISION=1
+and restart first.
 
 {B}Examples{R}
   halo ask fast "one-line summary of what MTP is"
   git diff | halo ask coder --system "Review this diff. Be brief."
+  halo ask coder "What is wrong in this screenshot?" --image shot.png
 """,
     'apikey|expose': """\
 {B}halo apikey [list] | new [name] | show <name> | revoke <name>{R}
@@ -853,6 +868,13 @@ A Model Context Protocol server on stdio, so MCP clients (Claude Code, Crush,
 ask_slot, telemetry, memory_plan, bench_history, router_logs. With
 --allow-mutations it can also start and stop the router, switch models, load
 and unload. Every tool runs this CLI, so the same checks and locks apply.
+
+It speaks MCP 2025-11-25 (and the older versions a client asks for).
+Requests run concurrently, so ping and quick tools answer while a model is
+writing; tools that change things still run one at a time. A cancelled
+request stops its halo process. Results come as text and as structured
+content. halo's state, catalog, memory plan and router log are also
+resources: halo://state, halo://catalog, halo://plan, halo://logs.
 
 {B}Examples{R}
   claude mcp add halo -- halo mcp

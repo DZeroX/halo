@@ -3,12 +3,17 @@ rc=0
 --- stdout
 halo update [--check|--rollback]
 
-Rebuilds llama.cpp from the latest upstream commit, re-downloads llama-swap
-from the latest GitHub release, then regenerates the router config and
-restarts the service if it was running.
+Rebuilds llama.cpp from the latest upstream commit, downloads the latest
+llama-swap release, then regenerates the router config and restarts the
+service if it was running. Nothing working is replaced until the new one is
+checked: the new llama-server must accept every flag your router config uses,
+the llama-swap download must match the sha256 GitHub publishes for it, and the
+new llama-swap must accept your config. If a check fails, the installed
+binaries stay and halo says why.
 
-  --check      say whether llama.cpp or llama-swap have updates, and whether
-               a rollback target exists; changes nothing
+  --check      say whether llama.cpp or llama-swap have updates, whether a
+               rollback target exists, and the tested versions pinned in
+               upstream.lock.json; changes nothing
   --rollback   rebuild the last commit that built (last-known-good). The
                commit being left becomes the new target, so a second
                rollback returns. Asks first; scripts pass --yes.
@@ -19,9 +24,11 @@ Examples
   halo update --rollback       # a new llama.cpp broke something
 
 Notes
-  The previous commit is saved to ~/.local/share/halo/last-known-good.sha
-  before the reset. If upstream is broken, the build fails, your existing
-  binaries are left untouched, and the rollback command is printed.
-  llama-swap is always re-downloaded; the existing binary is replaced.
+  The commit your binaries were built from is saved to
+  ~/.local/share/halo/last-known-good.sha when an update moves to a new one
+  (an update that brings nothing new keeps it). If upstream is broken, the
+  build fails, your existing binaries are left untouched, and the rollback
+  command is printed. What is installed is recorded in
+  ~/.local/share/halo/upstream.lock.json.
   Install ccache first: rebuilds drop from ~10 minutes to under one.
 --- stderr

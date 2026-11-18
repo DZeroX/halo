@@ -49,6 +49,18 @@ llama-swap must accept the config - otherwise the working binaries stay.
   crashes `models flags`, `bench history` or `profile import`.
 - config.env and slots.conf are parsed, not executed as shell.
 - install.sh keeps the three newest catalog backups instead of all of them.
+- A fresh `setup` on current llama.cpp failed: its shallow clone looked like
+  build "b1", so the web UI download did not match. halo now passes the
+  release number of the commit it builds.
+- From a line-by-line review of the port: `stop`, `enable`, `disable` and
+  `logs` report a systemctl or journalctl failure in their exit code; MCP
+  tools that change things run one at a time again (concurrent ones
+  collided on the lock); `models rm` removes a slot directory that is a
+  symlink; an unexpected file error ends a `--json` stream properly instead
+  of with a traceback; prompts trim blanks as before; `profile import`
+  checks the catalog's shape as before; the default thread count honours
+  OMP_NUM_THREADS; a malformed HALO_GTT_GIB is reported; doctor reports an
+  odd catalog instead of crashing.
 
 **Tooling.** ruff and shellcheck clean; a CI workflow runs the hermetic
 suites; new suites for every command's output (`test_commands.sh`), the

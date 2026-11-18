@@ -6,12 +6,14 @@ halo doctor
 Read-only report. Changes nothing, useful at any time.
 
 Reports:
-  version and the resolved path of the script you are running
+  version and the resolved path of the halo you are running
   GTT available to the GPU, and whether it looks untuned
   whether amd_iommu=off is on the kernel command line
   which Vulkan driver is active (you want RADV)
   the tuned power profile
   whether llama-server, llama-bench and llama-swap exist
+  whether llama-server accepts every flag the router config uses, and
+  llama-swap accepts the config (Compatibility)
   catalog validity and how many models it holds
   which slots have weights downloaded, and their total size
 

@@ -1,10 +1,13 @@
 $ halo help ask
 rc=0
-halo ask <slot> [prompt] [--system TEXT] [--max-tokens N]
+halo ask <slot> [prompt] [--system TEXT] [--max-tokens N] [--image FILE]
 
 One question to a local model through the router; the prompt can also come on
-stdin. --json adds the reasoning, token counts and speed.
+stdin. --json adds the reasoning, token counts and speed. --image (repeatable)
+sends a picture; the model needs its vision projector, so set HALO_VISION=1
+and restart first.
 
 Examples
   halo ask fast "one-line summary of what MTP is"
   git diff | halo ask coder --system "Review this diff. Be brief."
+  halo ask coder "What is wrong in this screenshot?" --image shot.png

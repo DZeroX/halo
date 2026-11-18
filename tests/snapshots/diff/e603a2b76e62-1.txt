@@ -73,5 +73,5 @@ Examples
 Notes
   Anything set on the command line applies to that invocation only.
   Model choices live in slots.conf, not here; use 'halo models select'.
-  HALO_VERSION is set by the script itself and exported so halo-resolve can
+  HALO_VERSION is set by halo itself and exported so halo-resolve can
   report it; do not set it yourself.

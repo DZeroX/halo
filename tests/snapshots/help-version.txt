@@ -4,7 +4,7 @@ rc=0
 halo version
 
 Prints the version. 'halo doctor' also prints it alongside the resolved path
-of the script being run, which is what you want when behaviour does not match
+of the halo being run, which is what you want when behaviour does not match
 the documentation. --json adds the llama.cpp commit, the rollback target and
 the llama-swap version.
 
