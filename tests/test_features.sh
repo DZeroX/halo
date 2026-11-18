@@ -260,6 +260,32 @@ jq '(.models[] | select(.id == "sd-turbo") | .args) = "--steps 4; rm -rf /"' "$s
 run _regen
 check "unsafe catalog args never reach the command" bash -c "! grep -q 'rm -rf' '$sb/cfg/halo/llama-swap.yaml'"
 
+echo "Image models in parts (diffusion model, text encoder, VAE)"
+stage "$SHARED" coder/q.gguf paint/qwen-image-2.1-turbo-Q8_0.gguf paint/Qwen3VL-8B-Instruct-Q8_0.gguf \
+  paint/vae/qwen_image_2.1_vae_bf16.safetensors paint/old-leftover.gguf
+run slots add paint --kind image >/dev/null
+run models select paint qwen-image-2.1-turbo >/dev/null
+out=$(run models refresh paint --json)
+check "parts model resolves from the catalog" jqe 'select(.ev == "ok") | .msg | test("fixed files")' "$out"
+expect "resolved.json records the parts" \
+  "$(jq -r '."qwen-image-2.1-turbo".parts | map(.role + "=" + .file) | join(",")' "$sb/cfg/halo/resolved.json")" \
+  "llm=Qwen3VL-8B-Instruct-Q8_0.gguf,vae=vae/qwen_image_2.1_vae_bf16.safetensors"
+run _regen
+check "the diffusion model goes to --diffusion-model" has "--diffusion-model '$sb/data/halo/models/paint/qwen-image-2.1-turbo-Q8_0.gguf'"
+check "the text encoder goes to --llm" has "--llm '$sb/data/halo/models/paint/Qwen3VL-8B-Instruct-Q8_0.gguf'"
+check "the VAE goes to --vae" has "--vae '$sb/data/halo/models/paint/vae/qwen_image_2.1_vae_bf16.safetensors'"
+check "no --model for a parts model" bash -c "! grep -q -- \"--model '$sb/data/halo/models/paint\" '$sb/cfg/halo/llama-swap.yaml'"
+check "turbo schedule from the catalog" has "--sigmas qwen-image-2.1-turbo --steps 8 --cfg-scale 1.0"
+check "parts config validates" validate
+out=$(run models clean --dry-run --json)
+expect "clean keeps the text encoder and drops only the leftover" \
+  "$(jq -r '[.doomed[].path] | join(",")' <<<"$out")" "paint/old-leftover.gguf"
+rm "$sb/data/halo/models/paint/vae/qwen_image_2.1_vae_bf16.safetensors"
+run _regen
+check "a missing part keeps the slot out of the router" bash -c "! grep -q 'diffusion-model' '$sb/cfg/halo/llama-swap.yaml'"
+out=$(run models list --json)
+expect "and the slot is not ready" "$(jq -r '.slots[] | select(.slot == "paint") | .status' <<<"$out")" "not pulled"
+
 echo "Memory plan"
 stage "$SHARED" coder/q.gguf
 python3 - "$sb/data/halo/models/coder/q.gguf" <<'PY'
@@ -609,6 +635,12 @@ printf '{"models":[{"id":"$(touch %s/PWNED2)","slot":"reason"}],"slots":{"reason
 tar -czf "$sb/evilcat.tgz" -C "$sb/p" evilcat
 run profile import "$sb/evilcat.tgz" >/dev/null; rc=$?
 expect "import refuses unsafe ids in models.user.json" "$rc" "1"
+rm -rf "$sb/p"; mkdir -p "$sb/p/evilparts"
+printf '{"models":[{"id":"pic","slot":"image","files":["a.gguf"],"parts":{"vae":{"repo":"x/y","file":"../../../etc/passwd"}}}]}\n' \
+  >"$sb/p/evilparts/models.user.json"
+tar -czf "$sb/evilparts.tgz" -C "$sb/p" evilparts
+run profile import "$sb/evilparts.tgz" >/dev/null; rc=$?
+expect "import refuses a part path that leaves the model directory" "$rc" "1"
 printf 'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\n' >"$sb/cfg/halo/slots.conf"   # reason falls back to its default
 printf '{"models":[],"slots":{"reason":{"purpose":"x","default":"$(touch %s/PWNED3)"}}}\n' "$sb" >"$sb/cfg/halo/models.user.json"
 run models select fast none-fast >/dev/null; rc=$?

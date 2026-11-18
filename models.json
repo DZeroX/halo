@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated": "2026-11-17",
+  "updated": "2026-11-18",
   "note": "Curated facts that need judgement. Everything mechanical (which quants exist, what they weigh) is resolved live from the Hugging Face API by 'halo models refresh'; entries with 'files' (speech and image models) name their files directly, and 'args' carries server defaults such as an image model's step count. Scores are as published by each model's authors unless marked otherwise; they are NOT official SWE-bench leaderboard submissions. Treat them as vendor claims. Models filed under 'embed', 'rerank', 'stt', 'image' and 'draft' are for slots you add ('halo slots add') and for speculative decoding ('halo models spec'). This list is a starting point, not a limit: use 'halo models search <name>' to find and add any GGUF repo on the Hub.",
   "slots": {
     "coder": {
@@ -852,6 +852,38 @@
       "bytes": 4098988672,
       "quant": "q8_0",
       "args": "--steps 4 --cfg-scale 1.0"
+    },
+    {
+      "id": "qwen-image-2.1-turbo",
+      "slot": "image",
+      "repo": "unsloth/Qwen-Image-2.1-Turbo-GGUF",
+      "params_total": 7.0,
+      "params_active": 7.0,
+      "context": 0,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "Qwen-Image-2.1-Turbo (Qwen research licence: personal use, not commercial), the open-weights leader on Arena's text-to-image board, distilled to 8 steps. Ships as three parts: the 7B diffusion model (Unsloth Q8_0), Qwen3-VL-8B as text encoder (Qwen's Q8_0) and Qwen-Image-2.1's own VAE; halo downloads each from its repo. Measured here: about 43 s per 1024x1024 image (F16 is slower, 64 s). Needs halo setup --sd-only and a slot of kind image.",
+      "discover": [
+        "Qwen-Image-2.1-Turbo"
+      ],
+      "files": [
+        "qwen-image-2.1-turbo-Q8_0.gguf"
+      ],
+      "parts": {
+        "llm": {
+          "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+          "file": "Qwen3VL-8B-Instruct-Q8_0.gguf"
+        },
+        "vae": {
+          "repo": "Comfy-Org/Qwen-Image-2.1",
+          "file": "vae/qwen_image_2.1_vae_bf16.safetensors"
+        }
+      },
+      "bytes": 17025889624,
+      "quant": "Q8_0",
+      "args": "--sigmas qwen-image-2.1-turbo --steps 8 --cfg-scale 1.0 --sampling-method euler"
     }
   ]
 }

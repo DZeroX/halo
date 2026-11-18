@@ -416,7 +416,9 @@ head; run it alone) · `qwen3.8-flash-next-abliterated-unsloth` (huihui-ai,
 **For slots you add** — embeddings: `nomic-embed-1.5` (768 dimensions, tiny),
 `qwen3-embedding-0.6b` (multilingual, 32K) · rerank: `bge-reranker-v2-m3` ·
 speech to text: `whisper-large-v3-turbo`, `whisper-base-en` (small, for
-testing) · images: `sdxl-turbo`, `sd-turbo` · speculative decoding drafts:
+testing) · images: `qwen-image-2.1-turbo` (Qwen-Image-2.1 Turbo, 8 steps,
+1024×1024 in ~43 s; 16 GB in three parts), `sdxl-turbo`, `sd-turbo` (512×512 in
+a few seconds) · speculative decoding drafts:
 `qwen3-0.6b-draft` (for Qwen3-tokenizer models)
 
 Options marked "NEEDS FORK" will not load on the stock Vulkan build, and
@@ -616,7 +618,7 @@ halo slots add rerank --kind rerank   && halo models select rerank bge-reranker-
 halo setup --whisper-only             # builds whisper.cpp's server with Vulkan
 halo slots add ears --kind stt        && halo models select ears whisper-large-v3-turbo
 halo setup --sd-only                  # builds stable-diffusion.cpp's server with Vulkan
-halo slots add paint --kind image     && halo models select paint sdxl-turbo
+halo slots add paint --kind image     && halo models select paint qwen-image-2.1-turbo
 halo models pull all && halo restart
 ```
 
@@ -625,6 +627,13 @@ served under their slot names at `/v1/embeddings`, `/v1/rerank`,
 `/v1/audio/transcriptions` and `/v1/images/generations`. The desktop app's
 Chat page has an Images tab for the last one. `halo slots` lists every slot,
 and `halo slots rm <name>` removes one you added.
+
+Newer image models ship in parts: a diffusion model, a text encoder and a VAE,
+often from different repos. A catalog entry names them under `parts`
+(`{"llm": {"repo": ..., "file": ...}, "vae": {...}}`); `halo models pull`
+fetches each into the slot's directory, `models clean` keeps them, and the
+model is served with `--diffusion-model`, `--llm` and `--vae` instead of
+`--model`. A slot whose parts are not all on disk is not served.
 
 ## Profiles
 
@@ -961,6 +970,12 @@ none of them touches your service, config, weights or other programs' files.
   | Prompt, empty / 64K | 1407 / 471 t/s | 1425 / 479 t/s |
   | Server with MTP, acceptance | 70-73 t/s, 84-91% | 79-83 t/s, 84-92% |
   | 172K needle | found | found |
+- 2026-11-18: images move to `qwen-image-2.1-turbo`, the open-weights leader on
+  Arena's text-to-image board, distilled to 8 steps. Measured at 1024×1024 on
+  stable-diffusion.cpp 532d2c1 (Vulkan): 43 s per image warm (4.8 s per step,
+  4.3 s VAE decode), correct text in the image. The F16 diffusion model is
+  slower here (64 s, 7.4 s per step), so the catalog uses Unsloth's Q8_0.
+  Catalog image entries can now come in `parts` (text encoder, VAE).
 - 2026-11-17: abliterated and Heretic Qwen builds with MTP. The default in
   every slot is now `qwen3.6-35b-opus-abliterated`. Added
   `qwen3.6-35b-heretic`, `qwen3.8-27b-abliterated` and `qwen3.5-122b-heretic`.

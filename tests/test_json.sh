@@ -175,6 +175,33 @@ out=$(TEST_PATH="$sb/failbin:$PATH" run models pull coder --json); rc=$?
 expect "a failed download fails the pull" "$rc" "1"
 check "and says so" jqe 'select(.ev == "error") | .msg | test("did not complete")' "$out"
 
+echo "Pull downloads each part of an image model from its own repo"
+stage "$SHARED"
+run slots add paint --kind image >/dev/null
+run models select paint qwen-image-2.1-turbo >/dev/null
+run models refresh paint >/dev/null
+mkdir -p "$sb/partbin"
+cat >"$sb/partbin/hf" <<'STUB'
+#!/usr/bin/env bash
+# Records "repo file..." per call and writes each file instantly.
+shift; repo="$1"; shift; dir=""; files=()
+while [ $# -gt 0 ]; do
+  case "$1" in --local-dir) shift; dir="$1" ;; --include) shift; files+=("$1") ;; esac
+  shift
+done
+echo "$repo ${files[*]}" >>"$(dirname "$0")/calls"
+for f in "${files[@]}"; do mkdir -p "$dir/$(dirname "$f")"; : >"$dir/$f"; done
+STUB
+chmod +x "$sb/partbin/hf"
+TEST_PATH="$sb/partbin:$PATH" run models pull paint >/dev/null; rc=$?
+expect "parts pull succeeds" "$rc" "0"
+expect "one download per repo" "$(sort "$sb/partbin/calls" | tr '\n' ';')" \
+  "Comfy-Org/Qwen-Image-2.1 vae/qwen_image_2.1_vae_bf16.safetensors;Qwen/Qwen3-VL-8B-Instruct-GGUF Qwen3VL-8B-Instruct-Q8_0.gguf;unsloth/Qwen-Image-2.1-Turbo-GGUF qwen-image-2.1-turbo-Q8_0.gguf;"
+check "the VAE landed in the slot directory" test -f "$sb/data/halo/models/paint/vae/qwen_image_2.1_vae_bf16.safetensors"
+rm "$sb/data/halo/models/paint/Qwen3VL-8B-Instruct-Q8_0.gguf"
+TEST_PATH="$sb/partbin:$PATH" run models pull paint >/dev/null
+check "a missing part is fetched on the next pull" test -f "$sb/data/halo/models/paint/Qwen3VL-8B-Instruct-Q8_0.gguf"
+
 echo "Errors are events too"
 out=$(run models rm nope --json); rc=$?
 expect "usage error code" "$(jq -r 'select(.ev == "error") | .code' <<<"$out")" "1"

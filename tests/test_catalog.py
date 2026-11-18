@@ -39,8 +39,10 @@ TYPES = {
     "also": list, "discover": list, "files": list,
     "sampling": dict, "bytes": int, "quant": str, "args": str,
     "cache_type_k": str, "cache_type_v": str, "include": str,
-    "mtp_sidecar": bool, "mtp_quant": str,
+    "mtp_sidecar": bool, "mtp_quant": str, "parts": dict,
 }
+PART_ROLES = {"llm", "vae", "clip_l", "t5xxl"}
+SAFE_PATH = re.compile(r"^[A-Za-z0-9._/+-]+$")
 CACHE_TYPES = {"f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"}
 REQUIRED = ("id", "slot", "note")
 SLOTS = set(cat["slots"]) | {"embed", "rerank", "stt", "image", "draft"}
@@ -66,6 +68,14 @@ for m in models:
     for k in ("cache_type_k", "cache_type_v"):
         if k in m:
             t(f"{mid}.{k} is a llama.cpp cache type", m[k] in CACHE_TYPES, str(m[k]))
+    if "parts" in m:
+        t(f"{mid}.parts only on image models", m.get("slot") == "image", str(m.get("slot")))
+        for role, part in m["parts"].items():
+            t(f"{mid}.parts.{role} is a known role", role in PART_ROLES, role)
+            t(f"{mid}.parts.{role} has repo and file", isinstance(part, dict) and set(part) == {"repo", "file"}, str(part))
+            pf = part.get("file", "") if isinstance(part, dict) else ""
+            t(f"{mid}.parts.{role}.file is a safe relative path",
+              bool(SAFE_PATH.match(pf)) and ".." not in pf and not pf.startswith("/"), pf)
     if "include" in m:
         try:
             re.compile(m["include"])

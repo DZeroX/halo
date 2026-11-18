@@ -418,6 +418,8 @@ quant_budget_gib() {
 
 # --- resolved.json accessors -----------------------------------------------
 # Shape: { "<model-id>": { "quant": "...", "bytes": N, "files": [...] } }
+# Image models in parts also carry "parts": [{role, repo, file}], the text
+# encoder and VAE that sit beside the diffusion model in the same directory.
 
 resolved_get() {
   local id="$1" field="$2"
@@ -426,16 +428,43 @@ resolved_get() {
 }
 
 resolved_set() {
-  local id="$1" quant="$2" bytes="$3" files_json="$4" mtp_file="${5:-}" tmp
+  local id="$1" quant="$2" bytes="$3" files_json="$4" mtp_file="${5:-}" parts_json="${6:-[]}" tmp
   mkdir -p "$CONFIG_DIR"
   [ -f "$RESOLVED_FILE" ] || echo '{}' >"$RESOLVED_FILE"
   # Same directory, so the rename is atomic. mktemp's default /tmp is usually
   # a different filesystem, making mv a non-atomic copy+unlink.
   tmp=$(mktemp "$CONFIG_DIR/.resolved.XXXXXX")
   jq --arg id "$id" --arg quant "$quant" --argjson bytes "$bytes" \
-     --argjson files "$files_json" --arg mtp "$mtp_file" \
-     '.[$id] = ({quant: $quant, bytes: $bytes, files: $files} + (if $mtp != "" then {mtp_file: $mtp} else {} end))' \
+     --argjson files "$files_json" --arg mtp "$mtp_file" --argjson parts "$parts_json" \
+     '.[$id] = ({quant: $quant, bytes: $bytes, files: $files}
+                + (if $mtp != "" then {mtp_file: $mtp} else {} end)
+                + (if ($parts | length) > 0 then {parts: $parts} else {} end))' \
      "$RESOLVED_FILE" >"$tmp" && mv "$tmp" "$RESOLVED_FILE" || { rm -f "$tmp"; die "could not update $RESOLVED_FILE"; }
+}
+
+# resolved_parts <model-id>: "role<TAB>repo<TAB>file" per part, none for
+# ordinary models.
+resolved_parts() {
+  [ -f "$RESOLVED_FILE" ] || return 0
+  jq -r --arg id "$1" '.[$id].parts[]? | [.role, .repo, .file] | @tsv' "$RESOLVED_FILE" 2>/dev/null || true
+}
+
+# part_path <dir> <file>: where a part landed (hf keeps the repo's subdirs).
+part_path() {
+  local dir="$1" f="$2" p
+  if [ -f "$dir/$f" ]; then printf '%s' "$dir/$f"; return 0; fi
+  p=$(find "$dir" -type f -name "$(basename "$f")" -not -path '*/.cache/*' 2>/dev/null | LC_ALL=C sort | head -n1)
+  [ -n "$p" ] && printf '%s' "$p"
+}
+
+# parts_complete_in <dir> <model-id>: every part is on disk there.
+parts_complete_in() {
+  local dir="$1" id="$2" role repo f
+  while IFS=$'\t' read -r role repo f; do
+    [ -n "$f" ] || continue
+    part_path "$dir" "$f" >/dev/null || return 1
+  done < <(resolved_parts "$id")
+  return 0
 }
 
 human_gib() {
@@ -478,8 +507,13 @@ slot_model_path() {
   # resolved copy, and a leftover in another slot's directory is never
   # served under this model's name.
   case "$sel" in ""|none|none-*) return 1 ;; esac
+  local found
   for d in "$owner" "${SLOTS[@]}"; do
-    model_path_in "$MODEL_DIR/$d" "$sel" 0 && return 0
+    found=$(model_path_in "$MODEL_DIR/$d" "$sel" 0) || continue
+    # A model in parts is only usable with all of them beside it.
+    parts_complete_in "$MODEL_DIR/$d" "$sel" || continue
+    printf '%s' "$found"
+    return 0
   done
   # Any GGUF in the directory only when there is no resolved file list to
   # go by. With one, a missing file means "not downloaded", not "serve
@@ -516,7 +550,7 @@ model_complete_in() {
     [ -f "$dir/$f" ] || [ -n "$(find "$dir" -type f -name "$(basename "$f")" -print -quit 2>/dev/null)" ] \
       || return 1
   done < <(jq -r --arg id "$id" '.[$id].files[]? // empty' "$RESOLVED_FILE" 2>/dev/null)
-  [ "$n" -gt 0 ]
+  [ "$n" -gt 0 ] && parts_complete_in "$dir" "$id"
 }
 
 # model_path_in <dir> <model-id> <allow-any-gguf>
@@ -1397,11 +1431,21 @@ HALO_ENTRY
         valid_extra_flags "$margs" || margs=""
         local m_flags=""
         [ -z "$margs" ] || m_flags=$'\n      '"$margs"
+        # A model in parts runs as --diffusion-model plus one flag per part
+        # (--llm, --vae, ...); an all-in-one checkpoint as --model.
+        local m_model="--model '$path'" prole prepo pf pp
+        if [ -n "$(resolved_parts "$sel")" ]; then
+          m_model="--diffusion-model '$path'"
+          while IFS=$'\t' read -r prole prepo pf; do
+            pp=$(part_path "$MODEL_DIR/$(slot_dir_of "$path")" "$pf") || continue
+            m_model+=$'\n      '"--$prole '$pp'"
+          done < <(resolved_parts "$sel")
+        fi
         cat <<HALO_ENTRY
   "$key":
     cmd: >
       $BIN_DIR/sd-server
-      --model '$path'
+      $m_model
       --listen-ip 127.0.0.1
       --listen-port \${PORT}
       --threads ${o_thr:-$HALO_THREADS}$m_flags$e_extra
@@ -1847,7 +1891,8 @@ models_refresh() {
     if [ -n "$(catalog_get ".models[] | select(.id==\"$sel\") | .files // empty | .[0] // empty")" ]; then
       resolved_set "$sel" "$(model_field "$sel" quant 2>/dev/null || echo ggml)" \
         "$(model_field "$sel" bytes 2>/dev/null || echo 0)" \
-        "$(catalog | jq -c --arg id "$sel" 'first(.models[] | select(.id == $id) | .files)')"
+        "$(catalog | jq -c --arg id "$sel" 'first(.models[] | select(.id == $id) | .files)')" "" \
+        "$(catalog | jq -c --arg id "$sel" 'first(.models[] | select(.id == $id) | .parts // {} | to_entries | map({role: .key, repo: .value.repo, file: .value.file}))')"
       ok "$slot: $(model_field "$sel" quant 2>/dev/null || echo ggml)  $(human_gib "$(model_field "$sel" bytes 2>/dev/null || echo 0)")  (fixed files from the catalog)"
       continue
     fi
@@ -2422,6 +2467,24 @@ models_pull() {
     else
       "$cli" download "$repo" "${includes[@]}" --local-dir "$MODEL_DIR/$owner" || dl_rc=$?
     fi
+    # An image model in parts: the text encoder and VAE come from their own
+    # repos, into the same directory. One download per repo.
+    if [ "$dl_rc" -eq 0 ]; then
+      local prepo prole pr pf
+      while IFS= read -r prepo; do
+        [ -n "$prepo" ] || continue
+        local -a pinc=()
+        while IFS=$'\t' read -r prole pr pf; do
+          [ "$pr" = "$prepo" ] && pinc+=(--include "$pf")
+        done < <(resolved_parts "$sel")
+        note "parts from $prepo"
+        if [ "$HALO_JSON" = "1" ]; then
+          HF_HUB_DISABLE_PROGRESS_BARS=1 "$cli" download "$prepo" "${pinc[@]}" --local-dir "$MODEL_DIR/$owner" >&2 || dl_rc=$?
+        else
+          "$cli" download "$prepo" "${pinc[@]}" --local-dir "$MODEL_DIR/$owner" || dl_rc=$?
+        fi
+      done < <(resolved_parts "$sel" | cut -f2 | awk '!seen[$0]++')
+    fi
     event download_end --arg slot "$slot" --arg model "$sel" --argjson rc "$dl_rc" \
       -- '{slot: $slot, model: $model, rc: $rc}'
     if [ "$dl_rc" -ne 0 ]; then
@@ -2579,7 +2642,7 @@ models_clean() {
     [ -n "$p" ] || continue
     sd=$(slot_dir_of "$p")
     served_in[$sel]="$sd"
-    keep_in[$sd]+="$(jq -r --arg id "$sel" '.[$id].files[]? // empty' "$RESOLVED_FILE" 2>/dev/null || true)"$'\n'
+    keep_in[$sd]+="$(jq -r --arg id "$sel" '.[$id].files[]?, .[$id].parts[]?.file // empty' "$RESOLVED_FILE" 2>/dev/null || true)"$'\n'
   done
 
   # Draft models live in their owner's draft/ directory and stay.
@@ -2597,7 +2660,7 @@ models_clean() {
 
     # Without a resolved file list there is no telling this slot's real copy
     # from a leftover, so leave the directory alone.
-    own=$(jq -r --arg id "$sel" '.[$id].files[]? // empty' "$RESOLVED_FILE" 2>/dev/null || true)
+    own=$(jq -r --arg id "$sel" '.[$id].files[]?, .[$id].parts[]?.file // empty' "$RESOLVED_FILE" 2>/dev/null || true)
     if [ -z "$own" ]; then
       skipped+=("$slot")
       [ "$doc" -eq 1 ] || note "$slot: no resolved file list, skipping (run 'halo models refresh')"
@@ -6336,13 +6399,15 @@ valid_profile_name() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$ ]]; }
 
 # user_catalog_ok <models.user.json>: model ids, slot names and defaults are
 # plain names, and every value that can reach a command line (overrides,
-# args, files) passes the same checks halo applies when you set it.
+# args, files, parts) passes the same checks halo applies when you set it.
 user_catalog_ok() {
   jq -e '
     def id: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
     def safe: type == "string" and test("^[A-Za-z0-9 ._:,=/+-]*$") and (test("\\.\\.") | not);
     ((.models // []) | all(.id | id))
     and ((.models // []) | all(((.files // []) | all(safe and (startswith("/") | not))) and ((.args // "") | safe)))
+    and ((.models // []) | all((.parts // {}) | to_entries | all((.key | test("^[a-z][a-z0-9_]{0,15}$"))
+         and ((.value.repo // "") | safe) and ((.value.file // "") | safe and (startswith("/") | not)))))
     and ((.slots // {}) | to_entries | all((.key | test("^[a-z][a-z0-9_]{0,15}$")) and ((.value.default // "none") | id)))
     and ((.overrides // {}) | to_entries | all((.key | id) and (.value | to_entries | all((.value | tostring) | safe))))
   ' "$1" >/dev/null 2>&1
