@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every halo command and subcommand, run for real on this machine.
+# Nearly every halo command and subcommand, run for real on this machine.
 #
 #   HALO_E2E=1 bash tests/test_sweep.sh
 #
@@ -86,7 +86,7 @@ step "version --json" 0 h version --json; expect "  with the version" jqe ".vers
 step "help" 0 h help
 topics="setup doctor tune update config start stop restart status state logs enable disable load unload bench bench-ctx
         telemetry top monitor history guard gui crush-config ask apikey expose export mcp slots profile plan version help
-        uninstall json"
+        uninstall json usage completions"
 for t in $topics; do step "help $t" 0 h help "$t"; done
 for m in list options select search info readme add forget refresh quants upgrades discover pull spec flags rm disk clean; do
   step "help models $m" 0 h help models "$m"
@@ -114,6 +114,16 @@ step "bench history" 0 h bench history
 step "update --check" 0 h update --check --json; expect "  sees GitHub" jqe '.llama_cpp.remote != null'
 step "logs --no-follow" 0 h logs 5 --no-follow
 step "logs --json --no-follow" 0 h logs 5 --no-follow --json
+step "usage without a router" 1 h usage
+for sh in fish bash zsh; do
+  step "completions $sh" 0 h completions "$sh"; printf '%s\n' "$out" >"$root/halo.$sh"
+done
+expect "  fish parses it" fish --no-execute "$root/halo.fish"
+expect "  bash parses it" bash -n "$root/halo.bash"
+expect "  zsh parses it" zsh -n "$root/halo.zsh"
+step "tab completion: commands" 0 h _complete words ""; expect "  lists usage" has '^usage$'
+step "tab completion: spec modes" 0 h _complete words models spec coder ""; expect "  lists ngram-map-k" has '^ngram-map-k$'
+step "tab completion: slots" 0 h _complete words models pull ""; expect "  lists coder and all" bash -c "grep -qx coder <<<\"\$1\" && grep -qx all <<<\"\$1\"" _ "$out"
 
 echo "== Models"
 step "models list" 0 h models list; step "models list --json" 0 h models list --json
@@ -161,7 +171,15 @@ step "profile export" 0 h profile export sweep "$root/sweep.tgz"
 step "profile import" 0 h profile import "$root/sweep.tgz" sweep2
 step "profile rm" 0 h profile rm sweep2 --yes
 step "crush-config" 0 h crush-config
-for t in crush opencode aider continue openwebui litellm env fish mcp; do step "export $t" 0 h export "$t" --json; done
+for t in crush opencode aider continue openwebui litellm env fish mcp codex qwen-code claude-code; do
+  step "export $t" 0 h export "$t" --json
+done
+step "export codex --write" 0 h export codex --write --yes
+expect "  a valid TOML file" python3 -c "import sys, tomllib; d = tomllib.load(open(sys.argv[1], 'rb')); assert 'halo' in str(d)" "$home/.codex/config.toml"
+step "export qwen-code --write" 0 h export qwen-code --write --yes
+expect "  a valid JSON file with the slots" python3 -c "import json, sys; d = json.load(open(sys.argv[1])); assert 'coder' in json.dumps(d)" "$home/.qwen/settings.json"
+step "export claude-code --write" 0 h export claude-code --write --yes
+expect "  the ANTHROPIC_* file" grep -q '^export ANTHROPIC_BASE_URL=http://127.0.0.1:' "$cfg/claude-code.env"
 step "export fish --write" 0 h export fish --write --yes
 expect "  fish file in the sandbox home" test -f "$home/.config/fish/conf.d/halo.fish"
 step "mcp --print-config" 0 h mcp --print-config
@@ -174,11 +192,28 @@ echo "== Benchmarks (real, a few minutes)"
 step "bench" 0 h bench coder --json; expect "  bench rows" has '"bench_row"'
 step "bench-ctx" 0 h bench-ctx coder 4096 --json; expect "  ctx row" has '"ctx_row"'
 step "bench history has them" 0 h bench history --json; expect "  two kinds" jqe '[.runs[].kind] | unique | length == 2'
+step "bench sweep --apply" 0 h bench sweep coder --apply --json
+expect "  six combinations measured" bash -c "grep '\"ev\":\"sweep\"' <<<\"\$1\" | jq -e '.results | length == 6'" _ "$out"
+step "  and the best stored as flags" 0 h models flags "$main" --json
+expect "  ubatch and KV cache type set" jqe '(.overrides.ubatch // .flags.ubatch // empty) and (.overrides.cache_type_k // .flags.cache_type_k // empty)'
+step "flags back to the catalog's" 0 h models flags "$main" --unset ubatch --unset cache_type_k --unset cache_type_v
 
 echo "== The router, with an API key"
 step "apikey new" 0 h apikey new sweep --json
 key=$(h apikey show sweep)
 step "apikey list" 0 h apikey list; step "expose (show)" 0 h expose
+# Vision on, so the chat model is served with its downloaded projector.
+step "config --set HALO_VISION=1" 0 h config --set HALO_VISION=1
+expect "  the router config passes --mmproj" grep -q -- '--mmproj' "$cfg/llama-swap.yaml"
+# A 64x64 solid red PNG, made with the standard library.
+python3 - "$root/red.png" <<'PY'
+import struct, sys, zlib
+w = h = 64
+raw = b"".join(b"\x00" + b"\xff\x00\x00" * w for _ in range(h))
+def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                              + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+PY
 ( set -a; . "$cfg/apikeys.env"; set +a
   exec "$data/bin/llama-swap" --config "$cfg/llama-swap.yaml" --listen "127.0.0.1:$port" ) >"$root/swap.log" 2>&1 &
 swap_pid=$!
@@ -190,6 +225,17 @@ step "ask --json" 0 h ask coder "Say hi" --max-tokens 300 --json; expect "  with
 step "ask from stdin" 0 bash -c "echo 'Reply with exactly: pong' | env -i PATH='$PATH' HOME='$home' XDG_CONFIG_HOME='$root/cfg' XDG_DATA_HOME='$root/data' HALO_PORT=$port bash '$halo' ask fast --max-tokens 300"
 step "mcp ask_slot" 0 bash -c "printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"ask_slot\",\"arguments\":{\"slot\":\"fast\",\"prompt\":\"Reply with exactly: pong\",\"max_tokens\":300}}}' | env -i PATH='$PATH' HOME='$home' XDG_CONFIG_HOME='$root/cfg' XDG_DATA_HOME='$root/data' HALO_PORT=$port bash '$halo' mcp"
 expect "  mcp answer" grep -qi pong <<<"$out"
+step "mcp resource halo://state" 0 bash -c "printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"resources/read\",\"params\":{\"uri\":\"halo://state\"}}' | env -i PATH='$PATH' HOME='$home' XDG_CONFIG_HOME='$root/cfg' XDG_DATA_HOME='$root/data' HALO_PORT=$port bash '$halo' mcp"
+expect "  returns the state" jqe '.result.contents[0].text | fromjson | .paths.config_dir'
+step "ask --image" 0 h ask coder "What single colour fills this image? Answer with one word." --image "$root/red.png" --max-tokens 600
+expect "  sees red" grep -qi red <<<"$out"
+step "Anthropic API (what the claude-code export uses)" 0 curl -sf --max-time 300 -H "Authorization: Bearer $key" \
+  -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' \
+  -d '{"model":"fast","max_tokens":400,"messages":[{"role":"user","content":"Reply with exactly the word: pong"}]}' \
+  "http://127.0.0.1:$port/v1/messages"
+expect "  answers in Anthropic's format" jqe '[.content[] | select(.type == "text") | .text] | join("") | test("pong"; "i")'
+step "usage" 0 h usage; expect "  a table" has 'REQUESTS'
+step "usage --json" 0 h usage --json; expect "  requests and tokens counted" jqe '[.models[] | select(.requests > 0 and .output_tokens > 0)] | length > 0'
 if [ -x "$data/bin/sd-server" ] && h models list --json | jq -e '.slots[] | select(.kind == "image" and .status == "downloaded")' >/dev/null; then
   islot=$(h models list --json | jq -r '[.slots[] | select(.kind == "image")][0].slot')
   step "image generation" 0 curl -sf --max-time 600 -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
