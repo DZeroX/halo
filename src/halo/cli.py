@@ -76,22 +76,7 @@ def _models_route(a: list[str]) -> bool:
     if sub in ("list", "options", "spec", "flags", "forget", "info", "readme", "quants", "discover", "search",
                "upgrades", "add", "refresh"):
         return True
-    if sub == "select":
-        # The interactive menu still runs in bash.
-        from .modelcmds import select_pairs
-        try:
-            pairs, _only = select_pairs(a[1:], _NoOut())
-        except Exception:
-            return False
-        return bool(pairs)
-    return False
-
-
-class _NoOut:
-    class out:
-        @staticmethod
-        def usage(msg):
-            return ValueError(msg)
+    return sub in ("select", "pull", "rm", "disk", "clean")
 
 
 def _models(h, args):
@@ -114,8 +99,24 @@ def _models(h, args):
             h.out.stream = True
         with_lock(h, models_flags_set, h, args[1:])
     elif sub == "select":
-        from .modelcmds import locked, models_select
-        locked(h, models_select, args[1:])
+        from .modelcmds import locked, models_select, select_pairs
+        pairs, only = select_pairs(args[1:], h)
+        if pairs:
+            locked(h, models_select, args[1:])
+        else:
+            from .diskcmds import models_select_menu
+            locked(h, models_select_menu, only)
+    elif sub in ("pull", "rm", "disk", "clean"):
+        from . import diskcmds
+        from .lock import with_lock
+        fn = getattr(diskcmds, "models_" + sub)
+        dry = "--dry-run" in args[1:]
+        if sub in ("pull", "rm") or (sub == "clean" and not dry):
+            h.out.stream = True
+        if sub == "pull" or (sub in ("rm", "clean") and not dry):
+            with_lock(h, fn, h, args[1:])
+        else:
+            fn(h, args[1:])
     elif sub == "forget":
         from .modelcmds import locked, models_forget
         locked(h, models_forget, args[1:])

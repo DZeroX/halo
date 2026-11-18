@@ -18,7 +18,7 @@ both() {
         HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 HALO_SELF="$repo/halo" ${HALO_TEST_ENV:-} \
         bash "$legacy" "$@" 2>&1 </dev/null); rb=$?
   # Live readings differ between two runs; everything else must not.
-  local f='s/"(available|swap_used)": [0-9]+/"\1": N/'
+  local f='s/"(available|swap_used|free_bytes)": [0-9]+/"\1": N/'
   a=$(sed -E "$f" <<<"$a"); b=$(sed -E "$f" <<<"$b")
   if [ "$a" = "$b" ] && [ "$ra" = "$rb" ]; then
     echo "  PASS  $scenario: $*"; pass=$(( pass + 1 ))
@@ -202,6 +202,56 @@ both models upgrades
 both --json models upgrades
 both models quants coder
 unset HALO_TEST_ENV
+
+scenario="weights on disk"
+mkdir -p "$sb/hfbin"
+cat >"$sb/hfbin/hf" <<'STUB'
+#!/usr/bin/env bash
+# Writes each requested file at once, recording the call.
+shift; repo="$1"; shift; dir=""; files=()
+while [ $# -gt 0 ]; do
+  case "$1" in --local-dir) shift; dir="$1" ;; --include) shift; files+=("$1") ;; esac
+  shift
+done
+[ "$repo" = "fail/me" ] && exit 3
+echo "$repo ${files[*]}"
+for f in "${files[@]}"; do mkdir -p "$dir/$(dirname "$f")"; printf 'x%.0s' $(seq 100) >"$dir/$f"; done
+STUB
+chmod +x "$sb/hfbin/hf"
+PATH="$sb/hfbin:$PATH"
+stage "$SHARED"
+resolve qwen3.6-35b q.gguf
+both_mut models pull coder
+both_mut --json models pull all
+both_mut models pull
+both_mut models pull nosuch
+stage "$SHARED" coder/q.gguf coder/old-Q4.gguf fast/stale.gguf orphan/x.gguf
+resolve qwen3.6-35b q.gguf
+both models disk
+both --json models disk
+both models clean --dry-run
+both --json models clean --dry-run
+both_mut models clean
+both_mut --yes models clean
+both_mut --json --yes models clean
+both_mut models clean --bogus
+both_mut models rm coder --dry-run
+both_mut --json models rm coder --dry-run
+both_mut models rm coder
+both_mut --yes models rm coder
+both_mut --json --yes models rm fast
+both_mut models rm reason
+both_mut models rm
+both_mut models rm coder fast
+both_mut models rm --bogus
+both_mut models select
+both_mut models select coder
+both_mut --json models select
+printf '%s\n' '{"models":[{"id":"bad","slot":"coder","repo":"fail/me","note":"n"}]}' >"$sb/cfg/halo/models.user.json"
+printf 'SLOT_coder="bad"\n' >"$sb/cfg/halo/slots.conf"
+resolve bad b.gguf
+both_mut models pull coder
+both_mut --json models pull coder
 
 scenario="changes"
 stage "$SHARED" coder/q.gguf
