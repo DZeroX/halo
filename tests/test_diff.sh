@@ -51,11 +51,17 @@ both_mut() {
   # Random keys and timestamped backup names differ between any two runs.
   local r f
   for r in "$sb/res-py" "$sb/res-sh"; do
-    while IFS= read -r f; do mv "$f" "${f%-[0-9]*-[0-9]*}-TS"; done \
-      < <(find "$r" -name '*.halo-backup-*' 2>/dev/null)
+    # Several backups of one file are numbered in time order.
+    local n=0 prev=""
+    while IFS= read -r f; do
+      [ "${f%-[0-9]*-[0-9]*}" = "$prev" ] && n=$(( n + 1 )) || n=1
+      prev="${f%-[0-9]*-[0-9]*}"
+      mv "$f" "$prev-TS$n"
+    done < <(find "$r" -name '*.halo-backup-*' 2>/dev/null | LC_ALL=C sort)
     find "$r" -type f -name apikeys.env -exec sed -i -E 's/sk-[A-Za-z0-9]{20,}/sk-KEY/g' {} +
+    find "$r" -type f -name bench.jsonl -exec sed -i -E 's/"ts":[0-9]+/"ts":T/g' {} +
   done
-  local nf='s/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}/halo-backup-TS/g'
+  local nf='s/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}/halo-backup-TS/g; s/"ts":[0-9]+/"ts":T/g; s/finished in [0-9]+s/finished in Ns/g'
   a=$(sed -E "$nf" <<<"$a"); b=$(sed -E "$nf" <<<"$b")
   local trees
   trees=$(diff -r "$sb/res-sh" "$sb/res-py" 2>&1 | sed "s#$sb#SB#g")
@@ -378,6 +384,46 @@ HALO_TEST_ENV="HALO_PORT=$rport" both ask coder hello there --system "be brief" 
 HALO_TEST_ENV="HALO_PORT=$rport" both --json ask fast hi
 HALO_TEST_ENV="HALO_PORT=$rport" both crush-config
 HALO_TEST_ENV="HALO_PORT=$rport" both --json export crush
+
+scenario="bench"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+mkdir -p "$sb/data/halo/bin"
+cat >"$sb/data/halo/bin/llama-bench" <<'STUB'
+#!/usr/bin/env bash
+# Fake llama-bench: one prefill and one decode row, in the format asked for.
+fmt=table; d=0
+while [ $# -gt 0 ]; do case "$1" in -o|-oe) fmt="$1:$2"; shift ;; -d) d="$2"; shift ;; esac; shift; done
+p='{"build_commit":"abc1234","n_prompt":512,"n_gen":0,"n_depth":'$d',"avg_ts":812.345678,"stddev_ts":3.1,"type_k":"q8_0","type_v":"q8_0","n_ubatch":512}'
+g='{"build_commit":"abc1234","n_prompt":0,"n_gen":64,"n_depth":'$d',"avg_ts":70.987,"stddev_ts":0.5,"type_k":"q8_0","type_v":"q8_0","n_ubatch":512}'
+case "$fmt" in
+  -o:jsonl) printf '%s\n%s\n' "$p" "$g" ;;
+  -oe:jsonl) echo "| model | t/s |"; printf 'ggml_vulkan: found\n%s\n%s\n' "$p" "$g" >&2 ;;
+  -o:json) [ "$d" = 4096 ] && { echo "boom: out of memory" >&2; exit 1; }; printf '[%s,%s]\n' "$p" "$g" ;;
+esac
+STUB
+chmod +x "$sb/data/halo/bin/llama-bench"
+both_mut bench
+both_mut --json bench coder
+both_mut bench fast --save-pp
+both_mut bench --bogus
+both_mut bench nosuch
+both_mut bench-ctx coder 8192 4096 100 x
+both_mut --json bench-ctx coder 8192 4096
+HALO_TEST_ENV="HALO_CTX_SIZES=" both_mut bench-ctx
+printf '%s\n' '{"ts":1763460000,"kind":"bench","slot":"coder","model":"m","quant":"Q","n_prompt":512,"n_gen":0,"n_depth":0,"avg_ts":812.35,"stddev_ts":1}' \
+  '{"ts":1763460000,"kind":"bench-ctx","slot":"fast","model":"m","n_prompt":0,"n_gen":64,"n_depth":4096,"avg_ts":33.04,"stddev_ts":0,"cache_type_k":"q8_0"}' \
+  >"$sb/data/halo/bench.jsonl"
+both bench history
+both bench history coder
+both --json bench history fast
+both bench history nosuch
+# Intended fix: one corrupt line made bash's history fail (jq parse error,
+# exit 5); it is skipped now.
+echo 'not json' >>"$sb/data/halo/bench.jsonl"
+out=$(run --json bench history); rc=$?
+expect "a corrupt history line is skipped" "$rc" "0"
+expect "and the good runs still show" "$(jq '.runs | length' <<<"$out")" "2"
 
 scenario="changes"
 stage "$SHARED" coder/q.gguf

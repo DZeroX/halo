@@ -189,6 +189,12 @@ def _module_cmd(module, name):
     return run
 
 
+def _bench_ctx(h, args):
+    from .bench import cmd_bench_ctx
+    h.out.stream = True
+    cmd_bench_ctx(h, args)
+
+
 def _plan(h, args):
     from .plan import cmd_plan
     cmd_plan(h, args)
@@ -243,6 +249,8 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "export": (lambda a: True, _module_cmd("clients", "export")),
     "crush-config": (lambda a: True, _module_cmd("clients", "crush_config")),
     "mcp": (lambda a: True, _module_cmd("clients", "mcp")),
+    "bench": (lambda a: True, _module_cmd("bench", "bench")),
+    "bench-ctx": (lambda a: True, _bench_ctx),
     "config": (lambda a: True, _config),
 }
 
