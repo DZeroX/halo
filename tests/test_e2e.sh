@@ -3,14 +3,14 @@
 #
 #   HALO_E2E=1 bash tests/test_e2e.sh
 #
-# Opt-in, because it downloads about 3.6 GB of small models (cached in
+# Opt-in, because it downloads a few GB of small models (cached in
 # $HALO_E2E_DIR, default ~/.cache/halo-e2e, so later runs are quick), builds
 # whisper.cpp there once, and loads models on the GPU. It never touches your
 # own halo config, weights or service: everything runs under its own
 # XDG_CONFIG_HOME / XDG_DATA_HOME, with its own llama-swap on a free port.
 # Needs an existing 'halo setup' (it reuses your llama-server and llama-swap).
 set -uo pipefail
-[ "${HALO_E2E:-0}" = "1" ] || { echo "skipped: set HALO_E2E=1 to run (downloads ~1.6 GB, uses the GPU)"; exit 0; }
+[ "${HALO_E2E:-0}" = "1" ] || { echo "skipped: set HALO_E2E=1 to run (downloads a few GB of small models, uses the GPU)"; exit 0; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(dirname "$here")"

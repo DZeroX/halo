@@ -1,6 +1,6 @@
-$ halo --yes profile import /tmp/tmp.Jv7HqX1cs1/good.tar.gz one
-rc=0
-  [ ok ] imported profile 'one'. Review it with: halo profile show one
+$ halo profile import SB/evil.tar.gz
+rc=1
+error: config.env in SB/evil.tar.gz sets something other than halo settings
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 82a7e89df2ac9025

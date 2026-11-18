@@ -254,6 +254,7 @@ limit on how much context is useful.
   HALO_SEARCH_DETAIL     results to enrich in search        (8)
   HALO_MEASURED_PP       prefill t/s for fill-time hints    (244)
   HALO_METRICS           1 adds --metrics to llama-server   (0)
+  HALO_VISION            1 serves the vision projector      (0)
   HALO_LISTEN            bind address; see 'halo expose'    (127.0.0.1)
   HALO_UPSTREAM_PORT     first port for model processes     (5800)
   HALO_GUARD_TEMP_C      guard: unload above this GPU temp  (off)

@@ -82,7 +82,9 @@ own user, it can still:
   - `setup` compiles llama.cpp (and, if you ask, whisper.cpp and
     stable-diffusion.cpp) from upstream source and runs it.
   - `setup` downloads a prebuilt `llama-swap` binary from GitHub releases and
-    executes it. There is no signature verification.
+    executes it. Its sha256 is checked against the one pinned in
+    `upstream.lock.json` (or, on `update`, the one GitHub publishes), but
+    there is no signature verification.
   - `models pull` runs the Hugging Face CLI, which is pip-installed code.
   - GGUF files are parsed by llama.cpp, which has had parser CVEs.
 
@@ -97,13 +99,14 @@ packages, does not write to `/etc`, and does not rebuild your initramfs.
 
 | Written | |
 |---|---|
-| `~/.local/share/halo/` | the scripts (`halo`, `halo-resolve`, `halo-metrics`, `halo-mcp`) and the desktop app; llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private) |
+| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`) and the desktop app; what `setup`/`update` installed (`upstream.lock.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private) |
 | `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600), and `client.env` from `halo export env` |
 | `~/.config/systemd/user/halo-swap.service` | the router, a **user** unit, not a system one |
 | `~/.config/systemd/user/halo-monitor.service` | only after `halo monitor enable`: the telemetry recorder and guard |
 | `~/.local/share/applications/halo.desktop`, `~/.local/share/icons/.../halo.svg` | only after `halo gui --install-desktop` |
 | `~/.config/autostart/halo.desktop` | only after `halo gui --autostart on` |
-| other programs' config: `~/.config/crush/crush.json`, `~/.config/opencode/opencode.json`, `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
+| `~/.config/fish/completions/halo.fish` | only if fish is installed: tab completion, from `install.sh` |
+| other programs' config: `~/.config/crush/crush.json`, `~/.config/opencode/opencode.json`, `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish`, `~/.codex/config.toml`, `~/.qwen/settings.json`, `~/.config/halo/claude-code.env` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
 
 To remove it:
 
@@ -186,6 +189,24 @@ way.
 your RAM to 112 GiB. Without it you can run one large model at a time; with it,
 `coder` and `fast` stay resident together and `qwen3.5-122b` fits at 4-bit.
 See [Running untuned](#running-untuned) for what running without it costs.
+
+### Keeping it current
+
+`halo setup` installs the llama.cpp, stable-diffusion.cpp and whisper.cpp
+commits, the llama-swap release and the huggingface_hub version named in
+`upstream.lock.json`: a combination tested on this hardware. `halo update`
+moves to the newest llama.cpp and llama-swap, but checks them before they
+replace anything that works:
+
+- the new llama-server must accept every flag your router config uses;
+- the llama-swap download must match the sha256 GitHub publishes for it;
+- the new llama-swap must accept your router config (`-validate`).
+
+If a check fails, the installed binaries stay and halo says why. `halo update
+--check` shows what is available against the tested pins, `halo update
+--rollback` returns to the llama.cpp commit you had before, and `halo doctor`
+checks the installed binaries against your config at any time. What is
+installed is recorded in `~/.local/share/halo/upstream.lock.json`.
 
 ## The desktop app
 
@@ -295,7 +316,7 @@ The default is built for tokens per second at a 256K context:
 - **Why Qwen3.6-35B-A3B.** It activates 3B parameters per token and only 10
   of its 40 layers use full attention, so the KV cache at 256K is about 5 GiB
   and it keeps its speed deep into the context. It embeds MTP layers:
-  measured 57 -> 79 t/s on a Flow Z13.
+  measured 59.5 -> 79 t/s on a Flow Z13.
 - **Why the abliterated build.** huihui-ai's abliteration removes refusals
   from the same weights. It ships plain llama-quantize Q5_K (25 GB), which
   reads fewer bytes per token than Unsloth's UD-Q5_K_XL (27 GB). Measured
@@ -481,9 +502,9 @@ in the swe-bench.github.io repo. It is still the wrong input here:
 
 1. **Entries are systems, not models.** The board ranks scaffold+model
    combinations. No field maps to a GGUF repo.
-2. **Most local models aren't on it.** GLM-4.7-Flash's 59.2 and Laguna XS's
-   70.9 are self-reported model-card figures; official submission requires
-   reasoning traces that open-weight labs mostly skip.
+2. **Most local models aren't on it.** The figures model cards quote are
+   self-reported; official submission requires reasoning traces that
+   open-weight labs mostly skip.
 3. **Score is the wrong sort key for this box.** Ranking by SWE-bench puts
    GLM-5.2 (744B) and Kimi K3 (2.8T) on top — neither fits 128 GB. What decides
    your experience is *active* parameters and quantized footprint.
@@ -539,6 +560,9 @@ halo export fish --write          # OPENAI_* variables for every new fish shell
 | `env` | `~/.config/halo/client.env` | writes it; source it from `~/.bashrc` or `~/.zshrc` |
 | `fish` | `~/.config/fish/conf.d/halo.fish` | writes it; fish loads it in every new shell |
 | `mcp` | Claude Code's user settings | runs `claude mcp add --scope user halo -- halo mcp` |
+| `codex` | `~/.codex/config.toml` | creates it (Responses API); an existing one is never rewritten |
+| `qwen-code` | `~/.qwen/settings.json` | merges halo's slots into its OpenAI-compatible models; your default model is kept |
+| `claude-code` | `~/.config/halo/claude-code.env` | writes `ANTHROPIC_*` variables for llama-server's Anthropic-compatible API; start with `(. ~/.config/halo/claude-code.env && claude)` |
 
 Anything `--write` changes is copied to `<file>.halo-backup-<date>` first, and
 a file holding an API key is made readable only by you. The app's
@@ -558,7 +582,25 @@ halo mcp --print-config                             # print the line above, and 
 Its tools: `halo_status`, `list_slots`, `catalog`, `ask_slot`, `telemetry`,
 `memory_plan`, `bench_history`, `router_logs`, and with `--allow-mutations`
 `start_router`, `stop_router`, `select_model`, `load_slot`, `unload`. Every
-tool runs the `halo` CLI, so the same checks and locks apply.
+tool runs the `halo` CLI, so the same checks and locks apply. It speaks MCP
+2025-11-25: requests run concurrently (a `ping` answers while a model is
+still writing), a cancelled request stops its halo process, results come as
+structured content too, and halo's state, catalog, memory plan and router log
+are readable as resources (`halo://state`, `halo://catalog`, `halo://plan`,
+`halo://logs`).
+
+Images: with `HALO_VISION=1` (`halo config --set HALO_VISION=1`, then
+`halo restart`) a chat model whose vision projector (`mmproj`) is downloaded
+gets it, and accepts images in `/v1/chat/completions`:
+
+```bash
+halo ask coder "What is in this screenshot?" --image ~/shot.png
+```
+
+The projector costs about 1 GiB more memory per model process.
+
+Tab completion: `install.sh` sets it up for fish; for bash or zsh add
+`source <(halo completions bash)` (or `zsh`) to your shell's rc file.
 
 ## Using it from other machines
 
@@ -820,6 +862,15 @@ it will pick larger quants on its own.
 
 ## Design notes
 
+- halo is one Python package (`src/halo`, standard library only) behind a
+  small launcher; the desktop app and the MCP server use the same code. The
+  router config is generated by `swapconfig.py`; settings are declared once
+  in `settings.py`, which `config`, `help config` and the app's Settings page
+  all read. The tests pin its behaviour: golden router configs, recorded
+  command output, and an inventory test that fails when anything a user can
+  reach has no test.
+- Upstream versions are pinned in `upstream.lock.json` (see
+  [Keeping it current](#keeping-it-current)).
 - Every generated chat command uses `--jinja`. Without it, tool-calling breaks
   in every agent client.
 - mmap is used by default. `--no-mmap` reads the file into page cache and then
@@ -839,7 +890,7 @@ it will pick larger quants on its own.
 - MTP speculative decoding is on for models whose GGUF embeds MTP layers
   (catalog field `"mtp"`, the draft length). The model drafts its own next
   tokens, which is where `--parallel 1` pays off. Measured on a Flow Z13:
-  `qwen3.6-35b` 57 -> 79 t/s at draft length 2, `qwen3.5-122b` 24 -> 36 t/s
+  `qwen3.6-35b` 59.5 -> 79 t/s at draft length 2, `qwen3.5-122b` 24 -> 36 t/s
   at 3. Longer drafts were slower (the 122B managed 28 t/s at 6), so the
   catalog ships the measured best rather than vendor suggestions. No draft
   model is downloaded for MTP. Set `HALO_MTP=0` to turn it off everywhere, or
@@ -922,7 +973,8 @@ and `halo help json` for scripting. The app's Help page shows the same topics.
 
 ```bash
 bash tests/run_all.sh                         # every suite below, no network, a sandbox each
-HALO_E2E=1 bash tests/test_e2e.sh             # real downloads (~3.6 GB, cached) and real models on the GPU
+UPDATE=1 bash tests/test_commands.sh          # re-record output after an intended change (review the diff)
+HALO_E2E=1 bash tests/test_e2e.sh             # real downloads (a few GB of small models, cached) and real models on the GPU
 HALO_E2E=1 bash tests/test_e2e_rollback.sh    # update and rollback with three real llama.cpp builds
 HALO_E2E=1 bash tests/test_sweep.sh           # every command and subcommand, for real, in a sandbox
 ```
@@ -932,6 +984,11 @@ HALO_E2E=1 bash tests/test_sweep.sh           # every command and subcommand, fo
 | `test_config.sh` | the generated router config against golden files; `models clean` and `rm` safety |
 | `test_json.sh` | the `--json` contract, non-interactive forms, exit codes, locking, download progress |
 | `test_features.sh` | speculative decoding, server flags, slot kinds, the memory plan, API keys and exposure, export and `--write`, profiles, MCP, update and rollback |
+| `test_commands.sh` | every command whose output does not depend on the machine, against recorded output: exit code, stdout, stderr and the systemctl, journalctl, router and Hub calls it made (stubs, a fake router and a fake Hub); a `sudo` that refuses is on the PATH throughout |
+| `test_diff.sh` | 565 recorded cases from the port to Python, each checked against the bash implementation at the time: output, exit code and every file a change left behind |
+| `test_inventory.py` | every command, `models` subcommand, export target, help topic, setting and MCP tool has a test that covers it |
+| `test_catalog.py` | the catalog schema |
+| `test_install.sh` | install, upgrade (catalog backups) and uninstall in a throwaway `HOME` |
 | `test_resolve.py` | quant parsing and choice in `halo-resolve` |
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
 | `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router |
@@ -945,308 +1002,4 @@ none of them touches your service, config, weights or other programs' files.
 
 ## Version history
 
-**Since 2.0**
-
-- Catalog refreshed 2026-11-05 against llama.cpp 6023692 (November shootout,
-  each model measured at 256K context on this machine):
-
-  | Model | Decode, empty / 64K / 196K | With MTP | Prompt, empty / 64K / 196K |
-  |---|---|---|---|
-  | Qwen3.6-35B-A3B | 59.5 / 42.1 / 27.4 t/s | 79 t/s (draft 2) | 1410 / 468 / 188 t/s |
-  | Flint | 61.0 / 38.9 / 23.5 t/s | no MTP layers | 1185 / 377 / 158 t/s |
-
-  Qwen3.6 stays the default in every slot. Flint is added as a `coder`
-  option. Xing4.0-29B-A4B is left out: it hung the GPU's compute queue.
-- 2026-11-12: the chat catalog is Unsloth's quants plus abliterated builds
-  of them. Laguna-XS (AtomicChat) is removed; `qwen3.8-flash-next` moves to
-  Unsloth's Dynamic v3.1 quants (UD-IQ1_M fits the default budget). Added
-  `qwen3.6-35b-abliterated` and `qwen3.8-flash-next-abliterated` (huihui-ai).
-  The abliterated Qwen3.6 is the new default in every slot, measured with
-  q8_0 KV, ub 1024 and MTP 2 against Unsloth's Qwen3.6:
-
-  | | Unsloth UD-Q5_K_XL | Abliterated Q5_K |
-  |---|---|---|
-  | Decode, empty / 64K / 196K | 59.2 / 47.2 / 34.0 t/s | 70.6 / 54.2 / 37.2 t/s |
-  | Prompt, empty / 64K | 1407 / 471 t/s | 1425 / 479 t/s |
-  | Server with MTP, acceptance | 70-73 t/s, 84-91% | 79-83 t/s, 84-92% |
-  | 172K needle | found | found |
-- 2026-11-18: images move to `qwen-image-2.1-turbo`, the open-weights leader on
-  Arena's text-to-image board, distilled to 8 steps. Measured at 1024×1024 on
-  stable-diffusion.cpp 532d2c1 (Vulkan): 43 s per image warm (4.8 s per step,
-  4.3 s VAE decode), correct text in the image. The F16 diffusion model is
-  slower here (64 s, 7.4 s per step), so the catalog uses Unsloth's Q8_0.
-  Catalog image entries can now come in `parts` (text encoder, VAE).
-- 2026-11-17: abliterated and Heretic Qwen builds with MTP. The default in
-  every slot is now `qwen3.6-35b-opus-abliterated`. Added
-  `qwen3.6-35b-heretic`, `qwen3.8-27b-abliterated` and `qwen3.5-122b-heretic`.
-  `qwen3.8-flash-next-abliterated` now points at SC117's build; huihui-ai's
-  is `qwen3.8-flash-next-abliterated-unsloth`. Measured with llama.cpp
-  e0949d0, q8_0 KV and ub 1024:
-
-  | | Abliterated (old default) | Opus distill | Heretic | Qwen3.8-27B |
-  |---|---|---|---|---|
-  | Decode, empty / 64K / 196K (t/s) | 69.8 / 53.9 / 37.7 | 70.4 / 53.4 / 37.6 | 69.5 / 53.6 / 36.7 | 10.7 / 9.5 / 7.8 |
-  | With MTP, acceptance | 79-83 t/s, 84-92% | 77-80 t/s, 80-83% | 78-80 t/s, 85-87% | 24 t/s (draft 3), 80-84% |
-  | Coder answer / bash / puzzle | 19.3 / 12.9 / 37.5 s | 13.9 / 9.8 / 5.6 s | 22.1 / 14.0 / 40.3 s | 60.6 / 52.6 / 38.4 s |
-  | Code correct, tool call, 197K needle | yes | yes | yes | yes |
-
-  A Fable-5 distill Heretic build (mradermacher) was dropped: its MTP block
-  is incomplete and llama.cpp refuses to load it. The 122B heretic and
-  Flash-Next builds have not been measured yet.
-- MTP heads shipped as separate files: catalog `mtp_sidecar: true` makes
-  `halo models refresh` resolve one `mtp-*.gguf` head beside the weights
-  (`mtp_quant` picks its quant; its bytes count toward the budget), and halo
-  serves it with `--spec-type draft-mtp --spec-draft-model`. `halo-resolve`
-  ranks `Q3_K_L`.
-- `halo-resolve`: llama-quantize's short names `Q5_K`, `Q4_K` and `Q3_K` are
-  ranked (they had been ignored, so huihui-ai's repo resolved to Q2_K);
-  patch files are never weights; a catalog entry's `include` regex limits
-  which files of a mixed repo count (`HALO_RESOLVE_INCLUDE`).
-- Qwen3.6 runs with a q8_0 KV cache by default (catalog `cache_type_k` /
-  `cache_type_v`): measured +11% decode at 64K and +16% at 196K, unchanged
-  at short context, with the 197K needle test still passing. Your own
-  `halo models flags` override wins; `halo models flags <id>` shows the
-  cache type in effect. Also measured and not adopted: UD-Q4_K_XL (+3%) and
-  `--ubatch-size 2048` (slower prompts).
-- `halo-resolve`: each quant uses one file set, and copies whose names differ
-  only in letter case are dropped with a warning (they had been counted
-  twice). `*imatrix*` files are never treated as weights. `Q5_0` is ranked.
-- A catalog schema test (`tests/test_catalog.py`): field types, slot
-  defaults, `files` for speech and image models.
-- Thinking budgets per slot: the catalog gives `coder` 1024 tokens
-  (`think_budget`), `HALO_THINK_<slot>` overrides it, for any chat slot.
-  `slots rm` clears a removed slot's budget, and a leftover per-slot
-  setting no longer blocks `profile load`, `profile import` or `--unset`. Measured on everyday
-  coding requests: about 2x faster to the finished answer.
-- The shared chat model is preloaded again when aux slots (embedding,
-  speech, image) exist; an added image slot had cost it its preload, so the
-  first request after a start waited for a cold load.
-- `halo bench` and `bench-ctx` run llama-bench with the model's served KV
-  cache type and ubatch. The history records the cache types and ubatch,
-  `bench history` shows a KV column, and `models quants` only counts runs
-  with the cache type the model is served with.
-- `install.sh` refreshes the catalog in `~/.config/halo` on upgrade (old copy
-  kept as a dated `.bak`).
-- Fixed: the Integrations page could show the previous client's file and
-  Apply button when its reload after Apply finished after you had switched
-  client.
-
-**2.0**
-
-- The desktop app (`halo gui`) with a system tray icon, covering every
-  command: Dashboard, Slots, Chat (with side-by-side comparison and an Images
-  tab), Catalog, Hub, Activity, Disk, Logs (with a request log), Settings,
-  Profiles, Access and API keys, Telemetry, Benchmarks, Doctor, System tuning,
-  Setup and update, Integrations, Help.
-- `--json`, `--yes` and `--quiet` on every command; JSON Lines progress for
-  downloads, builds and benchmarks; exit codes 3 (needs `--yes`) and 75 (lock
-  held).
-- Non-interactive `models select`, `config --set` / `--unset` / `--schema`,
-  `models clean --yes`. One settings table drives the guided config, `--show`,
-  validation and the app's form.
-- `halo state`, `load`, `unload`, `models info`, `models readme`, `bench
-  history`, `bench --save-pp`, `logs --no-follow --since`.
-- Telemetry: `halo-metrics`, `telemetry`, `top`, `monitor`, `history`, and the
-  thermal and battery `guard`.
-- `ask`; `export` for nine clients, saying where each config goes, with
-  `--write` to merge or create it (backed up); an MCP server (`halo mcp`).
-- `apikey` and `expose` (LAN or Tailscale, keys required, kept out of the
-  router config).
-- `plan`, `models quants`, `models spec` (MTP, n-gram, draft models),
-  `models flags`, `update --check` and `update --rollback`.
-- `slots` with embedding, rerank, speech-to-text (whisper.cpp) and image
-  (stable-diffusion.cpp) kinds; matching models in the catalog.
-- `profile` save, load, show, import and export, with automatic switching on
-  AC and battery.
-- The lock is re-entrant, records its holder, and no longer truncates the
-  holder's record when another command fails to get it.
-- **Behaviour change:** `models rm` now asks before deleting. On a terminal
-  answer y; in scripts pass `--yes` (without it, exit code 3 and nothing is
-  deleted). `models clean` likewise refuses without a terminal or `--yes`.
-- `halo-resolve` gained `quants`, `readme` and `ggufinfo`, and falls back to
-  the token `hf auth login` saved when `HF_TOKEN` is not set.
-- Fixed along the way: `models pull` refused every download when the models
-  directory did not exist yet, and exited 0 when nothing downloaded; `status`
-  ignored a router not started by systemd; `profile list` failed on a profile
-  without a note; a systemd that could not be reached aborted `expose` and
-  `apikey` after they had written the unit; the desktop app no longer claims a
-  desktop-file name it does not have (which the portal rejected with a
-  warning); `halo load` reported failure for speech and image models that
-  had loaded (it asked them for a `/health` page they do not have);
-  `history --json` said `recording` whenever a history file existed, not
-  only while the recorder is writing.
-
-**1.0** — first release.
-
-Everything before this was pre-release iteration, not a shipped version. That
-process found 39 defects, and the ones worth knowing about because they shaped
-the current design:
-
-**Security and data loss**
-
-- Path traversal in `models rm`: the guard tested `[ -d "$MODEL_DIR/$slot" ]`,
-  which a traversing path satisfies, so `models rm ../bin` deleted the binaries
-  directory. Slot arguments are now validated against the declared slot list.
-- Unquoted model paths reached llama-swap's `cmd:`, which it executes. GGUF
-  filenames come from Hugging Face, so they are attacker-influenced. Paths are
-  single-quoted with embedded quotes escaped.
-- The uninstaller deleted models the user had just declined to delete, because
-  `$DATA_DIR` contains `$MODEL_DIR`. The binaries step now detects that models
-  are still present and removes only the build tree, binaries, and venv.
-
-**Failure modes that could wedge the system**
-
-- `MemoryMax` is a hard cgroup kill; combined with `Restart=on-failure` and no
-  rate limit, a model that could not fit was OOM-killed and retried forever.
-  Now `MemoryHigh` with `StartLimitBurst=3`.
-- No free-space check before downloading. CachyOS defaults to btrfs, where a
-  full filesystem can go effectively read-only. Checked now, cumulatively
-  across a whole `pull all`, with a 5 GiB floor.
-- A failed `update` was unrecoverable: `git reset --hard` on a shallow clone
-  discards the previous commit. The prior SHA is saved and printed on failure,
-  and binaries are copied rather than symlinked into the build tree.
-- No locking against concurrent runs. Mutating commands take an `flock`;
-  read-only ones deliberately do not.
-
-**Correctness**
-
-- `mmproj` projector files were classified as their own quant group, so
-  choosing a quant would silently omit them and break vision on gemma-4. They
-  are attached to every quant group now.
-- `die` inside `$(...)` only exits the subshell, so a corrupt catalog printed
-  empty output and carried on. Validation happens up front.
-- Missing `jq` degraded silently rather than erroring.
-- `spirv-headers` and `spirv-tools` were absent from the dependency check,
-  because it only probed for executables and these ship no binary. They now
-  fail the check instead of failing the build.
-- Integer division floored the quant budget to 0 on low-memory machines.
-
-**Fixes made before release**
-
-- `F32` was listed as unquantized but missing from `QUANT_RANK`, so pinning it
-  silently failed. Added to the rank list.
-- `quant_of` used substring matching, so `Q2_K` matched inside `Q2_K_S` and
-  `IQ1_S` matched inside `UD-IQ1_S`. Now uses regex token boundaries.
-- File count in `models pull` reported twice the real number. Each file
-  adds two arguments (`--include` and the path), so the count is halved.
-- `mmproj` files could be selected as the model path in `slot_model_path`,
-  breaking multimodal models. Now excluded from the path search.
-- `llama-swap` could never be updated after install. `halo update` now
-  re-downloads it.
-- `llama-cli` was built but never used. Removed from the build.
-- `HALO_THREADS` was hardcoded to 16. Now defaults to `nproc`.
-- `set_config_var` interpolated the key name into a regex without escaping.
-  Now escapes regex metacharacters.
-- `models_search` called `models_add` without holding the lock. Now wraps in
-  `with_lock`.
-- `install_catalog` did not invalidate the catalog cache after replacing the
-  file. Now calls `catalog_invalidate`.
-- `models_pull` called `models_refresh` (which calls `write_swap_config`)
-  mid-loop for each unresolved slot. Now collects and refreshes once.
-- `cmd_start`/`cmd_stop`/`cmd_enable`/`cmd_disable` reported success even when
-  nothing changed. Now check `is-active`/`is-enabled` first.
-- `hf download` exit code was not checked. Now captured with a resume hint.
-- `PENDING_KIB` was not reconciled after a failed download. Now subtracted.
-- `halo-resolve` could print raw Python tracebacks for unexpected exceptions.
-  Now caught with a clean error message.
-- `halo-resolve` only tried the `main` branch. Now falls back to `master`.
-- Pagination cap of 20 pages was silent. Now prints a warning.
-- `sort` commands used locale-dependent ordering. Now use `LC_ALL=C`.
-- `models` usage message was missing `upgrades`, `disk`, and `clean`.
-- Doctor help hardcoded "1.0". Now uses `$HALO_VERSION`.
-- Dead code `print_manual_steps` removed.
-- `models.json` had a broken note on `qwen3-14b` (leading `. `).
-- Test suite expanded from 31 to 61 tests; fragile import hack replaced.
-- `config --show` was missing `HALO_QUANT_CEILING` from its output.
-- `cmd_info` in `halo-resolve` did not validate its budget argument, unlike
-  `cmd_resolve`. Now catches `ValueError` with a clean message.
-- `with_lock` silently skipped locking when `flock` was absent. Now warns.
-- `bench-ctx` did not check for an empty sizes array. Now dies with a message.
-- `crush-config` built its JSON array with one `jq` subprocess per model.
-  Now builds in a single pass.
-- `config --edit` did not check the editor's exit code. Now warns on failure.
-- `setup_llama_cpp` did not check `git clone`, `git fetch`, or `cmake`
-  configure failures. Now each has an explicit error message.
-- `cmd_bench` did not check `llama-bench` exit code. Now dies with a message.
-- `cmd_setup` silently ignored unknown arguments. Now validates options.
-- Temp files from `resolved_set`, `models_add`, `models_forget`, and
-  `setup_llama_swap` were leaked on failure. Now cleaned up.
-- `next_page_url` only checked `segments[1]` for `rel`, missing pagination
-  links where `rel` appears in a later segment or with different quoting.
-- `halo doctor` reported "0 models" for a corrupt `resolved.json`. Now
-  validates the JSON and tells you to re-run `refresh`.
-- `cmd_status` made two HTTP requests to `/running`. Now fetches once.
-- `SLOTS` was populated from the shipped catalog only, so user-defined slots
-  from `models.user.json` were silently rejected. Now uses `catalog_read`.
-- `valid_slot` allowed spaces and dashes in slot names, which broke
-  `SLOT_$slot` indirect expansion and unquoted `$(active_slots)` iteration.
-  Now validates against `^[a-zA-Z_][a-zA-Z0-9_]*$`.
-- `models_upgrades` and `models_discover` used `|| discover_rc=$?` on a
-  process substitution, which never captures the exit code. Resolver
-  failures were indistinguishable from "nothing found". Now captures
-  output to a variable and checks the exit code.
-- `models_search` showed "nothing found" on resolver failure instead of
-  the actual error. Now distinguishes the two.
-- `models_refresh` and `models_add` captured resolver stderr with `2>&1`,
-  swallowing pagination warnings into parsed output. Now captures stderr
-  separately and passes warnings through.
-- `cmd_start` and `cmd_restart` gave no helpful message on `systemctl`
-  failure. Now says "Check: halo logs".
-- `install.sh` failed with a generic error on missing source files. Now
-  checks all required files upfront with a clear message.
-- Speculative-decoding sidecars (`MTP/mtp-*.gguf`, `dspark-*.gguf`) were
-  grouped as quants. On Qwen3.8-Flash-Next a 5 GB MTP head was offered as
-  "Q4_K_M" for a 177B model and would have been auto-selected. They are
-  now skipped, and `slot_model_path` never picks one as the model.
-- UD quants missing from `QUANT_RANK` (`UD-IQ4_XS`, `UD-Q8_K_XL`, and
-  others) matched their plain label, because `-` counts as a token
-  boundary. When a repo shipped both, their files merged into one group
-  with double the size. All current UD labels are ranked now, and an
-  unknown UD quant is left unrecognised rather than mislabelled.
-- MTP speculative decoding for models that embed MTP layers, with the
-  `HALO_MTP` kill switch, plus an opt-in `HALO_UBATCH`.
-- Speed-first layout: slots selecting one model share one process, one
-  download and one directory. Per-slot request profiles (`profile`,
-  `sampling`), preload at startup, slot names listed in `/v1/models`,
-  `HALO_CACHE_RAM` and `HALO_SLOT_PARAMS`. `crush-config` points Crush's
-  small model at `fast` when it is the same process.
-- `models clean` could not tell a redundant copy from the only one. It now
-  protects whichever copy is actually served, even when a stale quant sits in
-  the owning slot's directory. `tests/test_config.sh` covers it, alongside
-  golden files for the generated router config.
-- Shared weights now stay reachable when the slot holding them moves to
-  another model. The remaining slots keep being served from that copy,
-  `clean` keeps it, and `select` no longer suggests deleting it.
-- `models clean` leaves a slot's directory alone when its model has no
-  resolved file list, rather than guessing which copy is real.
-- `models rm` warns about every slot actually served from what it deletes,
-  and names the right slot when asked to remove one that holds nothing.
-- A quant pin on any slot sharing a model applies to it, whichever slot
-  `refresh` reaches first. Conflicting pins are reported.
-- `config --edit` applies what was just saved instead of the values read at
-  startup, and rejects invalid ones immediately.
-- A misspelled `HALO_QUANT_CEILING` or pinned quant is rejected with the list
-  of known names. The ceiling typo used to disable the limit silently, and
-  the pin typo fell back to automatic selection. A pin the repo does not offer
-  is now reported.
-- `halo-resolve` no longer warns about a truncated file list for repos with
-  no GGUF files.
-- Catalog refreshed again: every entry re-checked against the Hub's GGUF
-  metadata and its model card. GLM-4.7-Flash, Qwen3-14B and Granite 4 had
-  wrong context lengths. Entries under 256K and superseded Qwen3 releases
-  were removed, and Qwen3.8-Flash-Next was added (with `IQ2_XS` and `Q2_0`
-  ranked for its GSQ quants). MTP was enabled for Qwen3.8-27B, whose GGUF
-  embeds it. Speeds are now all measured on a Flow Z13 and show the MTP
-  figure where there is one.
-- Catalog refreshed for September 2026. The defaults are now all 256K-context
-  MoEs. Removed entries that no longer fit a 67 GiB budget or had been
-  superseded (`qwen3-coder-480b`, `qwen3-235b`, `nemotron-3-super`,
-  `devstral-small`, `mistral-small-32`, and `glm-4.6-air`, whose repo is gone).
-
-**What earlier versions did to your system**
-
-Pre-release builds wrote to `/etc/modprobe.d`, `/etc/systemd/zram-generator.conf.d`,
-and `/etc/udev/rules.d`, rebuilt the initramfs, changed the tuned profile, and
-removed `amdvlk`. 1.0 does none of that: `halo tune` prints those changes with
-rollback steps and applies nothing. If you ran a pre-release `setup`,
-`uninstall.sh` detects the leftover files and tells you how to revert them.
+See [CHANGELOG.md](CHANGELOG.md).

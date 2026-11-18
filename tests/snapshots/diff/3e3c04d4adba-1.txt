@@ -1,4 +1,4 @@
-$ halo profile import /tmp/tmp.lEiaTa0AN8/good.tar.gz
+$ halo profile import SB/good.tar.gz
 rc=0
   [ ok ] imported profile 'Two'. Review it with: halo profile show Two
 --- files
@@ -9,7 +9,7 @@ cfg/halo/profiles/Two/config.env 7ef70bfa8efed59a
 cfg/halo/profiles/Two/meta.json c6deb775c0c422fb
 cfg/halo/profiles/Two/slots.conf 86acbf694891bc4b
 cfg/halo/profiles/one/config.env 82a7e89df2ac9025
-cfg/halo/profiles/one/meta.json a304ee39aed0afc0
+cfg/halo/profiles/one/meta.json cb49cc098eca0a66
 cfg/halo/profiles/one/resolved.json 03825ff1d992d7fd
 cfg/halo/profiles/one/slots.conf 95e39509905bcef2
 cfg/halo/resolved.json 03825ff1d992d7fd

@@ -35,14 +35,19 @@ run_case() {
     HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1 </dev/null
 }
 
-compare() {  # compare <recorded text>
-  local key n file
-  key=$(printf '%s|%s' "$scenario" "$*" | sha1sum | cut -c1-12)
-  shift
+compare() {  # compare <args as typed>; the recorded text is in $got
+  local key n file args
+  # The sandbox path differs every run: name the case without it.
+  args=$(sed "s#$sb#SB#g" <<<"$1")
+  key=$(printf '%s|%s' "$scenario" "$args" | sha1sum | cut -c1-12)
   n=$(( ${seen_case[$key]:-0} + 1 )); seen_case[$key]=$n
   file="$snapdir/$key-$n.txt"
-  if [ "${UPDATE:-0}" = "1" ] || [ ! -f "$file" ]; then
-    printf '%s\n' "$got" >"$file"; echo "  WROTE $scenario: $*"; pass=$(( pass + 1 )); return
+  got=$(sed "s#$sb#SB#g" <<<"$got")
+  if [ "${UPDATE:-0}" = "1" ]; then
+    printf '%s\n' "$got" >"$file"; echo "  WROTE $scenario: $args"; pass=$(( pass + 1 )); return
+  fi
+  if [ ! -f "$file" ]; then
+    echo "  FAIL  $scenario: $args (no recording; run with UPDATE=1 and review it)"; fail=$(( fail + 1 )); return
   fi
   if diff -u "$file" <(printf '%s\n' "$got") >"$sb/diff"; then
     echo "  PASS  $scenario: $*"; pass=$(( pass + 1 ))
@@ -63,7 +68,7 @@ both() {
   case " $* " in *" disk "*|*" clean "*|*" rm "*) out=$(sizes <<<"$out") ;; esac
   if host_dependent "$@"; then out="(output depends on the machine)"; fi
   got=$(printf '$ halo %s\nrc=%s\n%s' "$*" "$rc" "$out")
-  compare "$*" "$@"
+  compare "$*"
 }
 
 # both_mut: a command that changes things; its files are recorded too.
@@ -77,7 +82,7 @@ both_mut() {
               "$(normalize <"$f" | sed -E 's/"created": [0-9]+/"created": T/' | sha256sum | cut -c1-16)"
           done | LC_ALL=C sort)
   got=$(printf '$ halo %s\nrc=%s\n%s\n--- files\n%s' "$*" "$rc" "$out" "$files")
-  compare "$*" "$@"
+  compare "$*"
 }
 
 commands() {

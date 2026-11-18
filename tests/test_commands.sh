@@ -136,9 +136,13 @@ snap() {
   )
   got=$(printf '%s\n' "$got" | norm | ${SNAP_FILTER:-cat})
   local file="$snapdir/$name.txt"
-  if [ "${UPDATE:-0}" = "1" ] || [ ! -f "$file" ]; then
+  if [ "${UPDATE:-0}" = "1" ]; then
     printf '%s\n' "$got" >"$file"
     echo "  WROTE $name"; pass=$(( pass + 1 ))
+    return
+  fi
+  if [ ! -f "$file" ]; then
+    echo "  FAIL  $name (no recording; run with UPDATE=1 and review it)"; fail=$(( fail + 1 ))
     return
   fi
   if diff -u "$file" <(printf '%s\n' "$got") >"$sb/diff"; then
@@ -328,8 +332,11 @@ mcpsnap() {
         true)
   got=$(printf '%s\n' "$got" | norm | ${SNAP_FILTER:-cat})
   local file="$snapdir/mcp-$name.txt"
-  if [ "${UPDATE:-0}" = "1" ] || [ ! -f "$file" ]; then
+  if [ "${UPDATE:-0}" = "1" ]; then
     printf '%s\n' "$got" >"$file"; echo "  WROTE mcp-$name"; pass=$(( pass + 1 )); return
+  fi
+  if [ ! -f "$file" ]; then
+    echo "  FAIL  mcp-$name (no recording; run with UPDATE=1)"; fail=$(( fail + 1 )); return
   fi
   if diff -u "$file" <(printf '%s\n' "$got") >"$sb/diff"; then
     echo "  PASS  mcp-$name"; pass=$(( pass + 1 ))
