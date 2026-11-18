@@ -88,6 +88,11 @@ if [ -f "$catalog" ] && ! cmp -s "$here/models.json" "$catalog"; then
   install -m 0644 "$here/models.json" "$catalog"
   catalog_msg="Catalog updated: $catalog (previous saved as $(basename "$backup")). Run 'halo restart' if the service is running."
 fi
+# Keep the three newest catalog backups; every upgrade used to add one more.
+if [ -d "$(dirname "$catalog")" ]; then
+  find "$(dirname "$catalog")" -maxdepth 1 -name 'models.json.*.bak' -printf '%f\n' 2>/dev/null \
+    | LC_ALL=C sort -r | tail -n +4 | while IFS= read -r old; do rm -f -- "$(dirname "$catalog")/$old"; done
+fi
 # Keep the uninstaller with the install, so deleting the extracted archive
 # does not leave you without a way to remove halo.
 install -m 0755 "$here/uninstall.sh" "$dest/uninstall.sh"

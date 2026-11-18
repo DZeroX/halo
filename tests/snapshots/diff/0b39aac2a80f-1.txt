@@ -5,7 +5,7 @@ error: Revoke key 'two'? Clients using it stop working. -- confirmation needed; 
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env e7cb8da05425ea1f
 cfg/halo/config.env cdff074b95c8bdd2
-cfg/halo/llama-swap.yaml f64196f4536cb0dd
+cfg/halo/llama-swap.yaml 0e7b8db87f329f39
 cfg/halo/models.json 09c708d34d43c120
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a

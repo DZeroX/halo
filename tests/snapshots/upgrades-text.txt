@@ -5,8 +5,8 @@ rc=0
 
   Your slots
   [ ok ] coder (widget-7b): fits at Q8_0 8.5G
-  [warn] fast (qwen3.6-35b): could not reach the Hub
-  [warn] reason (qwen3.6-35b): could not reach the Hub
+  [warn] fast (qwen3.6-35b): repository not found
+  [warn] reason (qwen3.6-35b): repository not found
 
   Newer repos in families you already use
   Searching 2 model families (pass terms to widen).

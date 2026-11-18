@@ -3,9 +3,9 @@ rc=0
 ==> Checking for newer releases and what fits 67 GiB
 
   Your slots
-  [warn] coder (qwen3.6-35b): could not reach the Hub
-  [warn] fast (qwen3.6-35b): could not reach the Hub
-  [warn] reason (qwen3.6-35b): could not reach the Hub
+  [warn] coder (qwen3.6-35b): repository not found
+  [warn] fast (qwen3.6-35b): repository not found
+  [warn] reason (qwen3.6-35b): repository not found
 
   Newer repos in families you already use
   Searching 3 model families (pass terms to widen).

@@ -5,7 +5,7 @@ rc=0
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 5117e452fcbfdba3
-cfg/halo/llama-swap.yaml 707e3bd68ae41f6f
+cfg/halo/llama-swap.yaml 33b8361d1acb8995
 cfg/halo/models.json 09c708d34d43c120
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

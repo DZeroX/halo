@@ -203,7 +203,7 @@ def cmd_monitor(h: Halo, args: list[str]) -> None:
 def cmd_history(h: Halo, args: list[str]) -> None:
     o = h.out
     require_metrics(h)
-    since, points = "3600", "600"
+    since, points = "3600", ""
     i = 0
     while i < len(args):
         a = args[i]
@@ -218,13 +218,14 @@ def cmd_history(h: Halo, args: list[str]) -> None:
         else:
             raise o.usage("usage: halo history [--since SECONDS] [--points N]")
         i += 1
-    if not (re.fullmatch(r"[0-9]+", since) and re.fullmatch(r"[0-9]+", points)):
+    if not (re.fullmatch(r"[0-9]+", since) and re.fullmatch(r"[0-9]*", points)):
         raise o.usage("--since and --points take numbers")
     sys.stdout.flush()
     if h.json:
-        subprocess.run([h.metrics, "history", "--since", since, "--points", points, "--db", h.telemetry_db])
+        subprocess.run([h.metrics, "history", "--since", since, "--points", points or "600", "--db", h.telemetry_db])
         return
-    r = subprocess.run([h.metrics, "history", "--since", since, "--points", "12", "--db", h.telemetry_db],
+    # A table for people: 12 rows unless --points asks for more or fewer.
+    r = subprocess.run([h.metrics, "history", "--since", since, "--points", points or "12", "--db", h.telemetry_db],
                        stdout=subprocess.PIPE)
     try:
         d = jsonfmt.loads(r.stdout.decode("utf-8", "replace"))
@@ -241,7 +242,7 @@ def cmd_history(h: Halo, args: list[str]) -> None:
     for row in rows:
         busy = str(fl(row[1]))[:4]
         batt = row[8] if row[8] not in (None, False) else "-"
-        o.line("  %s  %s\t%dW\t%d\t%dG\t%s" % (time.strftime("%H:%M", time.gmtime(row[0])), busy, fl(row[3]), fl(row[4]),
+        o.line("  %s  %s\t%dW\t%d\t%dG\t%s" % (time.strftime("%H:%M", time.localtime(row[0])), busy, fl(row[3]), fl(row[4]),
                                              int((row[2] or 0) / 1073741824 // 1), jsonfmt.text(batt)))
 
 

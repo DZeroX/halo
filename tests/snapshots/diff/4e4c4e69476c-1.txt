@@ -3,7 +3,7 @@ rc=2
 error: --kind must be chat, embedding, rerank, stt or image
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml 3de6324f4ac13be9
+cfg/halo/llama-swap.yaml 754ad797ff4633b5
 cfg/halo/models.json 09c708d34d43c120
 cfg/halo/models.user.json ea1039c1e2a7284c
 cfg/halo/resolved.json 03825ff1d992d7fd

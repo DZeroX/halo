@@ -170,7 +170,7 @@ def bench_history(h: Halo, args: list[str]) -> None:
         if not isinstance(r, dict) or (slot and r.get("slot") != slot):
             continue
         try:
-            date = time.strftime("%Y-%m-%d %H:%M", time.gmtime(r.get("ts") or 0))
+            date = time.strftime("%Y-%m-%d %H:%M", time.localtime(r.get("ts") or 0))
         except (TypeError, ValueError, OverflowError):
             continue
         test = ("pp%s" % t(r.get("n_prompt"))) if (r.get("n_prompt") or 0) > 0 else "tg%s" % t(r.get("n_gen"))

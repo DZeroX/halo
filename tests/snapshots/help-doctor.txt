@@ -22,6 +22,6 @@ Examples
 
 Notes
   [fail] on the three binaries before setup is normal.
-  If the version line does not say 2.0, you are running an old copy;
+  If the version line does not say 3.0, you are running an old copy;
   check with: type -a halo
 --- stderr

@@ -185,7 +185,7 @@ def profile_load(h: Halo, name: str) -> None:
     if not h.json:
         o.line(d)
     o.event("diff", {"diff": d})
-    if not confirm(h, "Load profile '%s'? The current setup is saved first as an _autosave profile." % name):
+    if not confirm(h, "Load profile '%s'? The current setup is saved first as an autosave-<date> profile." % name):
         o.note("kept")
         return
     auto = "autosave-" + time.strftime("%Y%m%d-%H%M%S")

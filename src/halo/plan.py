@@ -104,15 +104,17 @@ def plan_doc(h: Halo, ctx_override: str) -> dict[str, Any]:
             continue
         seen.add(key)
         sel = S.selected_for_slot(h, slot)
-        group = S.slot_group(h, slot)
         kind = S.slot_kind(h, slot)
+        # The process's group, decided as the router config decides it, so
+        # the plan counts each process where llama-swap actually puts it.
+        group = "heavy"
         ctx = 0
         for s2 in active:
             if S.swap_key(h, s2) != key:
                 continue
             g2 = S.slot_group(h, s2)
-            if g2 == "fast":
-                group = "fast"
+            if g2 in ("fast", "aux"):
+                group = g2
             c2 = int(h.var("HALO_CTX_FAST") or 0) if g2 == "fast" else 8192 if g2 == "aux" else int(h.var("HALO_CTX_HEAVY") or 0)
             if S.slot_kind(h, s2) != "chat":
                 c2 = 8192

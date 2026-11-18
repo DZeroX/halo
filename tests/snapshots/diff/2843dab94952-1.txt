@@ -7,19 +7,19 @@ rc=0
       "slot": "coder",
       "model": "qwen3.6-35b",
       "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
-      "error": "could not reach the Hub"
+      "error": "repository not found"
     },
     {
       "slot": "fast",
       "model": "qwen3.6-35b",
       "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
-      "error": "could not reach the Hub"
+      "error": "repository not found"
     },
     {
       "slot": "reason",
       "model": "qwen3.6-35b",
       "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
-      "error": "could not reach the Hub"
+      "error": "repository not found"
     }
   ],
   "terms": [

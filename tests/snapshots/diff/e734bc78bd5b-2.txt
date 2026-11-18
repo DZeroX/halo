@@ -29,7 +29,7 @@ rc=0
       "slot": "reason",
       "model": "gone",
       "repo": "acme/Nope-GGUF",
-      "error": "could not reach the Hub"
+      "error": "repository not found"
     }
   ],
   "terms": [

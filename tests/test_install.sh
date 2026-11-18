@@ -44,6 +44,15 @@ expect "backup holds the old catalog" "$(cat "$bak")" "$old"
 expect "your additions untouched" "$(cat "$sb/cfg/halo/models.user.json")" "$user_before"
 check "says what it did" grep -q "Catalog updated: .*previous saved as models.json.*.bak" <<<"$out"
 
+echo "Old catalog backups are pruned"
+for d in 20260101-000000 20260201-000000 20260301-000000 20260401-000000 20260501-000000; do
+  echo '{}' >"$sb/cfg/halo/models.json.$d.bak"
+done
+inst >/dev/null
+expect "three backups are kept" "$(backups)" "3"
+check "the newest ones" test -f "$sb/cfg/halo/models.json.20260501-000000.bak"
+check "the oldest is gone" test ! -e "$sb/cfg/halo/models.json.20260101-000000.bak"
+
 echo "Uninstall"
 # A sudo that refuses and records: nothing here may ever reach for it.
 mkdir -p "$sb/nosudo"

@@ -491,10 +491,10 @@ def models_upgrades(h: Halo, args: list[str]) -> None:
         repo = S.model_field(h, sel, "repo") or ""
         if not repo or repo == "null":
             continue
-        _rc, info, _ = hubcall(h, ["info", repo, str(budget)])
+        _rc, info, err = hubcall(h, ["info", repo, str(budget)])
         info = bash_capture(info)
         if not info:
-            o.warn("%s (%s): could not reach the Hub" % (slot, sel))
+            o.warn("%s (%s): %s" % (slot, sel, hub_reason(err)))
             continue
         fits = awk_field(info, "FITS")
         best = awk_best(info, " ")
@@ -547,10 +547,10 @@ def models_upgrades_json(h: Halo, args: list[str]) -> None:
         repo = S.model_field(h, sel, "repo") or ""
         if not repo or repo == "null":
             continue
-        _rc, info, _ = hubcall(h, ["info", repo, str(budget)])
+        _rc, info, err = hubcall(h, ["info", repo, str(budget)])
         info = bash_capture(info)
         if not info:
-            fit.append({"slot": slot, "model": sel, "repo": repo, "error": "could not reach the Hub"})
+            fit.append({"slot": slot, "model": sel, "repo": repo, "error": hub_reason(err)})
             continue
         i = info_to_json(info)
         best = next((q for q in i["quants"] if truthy(q["fits"])), None)
@@ -564,6 +564,12 @@ def models_upgrades_json(h: Halo, args: list[str]) -> None:
 
 
 # -- add / refresh ------------------------------------------------------------------------
+
+def hub_reason(err: str) -> str:
+    """Why the Hub gave no answer: its own message (a missing or gated repo
+    is not a network problem), or the old generic one."""
+    return err_message(err) if err.strip() else "could not reach the Hub"
+
 
 def err_message(err: str) -> str:
     for line in err.split("\n"):

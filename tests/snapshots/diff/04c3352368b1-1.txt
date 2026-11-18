@@ -6,7 +6,7 @@ error: not a known slot: 'embed'
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env e71f12f40d07d1c5
-cfg/halo/llama-swap.yaml 3de6324f4ac13be9
+cfg/halo/llama-swap.yaml 754ad797ff4633b5
 cfg/halo/models.json 09c708d34d43c120
 cfg/halo/models.user.json 759cd02ccccd6277
 cfg/halo/resolved.json 03825ff1d992d7fd
