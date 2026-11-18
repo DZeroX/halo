@@ -16,6 +16,7 @@ run bash tests/test_config.sh
 run bash tests/test_json.sh
 run bash tests/test_features.sh
 run bash tests/test_commands.sh
+run bash tests/test_diff.sh
 run python3 tests/test_resolve.py
 run python3 tests/test_catalog.py
 run python3 tests/test_inventory.py

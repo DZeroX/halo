@@ -61,9 +61,58 @@ def _regen(h, args):
     write_swap_config(h)
 
 
+def _version(h, args):
+    from .views import cmd_version
+    cmd_version(h, args)
+
+
+def _state(h, args):
+    from .views import cmd_state
+    cmd_state(h, args)
+
+
+def _models_route(a: list[str]) -> bool:
+    sub = a[0] if a else "list"
+    if sub in ("list", "options"):
+        return True
+    if sub == "spec":
+        return len(a) - 1 < 2
+    if sub == "flags":
+        rest = a[1:]
+        return not any(x in ("--set", "--unset") or "=" in x for x in rest)
+    return False
+
+
+def _models(h, args):
+    from . import views
+    h.require_catalog()
+    sub = args[0] if args else "list"
+    if sub == "list":
+        views.models_list(h)
+    elif sub == "options":
+        views.models_options(h)
+    elif sub == "spec":
+        views.models_spec_list(h, args[1] if len(args) > 1 else "")
+    elif sub == "flags":
+        from . import slots as S
+        mid = args[1] if len(args) > 1 else ""
+        if not mid:
+            raise h.out.usage("usage: halo models flags <model-id> [--set key=value ...] [--unset key ...]")
+        if not S.model_exists(h, mid):
+            raise h.out.usage("no model '%s' in the catalog" % mid)
+        for x in args[2:]:
+            if x != "--show":
+                raise h.out.usage("expected --set key=value or --unset key, got '%s'" % x)
+        views.models_flags_show(h, mid)
+
+
 Handler = Callable[..., "int | None"]
 PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "_regen": (lambda a: True, _regen),
+    "version": (lambda a: True, _version),
+    "--version": (lambda a: True, _version),
+    "state": (lambda a: True, _state),
+    "models": (_models_route, _models),
 }
 
 

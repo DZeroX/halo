@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Differential test for the port: every ported read command, run by the
+# Python implementation and by the bash one (libexec/halo-legacy) on the same
+# sandbox, must print the same thing and exit the same way. Removed together
+# with the bash once the port is complete.
+#
+#   bash tests/test_diff.sh
+set -uo pipefail
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+legacy="$repo/libexec/halo-legacy"
+
+both() {
+  local a b ra rb
+  a=$(env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+        HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1 </dev/null); ra=$?
+  b=$(env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+        HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 HALO_SELF="$repo/halo" ${HALO_TEST_ENV:-} \
+        bash "$legacy" "$@" 2>&1 </dev/null); rb=$?
+  # Live readings differ between two runs; everything else must not.
+  local f='s/"(available|swap_used)": [0-9]+/"\1": N/'
+  a=$(sed -E "$f" <<<"$a"); b=$(sed -E "$f" <<<"$b")
+  if [ "$a" = "$b" ] && [ "$ra" = "$rb" ]; then
+    echo "  PASS  $scenario: $*"; pass=$(( pass + 1 ))
+  else
+    echo "  FAIL  $scenario: $* (rc $ra vs $rb)"
+    diff <(printf '%s\n' "$b") <(printf '%s\n' "$a") | head -20 | sed 's/^/        /'
+    fail=$(( fail + 1 ))
+  fi
+}
+
+commands() {
+  both version
+  both --json version
+  both --json state
+  both state
+  both models
+  both models list
+  both --json models list
+  both models options
+  both --json models options
+  both models spec
+  both --json models spec
+  both models spec coder
+  both --json models spec fast
+  both models spec nosuch
+  both models flags
+  both models flags nosuch
+  both models flags qwen3.6-35b
+  both --json models flags qwen3.6-35b
+  both models flags qwen3.6-35b --show
+  both models flags qwen3.6-35b bogus
+  both _regen
+}
+
+SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
+
+scenario="fresh"
+stage ""
+rm -f "$sb/cfg/halo/models.json"
+commands
+
+scenario="shared, not downloaded"
+stage "$SHARED"
+commands
+
+scenario="shared, downloaded"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+commands
+
+scenario="no MTP, no profiles"
+HALO_TEST_ENV="HALO_MTP=0 HALO_SLOT_PARAMS=0" commands
+
+scenario="distinct models, specs and overrides"
+stage $'SLOT_coder="qwen3-coder-next"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="none"\nSPEC_coder="ngram-mod"' \
+  coder/a.gguf fast/b-00001-of-00002.gguf fast/b-00002-of-00002.gguf
+resolve qwen3-coder-next a.gguf
+resolve qwen3.6-35b b-00001-of-00002.gguf b-00002-of-00002.gguf
+printf '%s\n' '{"models":[{"id":"mine","slot":"coder","repo":"x/y","note":"my model","params_total":7,"params_active":7}],' \
+  '"overrides":{"qwen3.6-35b":{"ctx":"32768","cache_type_k":"q8_0","extra":"--no-warmup"}}}' >"$sb/cfg/halo/models.user.json"
+commands
+both models flags mine
+
+scenario="user slots of every kind"
+stage "$SHARED" coder/q.gguf embed/e.gguf
+resolve qwen3.6-35b q.gguf
+resolve nomic-embed-1.5 e.gguf
+printf '%s\n' '{"models":[],"slots":{"embed":{"purpose":"vectors","default":"nomic-embed-1.5","group":"aux","kind":"embedding"},' \
+  '"talk":{"purpose":"speech","default":"none","group":"aux","kind":"stt"}}}' >"$sb/cfg/halo/models.user.json"
+commands
+
+scenario="bad files"
+stage "$SHARED"
+echo 'not json' >"$sb/cfg/halo/resolved.json"
+echo '{"models": [' >"$sb/cfg/halo/models.user.json"
+commands_no_flags() { local f; f=$(declare -f commands | grep -v 'models flags qwen3.6-35b'); eval "${f/commands/commands_nf}"; commands_nf; }
+commands_no_flags
+# Intended fix: bash crashed on a corrupt models.user.json here (jq parse
+# error, exit 5); the port treats it as having no overrides.
+out=$(run models flags qwen3.6-35b); rc=$?
+expect "corrupt models.user.json: flags exits 0" "$rc" "0"
+check "and reports the defaults" grep -q "no overrides" <<<"$out"
+echo '{}' >"$sb/cfg/halo/models.json"
+both models list
+both --json state
+
+finish

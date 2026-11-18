@@ -7,13 +7,12 @@ which wins (so `HALO_PORT=8081 halo ...` works for one command).
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from functools import cached_property
 from typing import Any
 
-from . import VERSION, envfile
+from . import VERSION, envfile, jsonfmt
 from .output import Out
 
 # HALO_* variables that are flags or internal, never settings.
@@ -149,13 +148,13 @@ class Halo:
         the same id replaces the shipped one in place; user slots are added."""
         try:
             with open(self.catalog_file) as fh:
-                base = json.load(fh)
+                base = jsonfmt.load(fh)
         except (OSError, ValueError):
             return None
         try:
             if os.path.getsize(self.user_catalog) > 0:
                 with open(self.user_catalog) as fh:
-                    user = json.load(fh)
+                    user = jsonfmt.load(fh)
                 return merge_catalog(base, user)
         except (OSError, ValueError, TypeError, AttributeError):
             pass
@@ -166,7 +165,7 @@ class Halo:
         try:
             if os.path.getsize(self.user_catalog) > 0:
                 with open(self.user_catalog) as fh:
-                    return json.load(fh)
+                    return jsonfmt.load(fh)
         except (OSError, ValueError):
             pass
         return None
@@ -198,7 +197,7 @@ class Halo:
             raise o.die("no catalog found. Run: halo setup")
         try:
             with open(self.catalog_file) as fh:
-                data = json.load(fh)
+                data = jsonfmt.load(fh)
         except ValueError:
             raise o.die("%s is not valid JSON" % self.catalog_file) from None
         if not (isinstance(data, dict) and truthy(data.get("slots")) and truthy(data.get("models"))):
@@ -211,7 +210,7 @@ class Halo:
         printed nothing)."""
         try:
             with open(self.resolved_file) as fh:
-                data = json.load(fh)
+                data = jsonfmt.load(fh)
             return data
         except (OSError, ValueError):
             return None
