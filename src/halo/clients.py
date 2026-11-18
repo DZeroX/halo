@@ -1,0 +1,399 @@
+"""Connecting clients: halo export <target> [--write], crush-config, and the
+MCP server's entry point."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+from . import jsonfmt, router
+from . import slots as S
+from .context import Halo
+
+EXPORT_TARGETS = "crush opencode aider continue openwebui litellm env fish mcp"
+
+
+def model_label(h: Halo, slot: str) -> str:
+    sel = S.selected_for_slot(h, slot)
+    repo = S.model_field(h, sel, "repo") or ""
+    label = sel
+    if repo and repo != "null":
+        label = repo.rsplit("/", 1)[-1]
+        for suffix in ("-GGUF", "-gguf"):
+            if label.endswith(suffix):
+                label = label[: -len(suffix)]
+                break
+    return label
+
+
+def export_rows(h: Halo) -> list[tuple[str, str, str, str]]:
+    rows = []
+    for sid in S.active_slots(h):
+        if S.slot_model_path(h, sid) is None:
+            continue
+        g = S.slot_group(h, sid)
+        ctx = h.var("HALO_CTX_FAST") if g == "fast" else "8192" if g == "aux" else h.var("HALO_CTX_HEAVY")
+        sel = S.selected_for_slot(h, sid)
+        o = S.model_override(h, sel, "ctx")
+        if o:
+            ctx = o
+        label = model_label(h, sid)
+        quant = S.resolved_get(h, sel, "quant") or ""
+        if quant:
+            label = "%s (%s)" % (label, quant)
+        rows.append((sid, "%s: %s" % (sid, label), ctx, S.slot_kind(h, sid)))
+    return rows
+
+
+def crush_doc(h: Halo) -> tuple[dict, str, str, str] | None:
+    """The Crush config, plus (primary, small, live) for the notes; None when
+    no chat model is downloaded."""
+    live = router.get(h, "/v1/models", 3)
+    ids = [sl for sl in S.active_slots(h) if S.slot_kind(h, sl) == "chat" and S.slot_model_path(h, sl) is not None]
+    if not ids:
+        return None
+    models = []
+    for sid in ids:
+        ctx = h.var("HALO_CTX_FAST") if S.slot_group(h, sid) == "fast" else h.var("HALO_CTX_HEAVY")
+        o_ctx = S.model_override(h, S.selected_for_slot(h, sid), "ctx")
+        if o_ctx.isdigit():
+            ctx = o_ctx
+        label = model_label(h, sid) or sid
+        quant = S.resolved_get(h, S.selected_for_slot(h, sid), "quant") or ""
+        if quant:
+            label = "%s (%s)" % (label, quant)
+        models.append({"id": sid, "name": "%s: %s" % (sid, label), "context_window": jsonfmt.loads(ctx),
+                       "default_max_tokens": 16384, "cost_per_1m_in": 0, "cost_per_1m_out": 0,
+                       "supports_tools": True})
+    primary = small = ids[0]
+    key = S.swap_key(h, primary)
+    for sid in ids:
+        if sid != primary and S.swap_key(h, sid) == key and S.slot_group(h, sid) == "fast":
+            small = sid
+            break
+    doc = {"$schema": "https://charm.land/crush.json",
+           "providers": {"halo": {"name": "halo (local)", "type": "llamacpp", "base_url": router.endpoint_url(h) + "/v1",
+                                  "api_key": "local", "models": models}},
+           "models": {"large": {"model": primary, "provider": "halo"}, "small": {"model": small, "provider": "halo"}}}
+    return doc, primary, small, live
+
+
+def cmd_crush_config(h: Halo, args: list[str]) -> None:
+    o = h.out
+    h.require_catalog()
+    built = crush_doc(h)
+    if built is None:
+        raise o.die("no chat models downloaded. Run: halo models select, then halo models pull all")
+    doc, primary, small, live = built
+    o.line(jsonfmt.pretty(doc))
+    if sys.stdout.isatty():
+        sys.stdout.flush()
+
+        def notes():
+            o.blank()
+            o.note("Save it with:  halo crush-config > ~/.config/crush/crush.json")
+            if not live:
+                o.note("Service not running; start it with: halo start")
+            if small == primary:
+                o.note("large and small point at the same model on purpose: splitting them")
+                o.note("makes Crush load two at once, which can exceed GTT.")
+            else:
+                o.note("small uses '%s': same loaded model, so no extra memory." % small)
+        _to_stderr(o, notes)
+
+
+def _to_stderr(_out, fn) -> None:
+    """Run fn with the Out's writes going to stderr (bash's `{ ...; } >&2`)."""
+    real = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        fn()
+    finally:
+        sys.stdout.flush()
+        sys.stdout = real
+
+
+def tilde(h: Halo, path: str) -> str:
+    return "~" + path[len(h.home):] if path.startswith(h.home) else path
+
+
+def cmd_export(h: Halo, args: list[str]) -> None:
+    o = h.out
+    h.require_catalog()
+    target = args[0] if args else ""
+    write = len(args) > 1 and args[1] == "--write"
+    targets = EXPORT_TARGETS.split()
+    if not target:
+        raise o.usage("usage: halo export <%s> [--write]" % "|".join(targets))
+    if target not in targets:
+        raise o.usage("unknown target '%s' (one of: %s)" % (target, EXPORT_TARGETS))
+    url = router.endpoint_url(h) + "/v1"
+    if not router.is_loopback(h.var("HALO_LISTEN", "127.0.0.1")):
+        try:
+            host = socket.gethostname().split(".")[0] or "localhost"
+        except OSError:
+            host = "localhost"
+        url = "http://%s:%s/v1" % (host, h.var("HALO_PORT"))
+    key = S.apikey_first(h)
+    rows = export_rows(h)
+    if not rows and target != "mcp":
+        raise o.die("no models downloaded yet. Run: halo models pull all")
+    chat = [r[0] for r in rows if r[3] == "chat"]
+    first = chat[0] if chat else ""
+    second = first
+    for s in chat:
+        if s == first:
+            continue
+        if S.swap_key(h, s) == S.swap_key(h, first) and S.slot_group(h, s) == "fast":
+            second = s
+            break
+    names = S.apikey_names(h)
+    hint = ("Contains the API key '%s'; keep the file private." % names[0]) if key else ""
+    k = key or "local"
+    mode, command, steps, content, path = "write", "", [], "", ""
+    if target == "crush":
+        path, mode = os.path.join(h.home, ".config/crush/crush.json"), "merge"
+        built = crush_doc(h)
+        if built is None:
+            raise o.die("could not build the Crush config")
+        doc = built[0]
+        if key:
+            doc["providers"]["halo"]["api_key"] = key
+        content = jsonfmt.pretty(doc)
+        steps = ["Crush reads its global settings from ~/.config/crush/crush.json (a crush.json in a project overrides it).",
+                 "Apply adds the 'halo (local)' provider to that file, keeping everything else, and makes halo's '%s' "
+                 "Crush's large model and '%s' its small one." % (first, second),
+                 "Start crush; switch between the halo models in its model picker."]
+    elif target == "opencode":
+        path, mode = os.path.join(h.home, ".config/opencode/opencode.json"), "merge"
+        content = jsonfmt.pretty({
+            "$schema": "https://opencode.ai/config.json",
+            "provider": {"halo": {"npm": "@ai-sdk/openai-compatible", "name": "halo (local)",
+                                  "options": {"baseURL": url, "apiKey": k},
+                                  "models": {r[0]: {"name": r[1], "limit": {"context": jsonfmt.loads(r[2]), "output": 16384}}
+                                             for r in rows if r[3] == "chat"}}},
+            "model": "halo/%s" % first, "small_model": "halo/%s" % second})
+        steps = ["OpenCode reads its global settings from ~/.config/opencode/opencode.json (an opencode.json in a project adds to it).",
+                 "Apply adds the 'halo' provider to that file, keeping everything else; it makes halo the default model only if you have none set.",
+                 "Run opencode and pick a halo model with /models."]
+    elif target == "aider":
+        path, mode = os.path.join(h.home, ".aider.conf.yml"), "manual"
+        content = ("# Aider settings for halo (%s)\nopenai-api-base: %s\nopenai-api-key: %s\nmodel: openai/%s\n"
+                   "weak-model: openai/%s" % (url, url, k, first, second))
+        steps = ["Aider reads ~/.aider.conf.yml, then .aider.conf.yml in your git repo, then in the current directory; later ones win.",
+                 "Apply creates ~/.aider.conf.yml. If you already have one, add these five lines to it yourself.",
+                 "Run aider in a repository: '%s' writes the code, '%s' does commit messages and summaries." % (first, second)]
+    elif target == "continue":
+        path, mode = os.path.join(h.home, ".continue/config.yaml"), "manual"
+        lines = ["name: halo\nversion: 1.0.0\nschema: v1\nmodels:\n"]
+        for sid, label, ctx, kind in rows:
+            if kind in ("stt", "image"):
+                continue
+            roles = "[chat, edit, apply]"
+            if kind == "embedding":
+                roles = "[embed]"
+            if kind == "rerank":
+                roles = "[rerank]"
+            if kind == "chat" and sid == second and second != first:
+                roles = "[chat, edit, apply, autocomplete]"
+            lines.append('  - name: "%s"\n    provider: openai\n    model: %s\n    apiBase: %s\n    apiKey: %s\n    roles: %s\n'
+                         % (label, sid, url, k, roles))
+            if kind == "chat":
+                lines.append("    defaultCompletionOptions:\n      contextLength: %s\n" % ctx)
+        content = "".join(lines).rstrip("\n")
+        steps = ["The Continue extension (VS Code, JetBrains) reads ~/.continue/config.yaml.",
+                 "Apply creates it. If you already have one, copy the entries under 'models:' into your own 'models:' list.",
+                 "Reload the editor window and pick a halo model in Continue's model menu."]
+    elif target == "openwebui":
+        path, mode = os.path.join(h.home, "open-webui.env"), "write"
+        durl = url.replace("127.0.0.1", "host.docker.internal", 1)
+        content = ("# Open WebUI connection to halo. Pass with: docker run --env-file ~/open-webui.env ...\n"
+                   "# From inside a container, use host.docker.internal (add --add-host=host.docker.internal:host-gateway).\n"
+                   "OPENAI_API_BASE_URL=%s\nOPENAI_API_KEY=%s\nENABLE_OLLAMA_API=false" % (durl, k))
+        steps = ["Already running Open WebUI? Open Admin Panel > Settings > Connections, add an OpenAI API connection with URL "
+                 "%s and key %s. No file needed." % (durl, k),
+                 "Starting it fresh with Docker? Apply saves ~/open-webui.env, then run: docker run -d -p 3000:8080 --env-file "
+                 "~/open-webui.env --add-host=host.docker.internal:host-gateway -v open-webui:/app/backend/data "
+                 "ghcr.io/open-webui/open-webui:main",
+                 "Open http://localhost:3000; halo's slots appear as models."]
+    elif target == "litellm":
+        path, mode = os.path.join(h.home, ".config/litellm/halo.yaml"), "manual"
+        content = ("model_list:\n" + "".join(
+            "  - model_name: %s\n    litellm_params:\n      model: openai/%s\n      api_base: %s\n      api_key: %s\n"
+            % (sid, sid, url, k) for sid, _l, _c, _k in rows)).rstrip("\n")
+        steps = ["Apply saves ~/.config/litellm/halo.yaml (or merge the model_list entries into a config you already use).",
+                 "Run: litellm --config ~/.config/litellm/halo.yaml",
+                 "Clients then use http://localhost:4000 with the slot names as model names."]
+    elif target == "env":
+        path, mode = os.path.join(h.config_dir, "client.env"), "write"
+        content = ("# Generated by halo export env. OpenAI-compatible tools read these.\nexport OPENAI_BASE_URL=%s\n"
+                   "export OPENAI_API_BASE=%s\nexport OPENAI_API_KEY=%s\nexport OPENAI_MODEL=%s" % (url, url, k, first))
+        steps = ["For bash or zsh. Apply saves ~/.config/halo/client.env.",
+                 "Then add this line to ~/.bashrc or ~/.zshrc:  [ -f ~/.config/halo/client.env ] && . ~/.config/halo/client.env",
+                 "New terminals point OPENAI_BASE_URL and OPENAI_API_KEY at halo, which many tools pick up on their own."]
+    elif target == "fish":
+        path, mode = os.path.join(h.home, ".config/fish/conf.d/halo.fish"), "write"
+        content = ("# Generated by halo export fish. OpenAI-compatible tools read these.\nset -gx OPENAI_BASE_URL %s\n"
+                   "set -gx OPENAI_API_BASE %s\nset -gx OPENAI_API_KEY %s\nset -gx OPENAI_MODEL %s" % (url, url, k, first))
+        steps = ["For fish. Apply saves ~/.config/fish/conf.d/halo.fish; fish loads every file there when it starts, so nothing else to edit.",
+                 "Open a new terminal: OPENAI_BASE_URL and OPENAI_API_KEY now point at halo."]
+    elif target == "mcp":
+        path, mode = "", "command"
+        command = "claude mcp add --scope user halo -- %s mcp" % h.self_path
+        content = jsonfmt.pretty({"mcpServers": {"halo": {"command": h.self_path, "args": ["mcp"]}}})
+        hint = "Add --allow-mutations after 'mcp' to let the client start, stop and switch models."
+        steps = ["Claude Code: Apply runs '%s' (or run it yourself). Restart Claude Code; /mcp lists halo." % command,
+                 "Other MCP clients (Crush, Cursor, ...): add the JSON below under their MCP servers setting.",
+                 "Read-only by default; %s" % hint]
+    exists = bool(path) and os.path.lexists(path) and os.path.exists(path)
+    if write:
+        export_apply(h, target, mode, path, content, command, exists, key)
+        return
+    shown = tilde(h, path)
+    if h.json:
+        if mode == "command":
+            apply = "Run: %s" % command
+        elif mode == "merge" and exists:
+            apply = "Add halo to %s (backed up first)" % shown
+        elif mode == "manual" and exists:
+            apply = None
+        elif exists:
+            apply = "Replace %s (backed up first)" % shown
+        else:
+            apply = "Create %s" % shown
+        o.line(jsonfmt.pretty({"target": target, "file": shown or None, "path": path or None, "exists": exists,
+                               "mode": mode, "command": command or None, "steps": steps, "content": content,
+                               "hint": hint or None, "apply": apply}))
+        return
+    o.line(content)
+    if sys.stdout.isatty():
+        sys.stdout.flush()
+
+        def notes():
+            o.blank()
+            if path:
+                o.note("Goes in: %s%s" % (shown, "  (exists)" if exists else ""))
+            for st in steps:
+                o.note("- " + st)
+            o.note("Apply it with: halo export %s --write" % target)
+        _to_stderr(o, notes)
+
+
+def export_apply(h: Halo, target: str, mode: str, path: str, content: str, command: str, exists: bool,
+                 key: str) -> None:
+    import tempfile
+
+    from .modelcmds import confirm
+    o = h.out
+    o.stream = True
+    if mode == "command":
+        if not shutil.which("claude", path=h.environ.get("PATH")):
+            raise o.die("the claude CLI is not installed; add the JSON to your MCP client yourself")
+        if not confirm(h, "Run: %s ?" % command):
+            o.note("kept")
+            return
+        sys.stdout.flush()
+        if subprocess.run(command.split()).returncode != 0:
+            raise o.die("claude mcp add failed")
+        o.ok("registered halo as an MCP server for Claude Code")
+        return
+    shown = tilde(h, path)
+    if exists and mode == "manual":
+        raise o.usage("%s already exists; halo will not rewrite it. Add the lines from 'halo export %s' yourself."
+                      % (shown, target))
+    if exists and mode == "write" and not _written_by_halo(path):
+        if not confirm(h, "Replace %s? It was not written by halo; a backup is kept." % shown):
+            o.note("kept")
+            return
+    elif not confirm(h, "%s %s?" % ("Update" if exists else "Create", shown)):
+        o.note("kept")
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if exists:
+        backup = "%s.halo-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+        shutil.copy2(path, backup)
+        o.note("backup: %s" % tilde(h, backup))
+    fd, tmp = tempfile.mkstemp(prefix=".halo-export.", dir=os.path.dirname(path))
+    try:
+        if mode == "merge" and exists:
+            try:
+                with open(path) as fh:
+                    cur = jsonfmt.load(fh)
+                if cur is None or cur is False:
+                    raise ValueError
+            except ValueError:
+                raise o.die("%s is not plain JSON (comments?); add the halo provider yourself" % shown) from None
+            new = jsonfmt.loads(content)
+            try:
+                if target == "crush":
+                    cur.setdefault("providers", {})
+                    if cur["providers"] is None:
+                        cur["providers"] = {}
+                    cur["providers"]["halo"] = new["providers"]["halo"]
+                    models = cur.get("models") if cur.get("models") not in (None, False) else {}
+                    merged = dict(models)
+                    merged.update(new["models"])
+                    cur["models"] = merged
+                    if cur.get("$schema") in (None, False):
+                        cur["$schema"] = new["$schema"]
+                elif target == "opencode":
+                    cur.setdefault("provider", {})
+                    if cur["provider"] is None:
+                        cur["provider"] = {}
+                    cur["provider"]["halo"] = new["provider"]["halo"]
+                    for f in ("model", "small_model", "$schema"):
+                        if cur.get(f) in (None, False):
+                            cur[f] = new[f]
+            except (TypeError, AttributeError, KeyError):
+                raise o.die("could not merge into %s" % path) from None
+            text = jsonfmt.pretty(cur) + "\n"
+        else:
+            text = content + "\n"
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        fd = -1
+        os.chmod(tmp, 0o600 if key else 0o644)
+        if exists and not key:
+            try:
+                os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+            except OSError:
+                pass
+        os.replace(tmp, path)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    o.ok("%s %s" % ("added halo to" if mode == "merge" and exists else "wrote", shown))
+
+
+def _written_by_halo(path: str) -> bool:
+    try:
+        with open(path, errors="replace") as fh:
+            first = fh.readline()
+    except OSError:
+        return False
+    return "Generated by halo" in first or "Open WebUI connection to halo" in first
+
+
+def cmd_mcp(h: Halo, args: list[str]) -> None:
+    o = h.out
+    if args and args[0] == "--print-config":
+        o.line("claude mcp add halo -- %s mcp" % h.self_path)
+        o.line("\n%s" % jsonfmt.pretty({"mcpServers": {"halo": {"command": h.self_path, "args": ["mcp"]}}}))
+        return
+    mcp = os.path.join(h.home_dir, "halo-mcp")
+    if not os.path.isfile(mcp):
+        raise o.die("halo-mcp not found beside the script. Re-run install.sh")
+    env = dict(os.environ)
+    env["HALO_BIN"] = h.self_path
+    py = shutil.which("python3", path=h.environ.get("PATH")) or "python3"
+    sys.stdout.flush()
+    os.execve(py, [py, mcp, *args], env)

@@ -182,6 +182,13 @@ def _setup_cmd(name, lock=False, stream=False):
     return run
 
 
+def _module_cmd(module, name):
+    def run(h, args):
+        import importlib
+        return getattr(importlib.import_module("halo." + module), "cmd_" + name)(h, args)
+    return run
+
+
 def _plan(h, args):
     from .plan import cmd_plan
     cmd_plan(h, args)
@@ -230,6 +237,12 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "update": (lambda a: True, _setup_cmd("update", stream=True)),
     "doctor": (lambda a: True, _setup_cmd("doctor", stream=True)),
     "tune": (lambda a: True, _setup_cmd("tune")),
+    "apikey": (lambda a: True, _module_cmd("access", "apikey")),
+    "expose": (lambda a: True, _module_cmd("access", "expose")),
+    "ask": (lambda a: True, _module_cmd("access", "ask")),
+    "export": (lambda a: True, _module_cmd("clients", "export")),
+    "crush-config": (lambda a: True, _module_cmd("clients", "crush_config")),
+    "mcp": (lambda a: True, _module_cmd("clients", "mcp")),
     "config": (lambda a: True, _config),
 }
 
@@ -238,7 +251,11 @@ def main(argv: list[str]) -> int:
     flags, args = split_globals(argv)
     cmd = args[0] if args else ""
     entry = PORTED.get(cmd)
-    if entry is None or not entry[0](args[1:]) or "--help" in args[1:] or "-h" in args[1:]:
+    # `halo <command> --help` and `halo models <sub> --help`, exactly where
+    # they have always been recognised.
+    wants_help = (len(args) >= 2 and args[1] in ("--help", "-h")) or \
+        (cmd == "models" and len(args) >= 3 and args[2] in ("--help", "-h"))
+    if entry is None or wants_help or not entry[0](args[1:]):
         return run_legacy(argv)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     from . import VERSION

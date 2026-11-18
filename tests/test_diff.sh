@@ -46,6 +46,15 @@ both_mut() {
         HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 HALO_SELF="$repo/halo" ${HALO_TEST_ENV:-} \
         bash "$legacy" "$@" 2>&1 </dev/null); rb=$?
   mkdir -p "$sb/res-sh"; cp -a "$sb/cfg" "$sb/data" "$sb/home" "$sb/res-sh/"
+  # Random keys and timestamped backup names differ between any two runs.
+  local r f
+  for r in "$sb/res-py" "$sb/res-sh"; do
+    while IFS= read -r f; do mv "$f" "${f%-[0-9]*-[0-9]*}-TS"; done \
+      < <(find "$r" -name '*.halo-backup-*' 2>/dev/null)
+    find "$r" -type f -name apikeys.env -exec sed -i -E 's/sk-[A-Za-z0-9]{20,}/sk-KEY/g' {} +
+  done
+  local nf='s/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}/halo-backup-TS/g'
+  a=$(sed -E "$nf" <<<"$a"); b=$(sed -E "$nf" <<<"$b")
   local trees
   trees=$(diff -r "$sb/res-sh" "$sb/res-py" 2>&1 | sed "s#$sb#SB#g")
   # Continue from the bash result, so a sequence builds up state.
@@ -293,6 +302,80 @@ both_mut --json config
 HALO_TEST_ENV="HALO_PORT=4242" both_mut config --set HALO_PORT=5000
 HALO_TEST_ENV="EDITOR=true" both_mut config --edit
 HALO_TEST_ENV="EDITOR=false" both_mut config --edit
+
+scenario="clients and access"
+stage "$SHARED" coder/q.gguf embed/e.gguf
+resolve qwen3.6-35b q.gguf
+resolve nomic-embed-1.5 e.gguf
+printf '%s\n' '{"models":[],"slots":{"embed":{"purpose":"v","default":"nomic-embed-1.5","group":"aux","kind":"embedding"}}}' \
+  >"$sb/cfg/halo/models.user.json"
+for t in crush opencode aider continue openwebui litellm env fish mcp; do
+  both export "$t"
+  both --json export "$t"
+done
+both export
+both export bogus
+both crush-config
+both --json crush-config
+both apikey
+both --json apikey list
+both expose
+both --json expose
+both_mut --yes export aider --write
+both_mut --json --yes export fish --write
+both_mut export env --write
+mkdir -p "$sb/home/.config/crush" "$sb/home/.config/opencode"
+echo '{"providers":{"other":{"name":"x"}},"models":{"large":{"model":"m","provider":"other"}},"theme":"dark"}' \
+  >"$sb/home/.config/crush/crush.json"
+echo '{"model":"other/m","provider":{"other":{}}}' >"$sb/home/.config/opencode/opencode.json"
+both_mut --yes export crush --write
+both_mut --yes export opencode --write
+echo '// comment' >"$sb/home/.config/opencode/opencode.json"
+both_mut --yes export opencode --write
+# A stand-in claude CLI: the real one must never run from a test.
+mkdir -p "$sb/claudebin"
+printf '#!/bin/sh\necho "claude $*" >>"$HOME/claude.calls"\n' >"$sb/claudebin/claude"
+chmod +x "$sb/claudebin/claude"
+PATH="$sb/claudebin:$PATH" both_mut --yes export mcp --write
+PATH="$sb/claudebin:$PATH" both_mut export mcp --write
+both_mut --json apikey new
+both_mut apikey new my_key
+both_mut apikey new "bad name"
+both_mut apikey show nosuch
+both_mut apikey revoke nosuch
+both_mut apikey bogus
+both_mut expose bogus
+both_mut expose lan
+both_mut --json expose local
+printf 'HALO_KEY_one=sk-aaa\nHALO_KEY_two=sk-bbb\n' >"$sb/cfg/halo/apikeys.env"
+chmod 600 "$sb/cfg/halo/apikeys.env"
+both apikey
+both apikey show two
+both --json apikey show one
+both export env
+both --json export opencode
+both_mut --yes apikey revoke one
+both_mut apikey revoke two
+both_mut --yes expose lan
+printf 'HALO_LISTEN=0.0.0.0\n' >>"$sb/cfg/halo/config.env"
+both expose
+both --json export aider
+both_mut --yes apikey revoke two
+rm -f "$sb/cfg/halo/apikeys.env"; sed -i '/HALO_LISTEN/d' "$sb/cfg/halo/config.env"
+both ask
+both ask nosuch hi
+both ask coder
+both ask coder hi --max-tokens x
+both ask coder hello there
+rport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+mkdir -p "$sb/rstate"
+python3 "$here/fixtures/fake_router.py" 127.0.0.1 "$rport" "$sb/rstate" & rpid=$!
+trap 'kill $hub_pid $rpid 2>/dev/null; rm -rf "$sb"' EXIT
+for _ in $(seq 50); do curl -fs "http://127.0.0.1:$rport/running" >/dev/null 2>&1 && break; sleep 0.1; done
+HALO_TEST_ENV="HALO_PORT=$rport" both ask coder hello there --system "be brief" --max-tokens 9
+HALO_TEST_ENV="HALO_PORT=$rport" both --json ask fast hi
+HALO_TEST_ENV="HALO_PORT=$rport" both crush-config
+HALO_TEST_ENV="HALO_PORT=$rport" both --json export crush
 
 scenario="changes"
 stage "$SHARED" coder/q.gguf
