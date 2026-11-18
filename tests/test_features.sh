@@ -508,7 +508,59 @@ out=$(printf '%s\n' 'null' '5' '{"jsonrpc":"2.0","id":7,"method":"ping"}' | mcp)
 expect "non-object JSON is an invalid request" "$(head -n1 <<<"$out" | jq -r .error.code)" "-32600"
 expect "and the server keeps going" "$(jq -r 'select(.id == 7) | .result | type' <<<"$out")" "object"
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}' | mcp)
-expect "an unsupported protocol version gets ours" "$(jq -r .result.protocolVersion <<<"$out")" "2025-06-18"
+expect "an unsupported protocol version gets ours" "$(jq -r .result.protocolVersion <<<"$out")" "2025-11-25"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' | mcp)
+expect "an older version a client asks for is kept" "$(jq -r .result.protocolVersion <<<"$out")" "2025-06-18"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | mcp --allow-mutations)
+check "tools have titles" jqe '.result.tools | all(.title | type == "string")' "$out"
+check "and strict input schemas" jqe '.result.tools | all(.inputSchema.additionalProperties == false)' "$out"
+check "and output schemas" jqe '.result.tools | all(.outputSchema.type == "object")' "$out"
+expect "ask_slot is not read-only (it can load a model)" \
+  "$(jq -r '.result.tools[] | select(.name == "ask_slot") | .annotations.readOnlyHint' <<<"$out")" "false"
+expect "stopping the router is not destructive" \
+  "$(jq -r '.result.tools[] | select(.name == "stop_router") | .annotations.destructiveHint' <<<"$out")" "false"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_slots","arguments":{}}}' | mcp)
+check "results come as structuredContent too" jqe '.result.structuredContent.slots | length == 3' "$out"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":9}' | mcp)
+expect "an id without a method is an invalid request" "$(jq -r .error.code <<<"$out")" "-32600"
+out=$(printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"resources/list"}' '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"halo://state"}}' '{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"halo://nope"}}' | mcp)
+expect "resources are listed" "$(jq -r 'select(.id == 4) | .result.resources | map(.uri) | join(",")' <<<"$out")" \
+  "halo://state,halo://catalog,halo://plan,halo://logs"
+check "and readable" jqe 'select(.id == 5) | .result.contents[0].text | fromjson | .slots | length == 3' "$out"
+expect "an unknown resource is an error" "$(jq -r 'select(.id == 6) | .error.code' <<<"$out")" "-32002"
+# A slow router: ping answers while ask_slot waits, and a cancelled call gets
+# no answer.
+cat >"$sb/slow_router.py" <<'PY'
+import http.server, json, sys, time
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send(self, obj):
+        b = json.dumps(obj).encode()
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_GET(self): self.send({"running": []})
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0)); time.sleep(3)
+        self.send({"model": "coder", "choices": [{"message": {"content": "slow"}, "finish_reason": "stop"}]})
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
+PY
+sport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 "$sb/slow_router.py" "$sport" & spid=$!
+sleep 0.5
+smcp() {
+  env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" HALO_GTT_GIB=112 \
+    HALO_PORT="$sport" bash "$halo" mcp 2>/dev/null
+}
+out=$( { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask_slot","arguments":{"slot":"coder","prompt":"hi"}}}' \
+           '{"jsonrpc":"2.0","id":2,"method":"ping"}'; sleep 4; } | smcp)
+expect "ping answers while ask_slot is still waiting" "$(jq -r '.id' <<<"$out" | tr '\n' ',')" "2,1,"
+check "and the answer still arrives" jqe 'select(.id == 1) | .result.content[0].text | fromjson | .content == "slow"' "$out"
+start=$(date +%s)
+out=$( { printf '%s\n' '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask_slot","arguments":{"slot":"coder","prompt":"hi"}}}'; sleep 0.5
+         printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}' '{"jsonrpc":"2.0","id":8,"method":"ping"}'; } | smcp)
+expect "a cancelled call gets no answer" "$(jq -r '.id' <<<"$out" | tr '\n' ',')" "8,"
+check "and stops at once" bash -c "[ \$(( \$(date +%s) - $start )) -lt 3 ]"
+kill "$spid"; wait "$spid" 2>/dev/null
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask_slot","arguments":{"slot":"coder","prompt":"x","max_tokens":"lots"}}}' | mcp)
 expect "a bad argument is a tool error" "$(jq -r .result.isError <<<"$out")" "true"
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"unload","arguments":{"slot":"--yes"}}}' | mcp --allow-mutations)

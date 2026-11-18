@@ -12,8 +12,13 @@ same checks and locks apply as on the command line.
 
 Register with Claude Code:   claude mcp add halo -- halo mcp
 
-Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout. Only the standard
-library is used.
+Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP 2025-11-25,
+and the earlier versions a client asks for). Requests run concurrently, so
+`ping` and quick tools answer while a model is still writing; a request can
+be cancelled (notifications/cancelled stops its halo process) and long ones
+report progress when the client asks. Results come as text and as
+structuredContent. halo's state, catalog, memory plan and router log are
+also readable as resources. Only the standard library is used.
 """
 
 import json
@@ -21,30 +26,63 @@ import os
 import re
 import subprocess
 import sys
+import threading
 
-PROTOCOL = "2025-06-18"
-SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
+PROTOCOL = "2025-11-25"
+SUPPORTED = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SLOT_RE = re.compile(r"^[a-z][a-z0-9_]{0,15}$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 class ToolError(Exception):
     """A bad tool argument: reported to the client as a tool error."""
+
+
 HALO = os.environ.get("HALO_BIN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "halo")
 ALLOW = "--allow-mutations" in sys.argv[1:]
+
+# The halo process each in-flight request runs, so a cancellation can stop it.
+_procs = {}
+_procs_lock = threading.Lock()
+_call = threading.local()
+_out_lock = threading.Lock()
+
+
+def send(obj):
+    with _out_lock:
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
 
 
 def halo(args, stdin=None, timeout=1800):
     """Run halo --json; return (ok, parsed output or text)."""
+    rid = getattr(_call, "rid", None)
     try:
         # "--" first: an argument that happens to read "--yes" stays an argument.
         # No stdin unless given: halo must never read the JSON-RPC stream.
-        kw = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
-        p = subprocess.run([HALO, "--json", "--"] + args, capture_output=True, text=True, timeout=timeout, **kw)
-    except subprocess.TimeoutExpired:
-        return False, "timed out after %ds" % timeout
+        p = subprocess.Popen([HALO, "--json", "--"] + args, stdin=subprocess.PIPE if stdin is not None else
+                             subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     except OSError as exc:
         return False, "could not run halo: %s" % exc
+    if rid is not None:
+        with _procs_lock:
+            _procs[rid] = p
+    try:
+        out, err = p.communicate(input=stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.communicate()
+        return False, "timed out after %ds" % timeout
+    finally:
+        if rid is not None:
+            with _procs_lock:
+                _procs.pop(rid, None)
+
+    class P:
+        returncode = p.returncode
+        stdout = out
+        stderr = err
+    p = P
     out = p.stdout.strip()
     try:
         doc = json.loads(out)
@@ -167,44 +205,76 @@ def mutating(args):
     return ok, summarize_events(doc) if ok else doc
 
 
+SLOT = {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,15}$", "description": "slot name, e.g. coder, fast, reason"}
+OBJ = {"type": "object"}
+LIST = {"type": "object", "properties": {"result": {"type": "array"}}, "required": ["result"]}
+
+# name, title, description, input properties, required, output schema, handler,
+# changes things, annotations (readOnly, destructive, idempotent)
 TOOLS = [
-    ("halo_status", "Router state, loaded models, each slot's model and download status.", {}, t_status, False),
-    ("list_slots", "Each slot (API model name) with its model, quant, size, status and speed.", {}, t_list_slots, False),
-    ("catalog", "Models halo knows, optionally only those offered for one slot.",
-     {"slot": {"type": "string", "description": "only models offered for this slot"}}, t_catalog, False),
-    ("ask_slot", "Ask a local model a question through the router and return its answer.",
-     {"slot": {"type": "string", "description": "slot name, e.g. coder, fast, reason"},
-      "prompt": {"type": "string"},
+    ("halo_status", "Router status", "Router state, loaded models, each slot's model and download status.",
+     {}, [], OBJ, t_status, False, (True, False, True)),
+    ("list_slots", "Slots", "Each slot (API model name) with its model, quant, size, status and speed.",
+     {}, [], OBJ, t_list_slots, False, (True, False, True)),
+    ("catalog", "Model catalog", "Models halo knows, optionally only those offered for one slot.",
+     {"slot": dict(SLOT, description="only models offered for this slot")}, [], LIST, t_catalog, False,
+     (True, False, True)),
+    ("ask_slot", "Ask a local model",
+     "Ask a local model a question through the router and return its answer. A slot whose model is not loaded "
+     "loads it first, which can unload another large model.",
+     {"slot": SLOT, "prompt": {"type": "string", "minLength": 1, "description": "the question"},
       "system": {"type": "string", "description": "optional system prompt"},
-      "max_tokens": {"type": "integer"}}, t_ask, False),
-    ("telemetry", "GPU busy, power, temperature, GTT in use, battery and memory right now.", {}, t_telemetry, False),
-    ("memory_plan", "Whether the selected models fit in GPU memory together, with KV cache estimates.", {},
-     t_plan, False),
-    ("bench_history", "Recorded benchmark results.", {"slot": {"type": "string"}}, t_bench_history, False),
-    ("router_logs", "Recent lines of the router's journal.", {"lines": {"type": "integer"}}, t_logs, False),
-    ("start_router", "Start the router.", {}, lambda a: mutating(["start"]), True),
-    ("stop_router", "Stop the router, freeing all GPU memory.", {}, lambda a: mutating(["stop"]), True),
-    ("select_model", "Choose the model a slot serves (takes effect at the next router restart).",
-     {"slot": {"type": "string"}, "model": {"type": "string", "description": "catalog model id"}},
-     lambda a: mutating(["models", "select", "--set", "%s=%s" % (slot_arg(a), model_arg(a))]), True),
-    ("load_slot", "Load a slot's model now.", {"slot": {"type": "string"}},
-     lambda a: mutating(["load", slot_arg(a)]), True),
-    ("unload", "Unload one slot's model, or every model with 'all'.", {"slot": {"type": "string"}},
-     lambda a: mutating(["unload", slot_arg(a, allow_all=True)]), True),
+      "max_tokens": {"type": "integer", "minimum": 1, "maximum": 131072, "description": "answer length limit"}},
+     ["slot", "prompt"], OBJ, t_ask, False, (False, False, False)),
+    ("telemetry", "Telemetry", "GPU busy, power, temperature, GTT in use, battery and memory right now.",
+     {}, [], OBJ, t_telemetry, False, (True, False, True)),
+    ("memory_plan", "Memory plan", "Whether the selected models fit in GPU memory together, with KV cache estimates.",
+     {}, [], OBJ, t_plan, False, (True, False, True)),
+    ("bench_history", "Benchmark history", "Recorded benchmark results.",
+     {"slot": dict(SLOT, description="only this slot's runs")}, [], OBJ, t_bench_history, False, (True, False, True)),
+    ("router_logs", "Router log", "Recent lines of the router's journal.",
+     {"lines": {"type": "integer", "minimum": 1, "maximum": 5000, "description": "how many lines (default 50)"}},
+     [], LIST, t_logs, False, (True, False, True)),
+    ("start_router", "Start the router", "Start the router.", {}, [], LIST,
+     lambda a: mutating(["start"]), True, (False, False, True)),
+    ("stop_router", "Stop the router", "Stop the router, freeing all GPU memory.", {}, [], LIST,
+     lambda a: mutating(["stop"]), True, (False, False, True)),
+    ("select_model", "Choose a slot's model", "Choose the model a slot serves (takes effect at the next router restart).",
+     {"slot": SLOT, "model": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                              "description": "catalog model id"}},
+     ["slot", "model"], LIST,
+     lambda a: mutating(["models", "select", "--set", "%s=%s" % (slot_arg(a), model_arg(a))]), True,
+     (False, False, True)),
+    ("load_slot", "Load a slot's model", "Load a slot's model now.", {"slot": SLOT}, ["slot"], LIST,
+     lambda a: mutating(["load", slot_arg(a)]), True, (False, False, True)),
+    ("unload", "Unload models", "Unload one slot's model, or every model with 'all'.",
+     {"slot": {"type": "string", "pattern": "^([a-z][a-z0-9_]{0,15}|all)$", "description": "a slot name, or all"}},
+     [], LIST, lambda a: mutating(["unload", slot_arg(a, allow_all=True)]), True, (False, False, True)),
 ]
 
-REQUIRED = {"ask_slot": ["slot", "prompt"], "select_model": ["slot", "model"], "load_slot": ["slot"]}
+RESOURCES = [
+    ("halo://state", "state", "halo state", "Router, slots, loaded models and memory (halo state --json).",
+     ["state"]),
+    ("halo://catalog", "catalog", "Model catalog", "Every model halo knows, per slot (halo models options --json).",
+     ["models", "options"]),
+    ("halo://plan", "plan", "Memory plan", "Whether the selected models fit in GPU memory (halo plan --json).",
+     ["plan"]),
+    ("halo://logs", "logs", "Router log", "The last 200 lines of the router's journal.",
+     ["logs", "200", "--no-follow"]),
+]
 
 
 def tool_list():
     out = []
-    for name, desc, props, _fn, mut in TOOLS:
+    for name, title, desc, props, req, oschema, _fn, mut, (ro, destr, idem) in TOOLS:
         if mut and not ALLOW:
             continue
         out.append({
-            "name": name, "description": desc,
-            "inputSchema": {"type": "object", "properties": props, "required": REQUIRED.get(name, [])},
-            "annotations": {"readOnlyHint": not mut, "destructiveHint": mut},
+            "name": name, "title": title, "description": desc,
+            "inputSchema": {"type": "object", "properties": props, "required": req, "additionalProperties": False},
+            "outputSchema": oschema,
+            "annotations": {"title": title, "readOnlyHint": ro, "destructiveHint": destr, "idempotentHint": idem,
+                            "openWorldHint": False},
         })
     return out
 
@@ -214,7 +284,7 @@ class UnknownTool(Exception):
 
 
 def call_tool(name, args):
-    for tname, _d, _p, fn, mut in TOOLS:
+    for tname, _t, _d, _p, _r, _o, fn, mut, _a in TOOLS:
         if tname != name:
             continue
         if mut and not ALLOW:
@@ -228,8 +298,23 @@ def call_tool(name, args):
         except Exception as exc:  # a bug in a tool is that tool's error, not "unknown tool"
             ok, result = False, "%s: %s" % (type(exc).__name__, exc)
         text = result if isinstance(result, str) else json.dumps(result, indent=1)
-        return {"content": [{"type": "text", "text": text}], "isError": not ok}
+        reply = {"content": [{"type": "text", "text": text}], "isError": not ok}
+        if ok and not isinstance(result, str):
+            reply["structuredContent"] = result if isinstance(result, dict) else {"result": result}
+        return reply
     raise UnknownTool(name)
+
+
+def read_resource(uri):
+    for ruri, _n, _t, _d, args in RESOURCES:
+        if ruri == uri:
+            ok, doc = halo(args, timeout=60)
+            if ok and uri == "halo://logs" and isinstance(doc, list):
+                doc = [e.get("msg") for e in doc if isinstance(e, dict)]
+            if not ok:
+                raise RpcError(-32603, "halo %s failed: %s" % (" ".join(args), doc))
+            return {"contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(doc, indent=1)}]}
+    raise RpcError(-32002, "resource not found: %s" % uri)
 
 
 def handle(msg):
@@ -238,14 +323,23 @@ def handle(msg):
     if method == "initialize":
         asked = params.get("protocolVersion")
         return {"protocolVersion": asked if asked in SUPPORTED else PROTOCOL,
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "halo", "version": os.environ.get("HALO_VERSION", "2.0")},
+                "capabilities": {"tools": {"listChanged": False},
+                                 "resources": {"listChanged": False, "subscribe": False}},
+                "serverInfo": {"name": "halo", "title": "halo local LLM stack",
+                               "version": os.environ.get("HALO_VERSION", "dev")},
                 "instructions": "Local LLM stack on this machine. Slot names (coder, fast, reason, ...) are the "
                                 "model names to pass to ask_slot."}
     if method == "ping":
         return {}
     if method == "tools/list":
         return {"tools": tool_list()}
+    if method == "resources/list":
+        return {"resources": [{"uri": u, "name": n, "title": t, "description": d, "mimeType": "application/json"}
+                              for u, n, t, d, _a in RESOURCES]}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    if method == "resources/read":
+        return read_resource(params.get("uri"))
     if method == "tools/call":
         try:
             return call_tool(params.get("name"), params.get("arguments"))
@@ -260,7 +354,54 @@ class RpcError(Exception):
         self.code = code
 
 
+_cancelled = set()
+_cancelled_lock = threading.Lock()
+
+
+def answer(msg):
+    rid = msg["id"]
+    _call.rid = rid
+    progress = (((msg.get("params") or {}).get("_meta") or {}).get("progressToken")
+                if isinstance(msg.get("params"), dict) else None)
+    stop = threading.Event()
+    if progress is not None:
+        def beat():
+            n = 0
+            while not stop.wait(5):
+                n += 1
+                send({"jsonrpc": "2.0", "method": "notifications/progress",
+                      "params": {"progressToken": progress, "progress": n, "message": "still working"}})
+        threading.Thread(target=beat, daemon=True).start()
+    try:
+        reply = {"jsonrpc": "2.0", "id": rid, "result": handle(msg)}
+    except RpcError as exc:
+        reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": exc.code, "message": str(exc)}}
+    except Exception as exc:  # never die on one bad call
+        reply = {"jsonrpc": "2.0", "id": rid, "error": {"code": -32603, "message": str(exc)}}
+    finally:
+        stop.set()
+    with _cancelled_lock:
+        if rid in _cancelled:
+            _cancelled.discard(rid)
+            return  # a cancelled request gets no answer
+    send(reply)
+
+
+def cancel(params):
+    rid = (params or {}).get("requestId")
+    with _cancelled_lock:
+        _cancelled.add(rid)
+    with _procs_lock:
+        p = _procs.get(rid)
+    if p is not None:
+        try:
+            p.terminate()
+        except OSError:
+            pass
+
+
 def main():
+    workers = []
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -268,22 +409,27 @@ def main():
         try:
             msg = json.loads(line)
         except ValueError:
-            reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
-            print(json.dumps(reply), flush=True)
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
             continue
         if not isinstance(msg, dict):
-            print(json.dumps({"jsonrpc": "2.0", "id": None,
-                              "error": {"code": -32600, "message": "invalid request"}}), flush=True)
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}})
             continue
-        if "id" not in msg or "method" not in msg:
-            continue  # a notification, or a client's reply to us: nothing to answer
-        try:
-            reply = {"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)}
-        except RpcError as exc:
-            reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": exc.code, "message": str(exc)}}
-        except Exception as exc:  # never die on one bad call
-            reply = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": str(exc)}}
-        print(json.dumps(reply), flush=True)
+        if "method" not in msg:
+            if "id" in msg and "result" not in msg and "error" not in msg:
+                send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32600, "message": "invalid request"}})
+            continue  # a client's reply to us: nothing to answer
+        if "id" not in msg:
+            if msg.get("method") == "notifications/cancelled":
+                cancel(msg.get("params"))
+            continue  # other notifications need no answer
+        if msg.get("method") in ("tools/call", "resources/read"):
+            t = threading.Thread(target=answer, args=(msg,), daemon=True)
+            t.start()
+            workers.append(t)
+        else:
+            answer(msg)
+    for t in workers:
+        t.join()
     return 0
 
 
