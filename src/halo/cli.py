@@ -187,16 +187,25 @@ def _plan(h, args):
     cmd_plan(h, args)
 
 
-def _config_route(a: list[str]) -> bool:
-    return bool(a) and a[0] in ("--show", "--schema")
-
-
 def _config(h, args):
-    from . import settings
-    if args[0] == "--show":
+    from . import jsonfmt, settings
+    from .lock import with_lock
+    a = args[0] if args else ""
+    if a == "--edit":
+        return settings.config_edit(h)
+    if a == "--show":
         settings.config_show(h)
+    elif a == "--schema":
+        h.out.line(jsonfmt.pretty(settings.config_json(h, True)))
+    elif a in ("--set", "--unset"):
+        h.out.stream = True
+        with_lock(h, settings.config_set, h, args)
+    elif a == "":
+        h.out.stream = True
+        with_lock(h, settings.config_interactive, h)
     else:
-        h.out.line(__import__("halo.jsonfmt", fromlist=["pretty"]).pretty(settings.config_json(h, True)))
+        raise h.out.usage("unknown option: %s  (try: halo help config)" % a)
+    return None
 
 
 Handler = Callable[..., "int | None"]
@@ -221,7 +230,7 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "update": (lambda a: True, _setup_cmd("update", stream=True)),
     "doctor": (lambda a: True, _setup_cmd("doctor", stream=True)),
     "tune": (lambda a: True, _setup_cmd("tune")),
-    "config": (_config_route, _config),
+    "config": (lambda a: True, _config),
 }
 
 

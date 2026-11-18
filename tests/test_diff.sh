@@ -272,6 +272,28 @@ both doctor
 rm -f "$sb/cfg/halo/models.json" "$sb/cfg/halo/resolved.json"
 both doctor
 
+scenario="config"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+both_mut --json config --set HALO_CTX_HEAVY=65536 --set HALO_CTX_SIZES="8192 16384"
+both_mut config --set HALO_PORT=8081 HALO_UBATCH=1024
+both_mut config --unset HALO_PORT
+both_mut config --set HALO_PORT=99999
+both_mut config --set HALO_NOPE=1
+both_mut config --unset HALO_NOPE
+both_mut config --set HALO_LISTEN=0.0.0.0
+both_mut config --set HALO_QUANT_CEILING=Q6_K HALO_QUANT_coder=bogus
+both_mut config --set HALO_QUANT_coder=Q8_0 HALO_THINK_fast=-1 HALO_GUARD_ON_BATTERY=unload-all HALO_MEASURED_PP=310.5
+both_mut config --set HALO_GUARD_ON_BATTERY=sometimes
+both_mut config --set
+both_mut config --set=HALO_PORT=1
+both_mut config --bogus
+both_mut config
+both_mut --json config
+HALO_TEST_ENV="HALO_PORT=4242" both_mut config --set HALO_PORT=5000
+HALO_TEST_ENV="EDITOR=true" both_mut config --edit
+HALO_TEST_ENV="EDITOR=false" both_mut config --edit
+
 scenario="changes"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf

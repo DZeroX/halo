@@ -215,3 +215,217 @@ def config_show(h: Halo) -> None:
             o.line("  %-24s %-14s %s%s%s" % (key, "<default>", o.DIM, config_default(h, key), o.RESET))
     o.line("\n  %sGTT detected: %s GiB, quant budget %s GiB%s" % (o.DIM, h.gtt_gib, S.quant_budget_gib(h), o.RESET))
     o.line("  %sFile: %s%s" % (o.DIM, h.config_file, o.RESET))
+
+
+# -- changing settings ---------------------------------------------------------------
+
+def config_type(h: Halo, key: str) -> str:
+    """Per-slot keys keep their type even after the slot is gone, so a
+    leftover line can still be unset and a profile from a setup with more
+    slots loads."""
+    if key.startswith("HALO_THINK_") and re.fullmatch(r"HALO_THINK_[a-z][a-z0-9_]*", key):
+        return "think"
+    if key.startswith("HALO_QUANT_") and re.fullmatch(r"HALO_QUANT_[a-z][a-z0-9_]*", key):
+        return "quantopt"
+    for k, t, _g, _i, _d in config_keys(h):
+        if k == key:
+            return t
+    return ""
+
+
+def valid_profile_name(name: str) -> bool:
+    return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}", name) is not None
+
+
+def config_valid(h: Halo, key: str, v: str) -> str | None:
+    """None when valid, else the reason."""
+    t = config_type(h, key)
+    if not t:
+        return "unknown setting %s (see: halo config --show)" % key
+    m = re.fullmatch
+    if t == "portopt":
+        if not v or (m(r"[1-9][0-9]*", v) and 1024 <= int(v) <= 65000):
+            return None
+        return "%s must be a port 1024-65000, or empty" % key
+    if t == "port":
+        if m(r"[1-9][0-9]*", v) and 1 <= int(v) <= 65535:
+            return None
+        return "%s must be a port 1-65535" % key
+    checks = {
+        "int": (r"0|[1-9][0-9]*", "%s must be a whole number"),
+        "intopt": (r"(0|[1-9][0-9]*)?", "%s must be a whole number or empty"),
+        "cacheram": (r"(-1|0|[1-9][0-9]*)?", "%s must be MiB, 0 or -1"),
+        "think": (r"(-1|0|[1-9][0-9]*)?", "%s must be a token count, 0, -1, or empty"),
+        "bool": (r"[01]", "%s must be 0 or 1"),
+        "memsize": (r"([0-9]+[KMGT]?)?", "%s must look like 116G"),
+        "intlist": (r"[1-9][0-9]*( [1-9][0-9]*)*", "%s must be numbers separated by spaces"),
+        "number": (r"(0|[1-9][0-9]*)(\.[0-9]+)?", "%s must be a number"),
+        "listen": (r"([0-9]{1,3}\.){3}[0-9]{1,3}", "%s must be an IPv4 address"),
+        "path": (r"[A-Za-z0-9._/~+-]*", "%s must be a plain file path"),
+    }
+    if t == "ctx":
+        if m(r"[1-9][0-9]*", v) and int(v) >= 512:
+            return None
+        return "%s must be a token count of at least 512" % key
+    if t in checks:
+        pat, msg = checks[t]
+        return None if m(pat, v) else msg % key
+    if t == "profile":
+        return None if not v or valid_profile_name(v) else "%s must be a profile name" % key
+    if t in ("quant", "quantopt"):
+        if t == "quantopt" and not v:
+            return None
+        if v in quant_names(h):
+            return None
+        return "%s: unknown quant %s (see: halo-resolve quants)" % (key, v)
+    if t.startswith("enum:"):
+        opts = t[len("enum:"):]
+        return None if v in opts.split("|") else "%s must be one of: %s" % (key, opts.replace("|", ", "))
+    return "%s has unknown type %s" % (key, t)
+
+
+def regen_fresh(h: Halo) -> None:
+    """Regenerate the router config in a fresh process, which re-reads
+    config.env, so a deleted line really reverts to its default."""
+    import subprocess
+    env = dict(os.environ)
+    env["HALO_JSON"] = "0"
+    import sys
+    sys.stdout.flush()
+    r = subprocess.run(["bash", h.self_path, "_regen"], stdout=subprocess.DEVNULL, env=env)
+    if r.returncode != 0:
+        raise h.out.die("could not regenerate the router config")
+
+
+def config_set(h: Halo, args: list[str]) -> None:
+    from . import files
+    from .router import is_loopback
+    o = h.out
+    sets: list[str] = []
+    unsets: list[str] = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--set":
+            i += 1
+            if i >= len(args):
+                raise o.usage("--set needs KEY=VALUE")
+            sets.append(args[i])
+        elif a.startswith("--set="):
+            sets.append(a[len("--set="):])
+        elif a == "--unset":
+            i += 1
+            if i >= len(args):
+                raise o.usage("--unset needs KEY")
+            unsets.append(args[i])
+        elif "=" in a:
+            sets.append(a)
+        else:
+            raise o.usage("expected KEY=VALUE, got '%s'" % a)
+        i += 1
+    if not sets and not unsets:
+        raise o.usage("usage: halo config --set KEY=VALUE [...] | --unset KEY")
+    for arg in sets:
+        key, _, value = arg.partition("=")
+        why = config_valid(h, key, value)
+        if why:
+            raise o.usage(why)
+        if key == "HALO_LISTEN" and not is_loopback(value) and not S.apikey_names(h):
+            raise o.usage("HALO_LISTEN=%s would serve beyond this machine without a key; create one first: halo apikey new"
+                          % value)
+    for key in unsets:
+        if not config_type(h, key):
+            raise o.usage("unknown setting %s (see: halo config --show)" % key)
+    for arg in sets:
+        key, _, value = arg.partition("=")
+        if key in h.env_keys:
+            o.warn("%s is also set in your environment, which wins for commands run from it" % key)
+        files.set_config_var(h, key, '"%s"' % value if " " in value else value)
+        o.ok("%s = %s" % (key, value))
+    for key in unsets:
+        files.unset_config_var(h, key)
+        o.ok("%s reset to default" % key)
+    regen_fresh(h)
+    o.note("Run 'halo restart' to apply.")
+
+
+def config_edit(h: Halo) -> int:
+    import shutil
+    import subprocess
+
+    from .lock import with_lock
+    o = h.out
+    os.makedirs(h.config_dir, exist_ok=True)
+    if not os.path.isfile(h.config_file):
+        with open(h.config_file, "w") as fh:
+            fh.write("# halo configuration.\n")
+    path = h.environ.get("PATH")
+    editor = h.environ.get("EDITOR", "")
+    if not editor:
+        for cand in ("nano", "vim", "vi", "micro", "helix", "nvim"):
+            if shutil.which(cand, path=path):
+                editor = cand
+                break
+    if not editor or not shutil.which(editor, path=path):
+        o.warn("no editor found (tried $EDITOR, nano, vim, vi, micro, helix, nvim)")
+        o.note("Set one:  EDITOR=vim halo config --edit")
+        o.note("Or edit directly:  %s" % h.config_file)
+        return 1
+    sys.stdout.flush()
+    try:
+        rc = subprocess.run([editor, h.config_file]).returncode
+    except OSError:
+        rc = 127
+    if rc != 0:
+        o.warn("editor exited with an error; config may not have been saved")
+        return 1
+    # The lock only now, so an open editor never blocks other commands.
+    with_lock(h, regen_fresh, h)
+    o.note("Run 'halo restart' to apply.")
+    return 0
+
+
+def ask_setting(h: Halo, var: str, desc: str, presets: list[tuple[str, str]]) -> None:
+    from . import files
+    o = h.out
+    current = h.vars.get(var, "")
+    values = [v for v, _l in presets]
+    labels = [lab for _v, lab in presets]
+    o.line("\n%s%s%s  %s%s%s" % (o.BOLD, var, o.RESET, o.DIM, desc, o.RESET))
+    o.line("  current: %s%s%s" % (o.GREEN, current or "unset", o.RESET))
+    for i, v in enumerate(values, 1):
+        if v == current:
+            o.line("  %s%2d)%s %-12s %s  %s(current)%s" % (o.CYAN, i, o.RESET, v, labels[i - 1], o.GREEN, o.RESET))
+        else:
+            o.line("  %s%2d)%s %-12s %s" % (o.CYAN, i, o.RESET, v, labels[i - 1]))
+    o.write("  Choose 1-%d, type a value, or enter to keep: " % len(values))
+    sys.stdout.flush()
+    choice = sys.stdin.readline().rstrip("\n")
+    if not choice:
+        return
+    if re.fullmatch(r"[0-9]+", choice) and 1 <= int(choice) <= len(values):
+        choice = values[int(choice) - 1]
+    why = config_valid(h, var, choice)
+    if why:
+        o.warn("%s; keeping %s" % (why, current or "unset"))
+        return
+    files.set_config_var(h, var, choice)
+    o.ok("%s = %s" % (var, choice))
+
+
+def config_interactive(h: Halo) -> None:
+    from .swapconfig import write_swap_config
+    o = h.out
+    if h.json:
+        raise o.usage("the guided config needs a terminal; with --json use: config --set KEY=VALUE")
+    o.say("Configure halo")
+    o.note("Enter keeps the current value. Ctrl-C to stop; earlier answers are saved.")
+    o.note("Detected GTT: %s GiB. Quant budget: %s GiB." % (h.gtt_gib, S.quant_budget_gib(h)))
+    for key, _t, _g, inter, desc in config_keys(h):
+        if inter:
+            ask_setting(h, key, desc, config_presets(h, key))
+    o.blank()
+    write_swap_config(h)
+    o.ok("saved to %s" % h.config_file)
+    o.note("Run 'halo restart' to apply.")
+    o.note("Changed the context or budget? Re-run 'halo models refresh' too.")
