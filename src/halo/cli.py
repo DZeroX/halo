@@ -154,6 +154,20 @@ def _slots(h, args):
         raise h.out.usage("usage: halo slots [list|add <name> [--kind K] [--group G] [--purpose TEXT]|rm <name>]")
 
 
+def _service(name, lock=False, stream=False):
+    def run(h, args):
+        from . import service
+        from .lock import with_lock
+        fn = getattr(service, "cmd_" + name)
+        if stream:
+            h.out.stream = True
+        if lock:
+            with_lock(h, fn, h, args)
+        else:
+            fn(h, args)
+    return run
+
+
 def _plan(h, args):
     from .plan import cmd_plan
     cmd_plan(h, args)
@@ -180,6 +194,15 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "models": (_models_route, _models),
     "plan": (lambda a: True, _plan),
     "slots": (lambda a: True, _slots),
+    "start": (lambda a: True, _service("start", lock=True, stream=True)),
+    "stop": (lambda a: True, _service("stop", lock=True, stream=True)),
+    "restart": (lambda a: True, _service("restart", lock=True, stream=True)),
+    "enable": (lambda a: True, _service("enable", stream=True)),
+    "disable": (lambda a: True, _service("disable", stream=True)),
+    "status": (lambda a: True, _service("status")),
+    "logs": (lambda a: True, _service("logs")),
+    "load": (lambda a: True, _service("load", stream=True)),
+    "unload": (lambda a: True, _service("unload", stream=True)),
     "config": (_config_route, _config),
 }
 
