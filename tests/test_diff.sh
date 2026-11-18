@@ -60,8 +60,11 @@ both_mut() {
     done < <(find "$r" -name '*.halo-backup-*' 2>/dev/null | LC_ALL=C sort)
     find "$r" -type f -name apikeys.env -exec sed -i -E 's/sk-[A-Za-z0-9]{20,}/sk-KEY/g' {} +
     find "$r" -type f -name bench.jsonl -exec sed -i -E 's/"ts":[0-9]+/"ts":T/g' {} +
+    find "$r" -type f -name meta.json -exec sed -i -E 's/"created": [0-9]+/"created": T/' {} +
+    while IFS= read -r f; do mv "$f" "${f%/autosave-*}/autosave-TS"; done \
+      < <(find "$r" -maxdepth 4 -type d -name 'autosave-*' 2>/dev/null)
   done
-  local nf='s/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}/halo-backup-TS/g; s/"ts":[0-9]+/"ts":T/g; s/finished in [0-9]+s/finished in Ns/g'
+  local nf='s/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}/halo-backup-TS/g; s/"ts":[0-9]+/"ts":T/g; s/finished in [0-9]+s/finished in Ns/g; s/autosave-[0-9]{8}-[0-9]{6}/autosave-TS/g'
   a=$(sed -E "$nf" <<<"$a"); b=$(sed -E "$nf" <<<"$b")
   local trees
   trees=$(diff -r "$sb/res-sh" "$sb/res-py" 2>&1 | sed "s#$sb#SB#g")
@@ -424,6 +427,56 @@ echo 'not json' >>"$sb/data/halo/bench.jsonl"
 out=$(run --json bench history); rc=$?
 expect "a corrupt history line is skipped" "$rc" "0"
 expect "and the good runs still show" "$(jq '.runs | length' <<<"$out")" "2"
+
+scenario="profiles"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+printf 'HALO_CTX_HEAVY=65536\n' >"$sb/cfg/halo/config.env"
+both profile
+both --json profile list
+both_mut profile save one --note "first one"
+both_mut profile save "bad name"
+both_mut profile save
+mkdir -p "$sb/cfg/halo/profiles/one" "$sb/cfg/halo/profiles/Two" "$sb/cfg/halo/profiles/.hidden"
+cp "$sb/cfg/halo/slots.conf" "$sb/cfg/halo/profiles/one/"
+printf 'SLOT_coder="qwen3-coder-next"\n' >"$sb/cfg/halo/profiles/Two/slots.conf"
+printf 'HALO_CTX_HEAVY=32768\n' >"$sb/cfg/halo/profiles/Two/config.env"
+printf '{"created": 1763460000, "note": "second"}\n' >"$sb/cfg/halo/profiles/Two/meta.json"
+printf '{"created": 1763450000, "note": "first"}\n' >"$sb/cfg/halo/profiles/one/meta.json"
+both profile
+both --json profile
+both profile show Two
+both --json profile diff Two
+both profile show one
+both profile show nosuch
+both_mut profile save one
+both_mut --yes profile save one --note again
+both_mut profile load Two
+both_mut --json --yes profile load one
+both_mut profile load nosuch
+tar -czf "$sb/good.tar.gz" -C "$sb/cfg/halo/profiles" Two
+both_mut profile export Two
+both_mut profile export Two "$sb/two.tar.gz"
+both_mut profile rm Two
+both_mut --yes profile rm Two
+both_mut profile import "$sb/nope.tar.gz"
+both_mut profile import "$sb/good.tar.gz"
+both_mut profile import "$sb/good.tar.gz" Three
+both_mut --yes profile import "$sb/good.tar.gz" one
+mkdir -p "$sb/evil/x" && printf 'PATH=/tmp\n' >"$sb/evil/x/config.env" && tar -czf "$sb/evil.tar.gz" -C "$sb/evil" x
+both_mut profile import "$sb/evil.tar.gz"
+mkdir -p "$sb/evil2/y" && printf 'x\n' >"$sb/evil2/y/other" && tar -czf "$sb/evil2.tar.gz" -C "$sb/evil2" y
+both_mut profile import "$sb/evil2.tar.gz"
+mkdir -p "$sb/cfg/halo/profiles/Two"
+printf 'HALO_X=$(rm -rf /)\n' >"$sb/cfg/halo/profiles/Two/config.env"
+both_mut --yes profile load Two
+both_mut profile bogus
+# Intended fix: a file that is not a tar archive got two errors from bash
+# (one from inside a subshell); now it gets one clear one.
+echo garbage >"$sb/bad.tar.gz"
+out=$(run --json profile import "$sb/bad.tar.gz"); rc=$?
+expect "a non-archive is refused" "$rc" "1"
+expect "with one error" "$(jq -r 'select(.ev == "error") | .msg' <<<"$out")" "$sb/bad.tar.gz is not a profile archive"
 
 scenario="changes"
 stage "$SHARED" coder/q.gguf

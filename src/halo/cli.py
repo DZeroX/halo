@@ -251,6 +251,7 @@ PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
     "mcp": (lambda a: True, _module_cmd("clients", "mcp")),
     "bench": (lambda a: True, _module_cmd("bench", "bench")),
     "bench-ctx": (lambda a: True, _bench_ctx),
+    "profile": (lambda a: True, _module_cmd("profiles", "profile")),
     "config": (lambda a: True, _config),
 }
 
