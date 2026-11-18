@@ -14,6 +14,8 @@ set -uo pipefail
 [ "${HALO_E2E:-0}" = "1" ] || { echo "skipped: set HALO_E2E=1 to run (real models, a build, a few GB of RAM)"; exit 0; }
 
 here="$(cd "$(dirname "$0")" && pwd)"
+# The model the slots default to, whose weights you have.
+main=$(jq -r '.slots.coder.default' "$(cd "$here/.." && pwd)/models.json")
 repo="$(dirname "$here")"
 halo="$repo/halo"
 real="$HOME/.local/share/halo"
@@ -77,8 +79,10 @@ cp -al "$real/models" "$data/models"
 mkdir -p "$data/venv/bin" && ln -s "$real/venv/bin/hf" "$data/venv/bin/hf"
 
 echo "== Information"
-step "version" 0 h version; expect "version says 2.0" has "halo 2.0"
-step "version --json" 0 h version --json; expect "  with the llama.cpp commit" jqe '.llama_cpp_sha != null or .version == "2.0"'
+version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$repo/src/halo/__init__.py")
+step "version" 0 h version; expect "version says $version" has "halo $version"
+# The sandbox has no llama.cpp source tree of its own, so no commit to report.
+step "version --json" 0 h version --json; expect "  with the version" jqe ".version == \"$version\""
 step "help" 0 h help
 topics="setup doctor tune update config start stop restart status state logs enable disable load unload bench bench-ctx
         telemetry top monitor history guard gui crush-config ask apikey expose export mcp slots profile plan version help
@@ -123,19 +127,19 @@ step "models search" 0 h models search devstral --json; expect "  search details
 step "models search (text, no terminal)" 0 h models search devstral
 step "models upgrades" 0 h models upgrades --json
 step "models select menu (keep all)" 0 bash -c "printf '\n\n\n' | env -i PATH='$PATH' HOME='$home' XDG_CONFIG_HOME='$root/cfg' XDG_DATA_HOME='$root/data' bash '$halo' models select"
-step "models select --set" 0 h models select --set fast=qwen3.6-35b
-step "models select <slot> <id>" 0 h models select reason qwen3.6-35b
+step "models select --set" 0 h models select --set fast=$main
+step "models select <slot> <id>" 0 h models select reason $main
 step "models refresh" 0 h models refresh coder
 step "models add" 0 h models add fast unsloth/Qwen3-0.6B-GGUF sweep-small
 step "models add: duplicate id" 1 h models add fast unsloth/Qwen3-0.6B-GGUF sweep-small
 step "models forget" 0 h models forget sweep-small
-step "models forget: shipped model refused" 1 h models forget qwen3.6-35b
+step "models forget: shipped model refused" 1 h models forget $main
 step "models spec (list)" 0 h models spec
 step "models spec set" 0 h models spec coder ngram-mod
 step "models spec back to auto" 0 h models spec coder auto
-step "models flags (show)" 0 h models flags qwen3.6-35b
-step "models flags set" 0 h models flags qwen3.6-35b --set cache_type_k=q8_0
-step "models flags unset" 0 h models flags qwen3.6-35b --unset cache_type_k
+step "models flags (show)" 0 h models flags $main
+step "models flags set" 0 h models flags $main --set cache_type_k=q8_0
+step "models flags unset" 0 h models flags $main --unset cache_type_k
 step "models pull (already here)" 0 h models pull coder
 step "models clean --dry-run" 0 h models clean --dry-run --json
 step "models rm --dry-run" 0 h models rm coder --dry-run

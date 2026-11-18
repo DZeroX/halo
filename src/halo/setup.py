@@ -172,11 +172,43 @@ def ccache_flag(h: Halo) -> str:
     return "ON" if which(h, "ccache") else "OFF"
 
 
+LLAMA_CPP_UPSTREAM = "https://github.com/ggml-org/llama.cpp"
+
+
+def llama_build_number(h: Halo) -> str:
+    """The release number (bNNNNN) of the checked-out llama.cpp commit.
+
+    A shallow clone makes llama.cpp count its build as 1, and its server
+    then downloads the web UI assets of release "b1", which no longer
+    match: the build fails. The release tag for the commit gives the right
+    number. Asked of the clone's origin first, then of upstream."""
+    sha = head_sha(h.build_dir)
+    if not sha:
+        return ""
+    _rc, origin = capture(["git", "-C", h.build_dir, "remote", "get-url", "origin"])
+    # HALO_LLAMA_CPP_UPSTREAM= (empty) keeps this to the clone's own origin.
+    upstream = h.environ.get("HALO_LLAMA_CPP_UPSTREAM", LLAMA_CPP_UPSTREAM)
+    for remote in dict.fromkeys([origin.strip(), upstream]):
+        if not remote:
+            continue
+        rc, out = capture(["git", "ls-remote", "--tags", remote])
+        if rc != 0:
+            continue
+        for line in out.splitlines():
+            ref_sha, _, ref = line.partition("\t")
+            m = re.fullmatch(r"refs/tags/b([0-9]+)(\^\{\})?", ref)
+            if m and ref_sha == sha:
+                return m.group(1)
+    return ""
+
+
 def build_llama_cpp(h: Halo, previous: str = "") -> None:
     o = h.out
     b = os.path.join(h.build_dir, "build-vulkan")
+    number = llama_build_number(h)
+    extra = ["-DLLAMA_BUILD_NUMBER=%s" % number] if number else []
     if run(["cmake", "-S", h.build_dir, "-B", b, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_VULKAN=ON",
-            "-DGGML_CCACHE=%s" % ccache_flag(h), "-GNinja"]) != 0:
+            "-DGGML_CCACHE=%s" % ccache_flag(h), *extra, "-GNinja"]) != 0:
         raise o.die("cmake configure failed")
     if run(["cmake", "--build", b, "-j", h.var("HALO_THREADS")]) != 0:
         o.bad("build failed")

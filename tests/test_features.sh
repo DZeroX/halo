@@ -809,7 +809,7 @@ tar -czf "$sb/llama-swap_999_linux_amd64.tar.gz" -C "$sb/rel" llama-swap
 printf '{"tag_name":"v999","assets":[{"browser_download_url":"file://%s"}]}' "$sb/llama-swap_999_linux_amd64.tar.gz" >"$sb/release.json"
 upd() {
   env -i PATH="$sb/fakebin:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-    HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" \
+    HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" HALO_LLAMA_CPP_UPSTREAM= \
     HALO_LLAMA_SWAP_API="file://$sb/release.json" bash "$halo" "$@" 2>"$sb/stderr" </dev/null
 }
 upd update --json >/dev/null; rc=$?
@@ -857,6 +857,24 @@ expect "B, which built, is the target" "$(cat "$sb/data/halo/last-known-good.sha
 upd update --rollback --yes >/dev/null; rc=$?
 expect "rollback to the installed commit is refused" "$rc" "1"
 
+echo "llama.cpp builds with its release number"
+# A shallow clone counts as build 1, and llama.cpp then fetches the wrong web
+# UI assets and fails; halo passes the number of the commit's release tag.
+git -C "$src" tag b4242
+cat >"$sb/fakebin/cmake" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$(dirname "$0")/cmake.args"
+if [ "$1" = "--build" ]; then
+  mkdir -p "$2/bin"
+  for b in llama-server llama-bench; do printf '#!/bin/sh\necho built\n' >"$2/bin/$b"; chmod +x "$2/bin/$b"; done
+fi
+exit 0
+STUB
+echo n >"$src/f" && git -C "$src" commit -qam N && git -C "$src" tag -f b4243 >/dev/null
+upd update >/dev/null; rc=$?
+expect "update with a tagged commit builds" "$rc" "0"
+check "and passes its release number" grep -q -- "-DLLAMA_BUILD_NUMBER=4243" "$sb/fakebin/cmake.args"
+
 echo "update checks a new build before it replaces anything"
 # The router config uses llama-server (weights staged), and the new build's
 # llama-server lists its options but lacks --flash-attn.
@@ -902,7 +920,7 @@ printf '#!/bin/sh
 echo "version: v1 (old)"
 ' >"$sb/data/halo/bin/llama-swap"; chmod +x "$sb/data/halo/bin/llama-swap"
 env -i PATH="$sb/fakebin:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-  HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" \
+  HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" HALO_LLAMA_CPP_UPSTREAM= \
   HALO_LLAMA_SWAP_API="file://$sb/release-bad.json" bash "$halo" update >/dev/null 2>"$sb/stderr" </dev/null; rc=$?
 expect "a llama-swap with the wrong sha256 is refused" "$rc" "1"
 check "and says so" grep -q "does not match its published sha256" "$sb/stderr"
@@ -912,7 +930,7 @@ printf '{"tag_name":"v999","assets":[{"browser_download_url":"file://%s","digest
   "$sb/llama-swap_999_linux_amd64.tar.gz" "$(sha256sum "$sb/llama-swap_999_linux_amd64.tar.gz" | cut -d' ' -f1)" \
   >"$sb/release-good.json"
 env -i PATH="$sb/fakebin:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-  HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" \
+  HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" HALO_LLAMA_CPP_UPSTREAM= \
   HALO_LLAMA_SWAP_API="file://$sb/release-good.json" bash "$halo" update >/dev/null 2>"$sb/stderr" </dev/null; rc=$?
 expect "a verified llama-swap is installed" "$rc" "0"
 expect "it is the new one" "$("$sb/data/halo/bin/llama-swap" -version)" "version: v999 (x)"
@@ -925,7 +943,7 @@ echo "version: v1000 (y)"
 tar -czf "$sb/llama-swap_1000_linux_amd64.tar.gz" -C "$sb/rel2" llama-swap
 printf '{"tag_name":"v1000","assets":[{"browser_download_url":"file://%s"}]}' "$sb/llama-swap_1000_linux_amd64.tar.gz" >"$sb/release-strict.json"
 env -i PATH="$sb/fakebin:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-  HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" \
+  HALO_GTT_GIB=112 HALO_THREADS=2 HALO_PORT=18999 HALO_LLAMA_CPP_REPO="file://$src" HALO_LLAMA_CPP_UPSTREAM= \
   HALO_LLAMA_SWAP_API="file://$sb/release-strict.json" bash "$halo" update 2>"$sb/stderr" </dev/null >"$sb/out"; rc=$?
 expect "a llama-swap that rejects the config is refused" "$rc" "1"
 check "with its reason" grep -q "unknown key: models" "$sb/out"
