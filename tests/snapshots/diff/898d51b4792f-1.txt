@@ -31,5 +31,5 @@ rc=0
   "total": N,
   "hf_cache": 0,
   "free_bytes": N,
-  "mount": "/tmp"
+  "mount": "M"
 }

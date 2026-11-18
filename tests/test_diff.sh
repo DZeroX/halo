@@ -18,6 +18,7 @@ declare -A seen_case=()
 normalize() {
   sed -E -e "s#$sb#SB#g" -e "s#$repo#REPO#g" \
     -e 's/"(available|swap_used|free_bytes|swap_total)": [0-9]+/"\1": N/' \
+    -e 's/"mount": "[^"]*"/"mount": "M"/' \
     -e '/"memory": \{/,/\}/ s/"total": [0-9]+/"total": N/' \
     -e 's/Free space: .*/Free space: N/' \
     -e 's/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}(-[0-9]+)?/halo-backup-TS/g' \
@@ -32,7 +33,8 @@ normalize() {
 sizes() { sed -E 's/\b[0-9]+(\.[0-9])?[BKMG]\b/SIZE/g; s/"bytes": [0-9]+/"bytes": N/g; s/"(total|freed)": [0-9]+/"\1": N/g'; }
 
 run_case() {
-  env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+  # TZ: dates print in local time; fix it so recordings match anywhere.
+  env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" TZ=UTC \
     HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1 </dev/null
 }
 
@@ -78,7 +80,7 @@ both_mut() {
   out=$(cd "$sb" && run_case "$@"); rc=$?
   out=$(normalize <<<"$out")
   case " $* " in *" disk "*|*" clean "*|*" rm "*) out=$(sizes <<<"$out") ;; esac
-  files=$(cd "$sb" && find cfg data home -type f ! -name '*.sqlite*' 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
+  files=$(cd "$sb" && find cfg data home -type f ! -name '*.sqlite*' ! -path '*/.cache/mesa_shader_cache*' 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
             printf '%s %s\n' "$(sed -E 's/-[0-9]{8}-[0-9]{6}(-[0-9]+)?$/-TS/; s/autosave-[0-9]{8}-[0-9]{6}/autosave-TS/' <<<"$f")" \
               "$(normalize <"$f" | sed -E 's/"created": [0-9]+/"created": T/' | sha256sum | cut -c1-16)"
           done | LC_ALL=C sort)
