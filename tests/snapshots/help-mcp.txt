@@ -18,6 +18,6 @@ content. halo's state, catalog, memory plan and router log are also
 resources: halo://state, halo://catalog, halo://plan, halo://logs.
 
 Examples
-  claude mcp add halo -- halo mcp
+  claude mcp add --scope user halo -- halo mcp
   halo mcp --print-config
 --- stderr

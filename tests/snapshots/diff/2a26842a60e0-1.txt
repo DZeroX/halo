@@ -1,6 +1,6 @@
 $ halo models pull
-rc=1
-error: usage: halo models pull <slot|all>
+rc=2
+error: usage: halo models pull <slot...|all>
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/llama-swap.yaml d123035ac19be1aa

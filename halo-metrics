@@ -37,7 +37,8 @@ Commands:
         Profiles are loaded with `halo profile load`, then a running router
         is restarted so they apply.
         It never changes power profiles or anything else system-wide: it
-        only asks the router to unload, and tells you with notify-send.
+        asks the router to unload, or loads a halo profile and restarts the
+        router, and tells you with notify-send.
 
 Every reading comes from /sys and /proc, readable without root. Devices are
 found by vendor and hwmon name, never by number. HALO_SYSFS_ROOT prefixes
@@ -332,7 +333,7 @@ def cmd_history(args):
 # --- guard -----------------------------------------------------------------
 
 def parse_env_value(raw):
-    """A config.env value the way bash reads a simple assignment: optional
+    """A config.env value the way halo's envfile.py reads it: optional
     'export ', single or double quotes, and a trailing comment."""
     v = raw.strip()
     if v[:1] in ("'", '"'):

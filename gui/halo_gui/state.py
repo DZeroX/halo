@@ -1,4 +1,5 @@
-"""The GUI's picture of halo, rebuilt from `halo ... --json`.
+"""The GUI's picture of halo, rebuilt by halo's own read functions called
+in-process (core.py), falling back to `halo ... --json`.
 
 Refreshes when halo's config files change (whoever changed them: this GUI,
 a terminal, or an editor), when a job finishes, and on a slow timer.

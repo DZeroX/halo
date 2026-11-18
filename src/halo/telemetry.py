@@ -20,7 +20,7 @@ MONITOR_SERVICE = "halo-monitor.service"
 
 def require_metrics(h: Halo) -> None:
     if not os.access(h.metrics, os.X_OK):
-        raise h.out.die("halo-metrics not found beside the script (%s). Re-run install.sh" % h.metrics)
+        raise h.out.die("halo-metrics not found beside halo (%s). Re-run install.sh" % h.metrics)
 
 
 def exec_metrics(h: Halo, *args: str) -> None:

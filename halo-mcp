@@ -10,7 +10,7 @@ same checks and locks apply as on the command line.
   halo mcp --allow-mutations    also start/stop the router, switch models,
                                 load and unload
 
-Register with Claude Code:   claude mcp add halo -- halo mcp
+Register with Claude Code:   claude mcp add --scope user halo -- halo mcp
 
 Speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP 2025-11-25,
 and the earlier versions a client asks for). Requests run concurrently, so
@@ -47,7 +47,8 @@ _procs_lock = threading.Lock()
 _call = threading.local()
 _out_lock = threading.Lock()
 # Tools that change things run one at a time, as they did before requests
-# ran concurrently: each takes halo's lock, and a second would be refused.
+# ran concurrently: start, stop and select take halo's lock (a second would be
+# refused), and load and unload are kept in order with them.
 _mut_lock = threading.Lock()
 
 
@@ -250,7 +251,7 @@ TOOLS = [
      (False, False, True)),
     ("load_slot", "Load a slot's model", "Load a slot's model now.", {"slot": SLOT}, ["slot"], LIST,
      lambda a: mutating(["load", slot_arg(a)]), True, (False, False, True)),
-    ("unload", "Unload models", "Unload one slot's model, or every model with 'all'.",
+    ("unload", "Unload models", "Unload one slot's model, or every model with 'all' (the default).",
      {"slot": {"type": "string", "pattern": "^([a-z][a-z0-9_]{0,15}|all)$", "description": "a slot name, or all"}},
      [], LIST, lambda a: mutating(["unload", slot_arg(a, allow_all=True)]), True, (False, False, True)),
 ]

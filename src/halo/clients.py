@@ -95,7 +95,7 @@ def cmd_crush_config(h: Halo, args: list[str]) -> None:
 
         def notes():
             o.blank()
-            o.note("Save it with:  halo crush-config > ~/.config/crush/crush.json")
+            o.note("Merge it into ~/.config/crush/crush.json (with a backup):  halo export crush --write")
             if not live:
                 o.note("Service not running; start it with: halo start")
             if small == primary:
@@ -449,12 +449,12 @@ def _written_by_halo(path: str) -> bool:
 def cmd_mcp(h: Halo, args: list[str]) -> None:
     o = h.out
     if args and args[0] == "--print-config":
-        o.line("claude mcp add halo -- %s mcp" % h.self_path)
+        o.line("claude mcp add --scope user halo -- %s mcp" % h.self_path)
         o.line("\n%s" % jsonfmt.pretty({"mcpServers": {"halo": {"command": h.self_path, "args": ["mcp"]}}}))
         return
     mcp = os.path.join(h.home_dir, "halo-mcp")
     if not os.path.isfile(mcp):
-        raise o.die("halo-mcp not found beside the script. Re-run install.sh")
+        raise o.die("halo-mcp not found beside halo. Re-run install.sh")
     env = dict(os.environ)
     env["HALO_BIN"] = h.self_path
     py = shutil.which("python3", path=h.environ.get("PATH")) or "python3"

@@ -1,6 +1,6 @@
 $ halo models spec coder bogus
 rc=2
-error: not a speculative decoding mode: bogus (auto, mtp, none, ngram-mod, ngram-cache, ngram-simple, draft:<model-id>)
+error: not a speculative decoding mode: bogus (auto, mtp, none, ngram-mod, ngram-cache, ngram-simple, ngram-map-k, draft:<model-id>)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/llama-swap.yaml 754ad797ff4633b5

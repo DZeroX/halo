@@ -8,8 +8,9 @@ Add your own API model names. Embedding, rerank, speech-to-text and image
 slots go in the 'aux' group, which stays loaded beside your chat models.
 Speech needs whisper.cpp (halo setup --whisper-only), images need
 stable-diffusion.cpp (halo setup --sd-only). The catalog has models for each
-kind (nomic-embed-1.5, qwen3-embedding-0.6b, bge-reranker-v2-m3, whisper-*,
-sd-turbo, sdxl-turbo).
+kind (nomic-embed-1.5, qwen3-embedding-0.6b, bge-reranker-v2-m3,
+whisper-large-v3-turbo, whisper-base-en, sd-turbo, sdxl-turbo,
+qwen-image-2.1-turbo).
 
 Examples
   halo slots add embed --kind embedding

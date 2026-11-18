@@ -1,8 +1,8 @@
 """Commands that ask the Hugging Face Hub: models info, readme, quants,
 discover, search, upgrades, add and refresh.
 
-halo-resolve does the Hub work. It runs in-process here, its tab-separated
-output read exactly as the bash implementation read it.
+halo-resolve does the Hub work, run as a separate process; its tab-separated
+output is read with the same splitting rules halo has always used.
 """
 
 from __future__ import annotations
@@ -329,7 +329,7 @@ def models_discover(h: Halo, args: list[str]) -> None:
         else:
             o.line("  %-52s %8s dl  %s" % (repo, downloads, modified))
     o.blank()
-    o.note("To use one, add it to %s and run: halo models refresh" % h.catalog_file)
+    o.note("Add one with:  halo models add <slot> <repo>")
 
 
 def awk_best(info: str, sep: str) -> str:

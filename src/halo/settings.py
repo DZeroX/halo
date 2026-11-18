@@ -281,7 +281,7 @@ def config_valid(h: Halo, key: str, v: str) -> str | None:
             return None
         if v in quant_names(h):
             return None
-        return "%s: unknown quant %s (see: halo-resolve quants)" % (key, v)
+        return "%s: unknown quant %s (one of: %s)" % (key, v, ", ".join(quant_names(h)))
     if t.startswith("enum:"):
         opts = t[len("enum:"):]
         return None if v in opts.split("|") else "%s must be one of: %s" % (key, opts.replace("|", ", "))

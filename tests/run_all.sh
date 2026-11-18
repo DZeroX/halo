@@ -25,6 +25,7 @@ run bash tests/test_diff.sh
 run python3 tests/test_resolve.py
 run python3 tests/test_catalog.py
 run python3 tests/test_inventory.py
+run python3 tests/test_docs.py
 run bash tests/test_install.sh
 run python3 tests/test_metrics.py
 if /usr/bin/python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then

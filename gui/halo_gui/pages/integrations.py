@@ -24,6 +24,9 @@ class IntegrationsPage(Page):
         ("Continue (VS Code, JetBrains)", "continue"),
         ("Open WebUI", "openwebui"),
         ("LiteLLM proxy", "litellm"),
+        ("Codex CLI", "codex"),
+        ("Qwen Code", "qwen-code"),
+        ("Claude Code (Anthropic API)", "claude-code"),
         ("Shell environment: fish", "fish"),
         ("Shell environment: bash / zsh", "env"),
         ("MCP server (Claude Code and others)", "mcp"),
@@ -104,8 +107,8 @@ class IntegrationsPage(Page):
             apply = doc.get("apply")
             self.apply_btn.setEnabled(bool(apply))
             self.apply_btn.setText(apply or "Apply")
-            self.apply_btn.setToolTip("" if apply else "That file already exists and is YAML or plain text; halo will "
-                                                       "not rewrite it. Add the lines below to it yourself.")
+            self.apply_btn.setToolTip("" if apply else "That file already exists and is YAML, TOML or plain text; halo "
+                                                       "will not rewrite it. Add the lines below to it yourself.")
             self.open_btn.setEnabled(bool(doc.get("path")))
             self.copy_btn.setEnabled(True)
             self.save_btn.setEnabled(True)

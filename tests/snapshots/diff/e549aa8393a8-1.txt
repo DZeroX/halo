@@ -25,6 +25,7 @@ rc=0
     "ngram-mod",
     "ngram-cache",
     "ngram-simple",
+    "ngram-map-k",
     "draft:<model-id>"
   ]
 }

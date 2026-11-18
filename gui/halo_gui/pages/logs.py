@@ -59,7 +59,7 @@ class LogsPage(Page):
         req = QWidget()
         rl = QVBoxLayout(req)
         rl.setContentsMargins(0, 8, 0, 0)
-        self.req_note = W.dim_label("Every request the router served, newest first.")
+        self.req_note = W.dim_label("Recent requests from the router's activity log, newest first.")
         rl.addLayout(W.hbox(self.req_note, None, W.button("Refresh", self.load_requests, "view-refresh")))
         self.requests = W.table(["Time", "Model", "Status", "Prompt", "Output", "Cached", "t/s", "Draft hit",
                                  "Took", "Path"], stretch_col=9)

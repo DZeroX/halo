@@ -2,9 +2,8 @@
 
 Two concurrent pulls into one directory, or a refresh racing a pull, would
 interleave writes to resolved.json and could leave a half-downloaded model
-for llama-server to load. The lock is ~/.config/halo/.halo.lock (flock),
-shared with the bash implementation: the holder writes "pid<TAB>epoch<TAB>
-command" into it so `halo state` and the desktop app can say who is busy.
+for llama-server to load. The lock is ~/.config/halo/.halo.lock (flock).
+The holder writes "pid<TAB>epoch<TAB>command" into it so `halo state` and the desktop app can say who is busy.
 
 Re-entrant across processes: a locked command exports HALO_LOCK_HELD=1, and
 the halo commands it runs as sub-steps run under the lock it already holds.

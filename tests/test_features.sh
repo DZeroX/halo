@@ -939,7 +939,8 @@ echo full >"$src/f" && git -C "$src" commit -qam full
 upd update >/dev/null; rc=$?
 expect "a complete build is installed" "$rc" "0"
 expect "the new llama-server is in place" "$("$sb/data/halo/bin/llama-server")" "$(git -C "$src" rev-parse HEAD)"
-expect "and recorded" "$(jq -r '."llama.cpp".commit' "$sb/data/halo/upstream.lock.json")" "$(git -C "$src" rev-parse HEAD)"
+expect "and recorded" "$(jq -r '."llama.cpp".commit' "$sb/data/halo/upstream.installed.json")" "$(git -C "$src" rev-parse HEAD)"
+check "in its own file, not over the pins (installed, both live in one directory)" test ! -e "$sb/data/halo/upstream.lock.json"
 # llama-swap: a download that does not match its published sha256 is refused.
 printf '{"tag_name":"v999","assets":[{"browser_download_url":"file://%s","digest":"sha256:%s"}]}' \
   "$sb/llama-swap_999_linux_amd64.tar.gz" "$(printf 0%.0s $(seq 64))" >"$sb/release-bad.json"

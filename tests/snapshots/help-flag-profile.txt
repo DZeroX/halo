@@ -1,7 +1,7 @@
 $ halo profile --help
 rc=0
 --- stdout
-halo profile [list] | save <name> [--note TEXT] | show <name> | load <name>
+halo profile [list] | save <name> [--note TEXT] | show|diff <name> | load <name>
 halo profile rm <name> | export <name> <file.tar.gz> | import <file> [name]
 
 Named snapshots of config.env, slot choices (with speculative decoding),

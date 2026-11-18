@@ -1,4 +1,4 @@
-"""Where halo lives. Mirrors the path logic at the top of the `halo` script."""
+"""Where halo lives. Mirrors the path logic in src/halo/context.py (Halo.__init__)."""
 
 import os
 import shutil

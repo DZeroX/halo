@@ -28,5 +28,5 @@ Notes
   (an update that brings nothing new keeps it). If upstream is broken, the
   build fails, your existing binaries are left untouched, and the rollback
   command is printed. What is installed is recorded in
-  ~/.local/share/halo/upstream.lock.json.
+  ~/.local/share/halo/upstream.installed.json.
   Install ccache first: rebuilds drop from ~10 minutes to under one.

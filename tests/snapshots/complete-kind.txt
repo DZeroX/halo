@@ -1,0 +1,9 @@
+$ halo _complete words slots add x --kind 
+rc=0
+--- stdout
+chat
+embedding
+rerank
+stt
+image
+--- stderr

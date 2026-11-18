@@ -11,7 +11,8 @@ TOPICS = [
     ("bench-ctx", ["bench-ctx"]), ("telemetry", ["telemetry"]), ("top", ["top"]), ("monitor", ["monitor"]),
     ("history", ["history"]), ("guard", ["guard"]), ("gui", ["gui"]), ("crush-config", ["crush-config"]),
     ("ask", ["ask"]), ("apikey / expose", ["apikey"]), ("export", ["export"]), ("mcp", ["mcp"]),
-    ("slots", ["slots"]), ("profile", ["profile"]), ("plan", ["plan"]),
+    ("slots", ["slots"]), ("profile", ["profile"]), ("plan", ["plan"]), ("usage", ["usage"]),
+    ("completions", ["completions"]), ("version", ["version"]),
     ("models", ["models"]),
 ] + [("models " + s, ["models", s]) for s in (
     "list", "options", "select", "search", "add", "forget", "refresh", "upgrades", "pull", "rm", "disk", "clean",
@@ -25,7 +26,7 @@ class HelpPage(Page):
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        self.add(W.dim_label("The CLI's own help. Everything in this window runs these commands for you."))
+        self.add(W.dim_label("The CLI's own help. Every change in this window runs these commands for you."))
         split = QSplitter()
         self.list = QListWidget()
         for label, _args in TOPICS:

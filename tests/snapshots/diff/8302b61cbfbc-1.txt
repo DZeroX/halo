@@ -3,7 +3,7 @@ rc=0
   coder      chat       heavy  where real coding work goes; thinks first
   fast       chat       fast   low-latency edits, tool loops, agent turns; answers without thinking
   reason     chat       heavy  harder problems; thinks at length
-  Add one with: halo slots add <name> --kind chat|embedding|rerank|stt
+  Add one with: halo slots add <name> --kind chat|embedding|rerank|stt|image
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/llama-swap.yaml 754ad797ff4633b5

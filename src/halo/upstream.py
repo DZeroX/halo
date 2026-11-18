@@ -6,7 +6,8 @@ huggingface_hub version known to work together. A fresh `halo setup`
 installs exactly those. `halo update` moves to the newest, but checks a new
 build before it replaces anything: the new llama-server must accept every
 flag the router config uses, and a new llama-swap must accept the config.
-What is installed is recorded in ~/.local/share/halo/upstream.lock.json.
+What is installed is recorded in ~/.local/share/halo/upstream.installed.json
+(apart from the pins: installed, the program and its data share a directory).
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ def pin(h: Halo, name: str) -> dict[str, Any]:
 
 
 def state_file(h: Halo) -> str:
-    return os.path.join(h.data_dir, "upstream.lock.json")
+    return os.path.join(h.data_dir, "upstream.installed.json")
 
 
 def installed(h: Halo) -> dict[str, Any]:

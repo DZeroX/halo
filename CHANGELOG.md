@@ -4,7 +4,8 @@
 
 halo is now a Python program (standard library only); the 6,800-line bash
 script it grew from is gone. Every command, flag, exit code, `--json`
-document and file kept its exact form: during the port each command was run
+document and file kept its exact form, apart from the fixes listed below:
+during the port each command was run
 by both implementations, across sandboxes and on a real setup, and their
 output and the files they left behind compared byte for byte
 (`tests/test_diff.sh` keeps those recordings).
@@ -14,17 +15,22 @@ output and the files they left behind compared byte for byte
 facts are cached). The desktop app reads state in-process on a worker
 thread instead of starting halo every five seconds.
 
-**Safer updates.** `upstream.lock.json` pins the llama.cpp,
-stable-diffusion.cpp and whisper.cpp commits, the llama-swap release (with
-its sha256) and the huggingface_hub version known to work together, and a
+**Safer updates.** `upstream.lock.json` pins the llama.cpp and
+stable-diffusion.cpp commits tested here, a current whisper.cpp commit, the
+llama-swap release (with its sha256) and the huggingface_hub version, and a
 fresh `halo setup` installs exactly those. `halo update` still moves to the
 newest, but a new llama-server must accept every flag the router config
-uses, a llama-swap download must match its published sha256, and a new
+uses, a llama-swap download must match its published sha256 (when GitHub
+publishes one), and a new
 llama-swap must accept the config - otherwise the working binaries stay.
 `doctor` checks the installed binaries against the config.
 
 **New.**
 - `halo completions fish|bash|zsh`, with live slot, model and profile names.
+- `halo usage`: requests and tokens per model since the router started.
+- `halo bench sweep [slot] [--depth N] [--apply]`: llama-bench over ubatch
+  and KV cache type, ranked by the time of a typical agent turn; `--apply`
+  keeps the winner as the model's flags.
 - Exports for Codex CLI, Qwen Code and Claude Code (`halo export codex`,
   `qwen-code`, `claude-code`).
 - `HALO_VISION=1` serves chat models with their downloaded vision projector;
@@ -61,6 +67,16 @@ llama-swap must accept the config - otherwise the working binaries stay.
   checks the catalog's shape as before; the default thread count honours
   OMP_NUM_THREADS; a malformed HALO_GTT_GIB is reported; doctor reports an
   odd catalog instead of crashing.
+- What `setup` and `update` installed is recorded in its own file,
+  `~/.local/share/halo/upstream.installed.json`; installed, it shared a
+  directory with the shipped pins and the first update overwrote them.
+- `setup` no longer requires jq and curl, which nothing uses any more.
+- `models pull` and `models forget` without arguments exit 2 (usage), as
+  documented. The desktop app's Integrations page has the Codex CLI, Qwen
+  Code and Claude Code targets, and its Help page every topic.
+- Tab completion covers every subcommand's options.
+- Documentation brought in line with 3.0 throughout (help, README, the app,
+  the MCP server's descriptions).
 
 **Tooling.** ruff and shellcheck clean; a CI workflow runs the hermetic
 suites; new suites for every command's output (`test_commands.sh`), the
@@ -243,7 +259,8 @@ the current design:
   fail the check instead of failing the build.
 - Integer division floored the quant budget to 0 on low-memory machines.
 
-**Fixes made before release**
+**Fixes made before release** (function names refer to the bash
+implementation replaced in 3.0)
 
 - `F32` was listed as unquantized but missing from `QUANT_RANK`, so pinning it
   silently failed. Added to the rank list.

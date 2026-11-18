@@ -138,7 +138,7 @@ def models_spec_set(h: Halo, slot: str, mode: str) -> None:
     S.require_slot(h, slot)
     if not valid_spec(h, mode):
         raise o.usage("not a speculative decoding mode: %s (auto, mtp, none, ngram-mod, ngram-cache, ngram-simple, "
-                      "draft:<model-id>)" % mode)
+                      "ngram-map-k, draft:<model-id>)" % mode)
     if mode == "mtp" and not re.match(r"^[1-9]", S.model_field(h, S.selected_for_slot(h, slot), "mtp") or ""):
         o.warn("%s ships no MTP layers in the catalog; mtp will do nothing" % S.selected_for_slot(h, slot))
     h.vars["SPEC_" + slot] = mode
@@ -251,7 +251,7 @@ def models_flags_set(h: Halo, args: list[str]) -> None:
 def models_forget(h: Halo, args: list[str]) -> None:
     o = h.out
     if not args:
-        raise o.die("usage: halo models forget <id>")
+        raise o.usage("usage: halo models forget <id>")
     mid = args[0]
     try:
         empty = os.path.getsize(h.user_catalog) == 0
@@ -294,7 +294,7 @@ def slots_list(h: Halo) -> None:
         return
     for s in h.slots:
         o.line("  %-10s %-10s %-6s %s" % (s, S.slot_kind(h, s), S.slot_group(h, s), S.slot_purpose(h, s)))
-    o.note("Add one with: halo slots add <name> --kind chat|embedding|rerank|stt")
+    o.note("Add one with: halo slots add <name> --kind chat|embedding|rerank|stt|image")
 
 
 def slots_add(h: Halo, args: list[str]) -> None:

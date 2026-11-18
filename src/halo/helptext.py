@@ -12,8 +12,9 @@ OVERVIEW = """\
     setup --whisper-only Build whisper.cpp for speech-to-text slots
     setup --sd-only      Build stable-diffusion.cpp for image slots
     doctor               Read-only report on this machine
+    version              halo's version; --json adds llama.cpp and llama-swap
     tune                 Print optional system tuning; applies nothing
-    update               Rebuild llama.cpp and refresh llama-swap
+    update               Rebuild llama.cpp and refresh llama-swap, checked first
     config               Guided setup of context, TTL and budget
     config --show        Print every effective setting
     config --set K=V     Change settings without prompts (--unset K resets)
@@ -31,7 +32,7 @@ OVERVIEW = """\
     models upgrades [q]  What still fits, and newer repos in your families
     models add <slot> <repo>   Add any Hugging Face GGUF repo
     models forget <id>   Remove a model you added
-    models pull <slot>   Download a slot's model, or 'all'
+    models pull <slot>   Download a slot's model (or several), or 'all'
     models rm <slot>     Delete a slot's weights
     models disk          Show disk used per slot, plus free space
     models clean         Delete leftover weights (--dry-run to preview)
@@ -41,6 +42,7 @@ OVERVIEW = """\
     stop                 Stop it, freeing all memory
     restart              Regenerate config and unit, then restart
     status               Service state, slots, loaded models, memory
+    state --json         Everything in one JSON document (what the app reads)
     load <slot>          Load a slot's model now; 'unload [slot|all]' frees it
     logs [n]             Follow the service log
     enable               Start at login (prints the lingering command)
@@ -64,7 +66,7 @@ OVERVIEW = """\
   {B}Tuning{R}
     plan                 Do the selected models fit in GPU memory together?
     models quants <slot> Every quant with size, fit and decode speed
-    models spec <slot> M Speculative decoding: auto, mtp, ngram-mod, draft:<id>
+    models spec <slot> M Speculative decoding: auto, mtp, ngram-*, draft:<id>
     models flags <id>    Per-model llama-server flags (context, KV cache type)
     slots add <name>     Your own slots: embedding, rerank, speech, image
     profile save <name>  Snapshots of your setup; 'profile load' switches
@@ -102,7 +104,7 @@ Prepares everything under $HOME. Never calls sudo, never writes outside your
 home directory, never installs packages.
 
 What it does, in order:
-  1. Checks nine build tools and three header packages. Reports what is
+  1. Checks seven build tools and three header packages. Reports what is
      missing with the pacman line to run, then stops. It does not install.
   2. Clones llama.cpp at the tested commit pinned in upstream.lock.json and
      builds it with the Vulkan backend. 5-15 minutes.
@@ -222,7 +224,7 @@ binaries stay and halo says why.
   (an update that brings nothing new keeps it). If upstream is broken, the
   build fails, your existing binaries are left untouched, and the rollback
   command is printed. What is installed is recorded in
-  ~/.local/share/halo/upstream.lock.json.
+  ~/.local/share/halo/upstream.installed.json.
   Install ccache first: rebuilds drop from ~10 minutes to under one.
 """,
     'config': """\
@@ -345,12 +347,14 @@ Service state, your slot assignments, what is loaded right now, and memory.
   answered. 'halo state --json' adds the lock holder, binaries and paths.
 """,
     'logs': """\
-{B}halo logs [n] [--no-follow] [--since TIME]{R}
+{B}halo logs [n | -n N] [--no-follow] [--since TIME]{R}
 
-Follows the service journal. Ctrl-C to stop.
+Follows the service journal, starting with the last n lines (50 by
+default). Ctrl-C to stop.
 
   --no-follow     print and exit instead of following
-  --since TIME    anything journalctl accepts: "1 hour ago", "today", ...
+  --since TIME    (or --since=TIME) anything journalctl accepts: "1 hour
+                  ago", "today", ...
   --json          one {{ts, prio, msg}} object per line
 
 {B}Examples{R}
@@ -509,7 +513,7 @@ where known, published SWE-bench score, and whether it needs a llama.cpp fork.
 {B}halo models select <slot> <model-id>{R}
 {B}halo models select --set slot=model-id [--set ...]{R}
 
-Interactive picker. With no argument it walks all three slots; press enter to
+Interactive picker. With no argument it walks every slot; press enter to
 keep the current choice. With a model id, or --set, it selects without
 asking; every pair is checked first, so a typo changes nothing. Any catalog
 model can be picked for any slot this way.
@@ -557,14 +561,17 @@ Adds any Hugging Face GGUF repo to a slot.
 {B}Examples{R}
   halo models add coder unsloth/Devstral-Small-2510-GGUF
   halo models add fast bartowski/Some-Model-GGUF my-model
-  halo models add embed Qwen/Qwen3-Embedding-0.6B-GGUF   {D}# a slot you added{R}
+  halo models add embed second-state/All-MiniLM-L6-v2-Embedding-GGUF   {D}# a slot you added{R}
 
 {B}Notes{R}
   The repo is resolved against your memory budget before anything is written,
   so a typo or an unusable repo fails immediately rather than at download.
   Additions go to ~/.config/halo/models.user.json, which 'halo setup' never
-  touches. An id matching a shipped model overrides it.
-  Added models show "size unknown" until you benchmark them.
+  touches. An id already in the catalog is refused; pass your own id as the
+  third argument. (To override a shipped model, edit models.user.json: an
+  entry there with the same id replaces it.)
+  Added models show "size unknown" (no curated parameter counts); 'halo
+  bench' records their speed in the benchmark history.
   Adding does not select it: 'halo models select <slot> <id>'.
 """,
     'models-forget|forget': """\
@@ -627,9 +634,9 @@ Two mechanical checks:
   catalogued term would risk a Hub rate limit.
 """,
     'models-pull|pull': """\
-{B}halo models pull <slot|all>{R}
+{B}halo models pull <slot...|all>{R}
 
-Downloads the resolved quant for one slot, or every selected slot, plus the
+Downloads the resolved quant for the slots named, or every selected slot, plus the
 draft model of any slot using one for speculative decoding.
 
 {B}Examples{R}
@@ -677,7 +684,7 @@ that do not match a slot are listed as orphaned.
 
 {B}Notes{R}
   ~/.cache/huggingface is reported but never touched; other tools share it.
-  Clear it with 'hf cache delete'.
+  Clear it with 'hf cache rm <repo>' (or 'hf cache prune').
   Draft models live in a slot's draft/ folder and count towards that slot.
 """,
     'models-clean|clean': """\
@@ -718,7 +725,8 @@ only the repo name, download count and date.
 
 Removes everything halo created. Asks before each group. Never calls sudo.
 
-Groups: the router service; the telemetry recorder and the desktop entries;
+Groups: the router service; the telemetry recorder, the desktop entries and
+halo's fish files (environment and tab completion);
 downloaded models; program files (scripts, desktop app, llama.cpp,
 whisper.cpp and stable-diffusion.cpp builds, the HF venv, bench and
 telemetry history, chats); configuration (settings, slots, profiles, API
@@ -732,7 +740,8 @@ keys); the launcher on your PATH.
   Groups are separate, so you can drop 100 GB of weights and keep your config.
   Declining models also protects the parent directory from removal.
   Config that 'halo export --write' put into other programs is listed at the
-  end but left alone; their .halo-backup-* files restore the old versions.
+  end but left alone (except halo's own fish file, removed with the desktop
+  entries); their .halo-backup-* files restore the old versions.
   If it finds /etc files from a pre-release build it reports them with revert
   commands and leaves them alone.
 """,
@@ -839,8 +848,8 @@ a running router so they apply at once.
 
 Configuration for another program, built from your actual slots, contexts
 and API key. By default it is printed, followed (on a terminal) by where it
-goes and what to do with it. --json returns {{file, path, exists, steps,
-apply, content}}.
+goes and what to do with it. --json returns {{target, file, path, exists,
+mode, command, steps, content, hint, apply}}.
 
 --write puts it there, after asking (scripts pass --yes):
   crush, opencode,  merged into your existing JSON file: only halo's
@@ -877,7 +886,7 @@ content. halo's state, catalog, memory plan and router log are also
 resources: halo://state, halo://catalog, halo://plan, halo://logs.
 
 {B}Examples{R}
-  claude mcp add halo -- halo mcp
+  claude mcp add --scope user halo -- halo mcp
   halo mcp --print-config
 """,
     'slots': """\
@@ -889,8 +898,9 @@ Add your own API model names. Embedding, rerank, speech-to-text and image
 slots go in the 'aux' group, which stays loaded beside your chat models.
 Speech needs whisper.cpp (halo setup --whisper-only), images need
 stable-diffusion.cpp (halo setup --sd-only). The catalog has models for each
-kind (nomic-embed-1.5, qwen3-embedding-0.6b, bge-reranker-v2-m3, whisper-*,
-sd-turbo, sdxl-turbo).
+kind (nomic-embed-1.5, qwen3-embedding-0.6b, bge-reranker-v2-m3,
+whisper-large-v3-turbo, whisper-base-en, sd-turbo, sdxl-turbo,
+qwen-image-2.1-turbo).
 
 {B}Examples{R}
   halo slots add embed --kind embedding
@@ -899,7 +909,7 @@ sd-turbo, sdxl-turbo).
   halo slots add paint --kind image && halo models select paint sdxl-turbo
 """,
     'profile': """\
-{B}halo profile [list] | save <name> [--note TEXT] | show <name> | load <name>{R}
+{B}halo profile [list] | save <name> [--note TEXT] | show|diff <name> | load <name>{R}
 {B}halo profile rm <name> | export <name> <file.tar.gz> | import <file> [name]{R}
 
 Named snapshots of config.env, slot choices (with speculative decoding),
@@ -935,7 +945,7 @@ measured speed of another quant (decode is memory-bound, so speed scales with
   halo config --set HALO_QUANT_coder=UD-Q4_K_XL && halo models refresh coder
 """,
     'models-spec|spec': """\
-{B}halo models spec [slot [auto|mtp|none|ngram-mod|ngram-cache|ngram-simple|draft:<id>]]{R}
+{B}halo models spec [slot [auto|mtp|none|ngram-mod|ngram-cache|ngram-simple|ngram-map-k|draft:<id>]]{R}
 
 Speculative decoding per slot: a cheap guess at the next tokens that the model
 checks in one pass, for faster decoding with the same output.
@@ -949,6 +959,7 @@ checks in one pass, for faster decoding with the same output.
 {B}Examples{R}
   halo models spec
   halo models spec coder ngram-mod
+  halo models select coder qwen3-coder-next      {D}# a draft needs the same tokenizer{R}
   halo models spec coder draft:qwen3-0.6b-draft && halo models pull coder
 """,
     'models-flags|flags': """\
@@ -1044,7 +1055,7 @@ tray; quit from the tray menu.
 {B}Notes{R}
   Needs PyQt6 (pacman -S python-pyqt6); halo prints that line, never runs it.
 """,
-    'models-info|info': """\
+    'models-info|info|models-readme|readme': """\
 {B}halo models info <hf-repo>{R}
 {B}halo models readme <hf-repo>{R}
 
@@ -1079,7 +1090,7 @@ budget. 'readme' prints its model card as Markdown.
 {B}halo completions fish|bash|zsh{R}
 
 Prints a tab-completion script for that shell: commands, subcommands and
-options, plus your current slot, model and profile names (asked from halo
+their options, plus your current slot, model and profile names (asked from halo
 when you press Tab, so they are never stale).
 
   fish   install.sh puts it in ~/.config/fish/completions/halo.fish

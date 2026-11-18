@@ -410,7 +410,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
     from .hubcmds import models_refresh, resolve_model_id
     o = h.out
     if not args:
-        raise o.die("usage: halo models pull <slot|all>")
+        raise o.usage("usage: halo models pull <slot...|all>")
     os.makedirs(h.model_dir, exist_ok=True)
     targets = S.active_slots(h) if args[0] == "all" else list(args)
     for t in targets:

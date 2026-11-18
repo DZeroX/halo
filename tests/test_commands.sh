@@ -382,6 +382,13 @@ snap complete-top _complete words ""
 snap complete-models _complete words models ""
 snap complete-pull _complete words models pull ""
 snap complete-export _complete words export ""
+snap complete-bench _complete words bench ""
+snap complete-spec _complete words models spec coder ""
+snap complete-clean _complete words models clean ""
+snap complete-kind _complete words slots add x --kind ""
+snap complete-export-write _complete words export opencode ""
+h models pull >/dev/null; rc=$?; expect "models pull with no slot is a usage error" "$rc" "2"
+h models forget >/dev/null; rc=$?; expect "models forget with no id is a usage error" "$rc" "2"
 command -v fish >/dev/null && { h completions fish >"$sb/c.fish"; check "the fish script parses" fish -n "$sb/c.fish"; }
 h completions bash >"$sb/c.bash"; check "the bash script parses" bash -n "$sb/c.bash"
 for t in codex qwen-code claude-code; do snap "export-$t" export "$t"; done

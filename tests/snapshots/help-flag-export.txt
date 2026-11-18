@@ -7,8 +7,8 @@ halo export <client> [--write]
 
 Configuration for another program, built from your actual slots, contexts
 and API key. By default it is printed, followed (on a terminal) by where it
-goes and what to do with it. --json returns {file, path, exists, steps,
-apply, content}.
+goes and what to do with it. --json returns {target, file, path, exists,
+mode, command, steps, content, hint, apply}.
 
 --write puts it there, after asking (scripts pass --yes):
   crush, opencode,  merged into your existing JSON file: only halo's

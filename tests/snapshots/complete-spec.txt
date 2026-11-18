@@ -1,0 +1,12 @@
+$ halo _complete words models spec coder 
+rc=0
+--- stdout
+auto
+mtp
+none
+ngram-mod
+ngram-cache
+ngram-simple
+ngram-map-k
+draft:
+--- stderr

@@ -6,7 +6,7 @@ Prepares everything under $HOME. Never calls sudo, never writes outside your
 home directory, never installs packages.
 
 What it does, in order:
-  1. Checks nine build tools and three header packages. Reports what is
+  1. Checks seven build tools and three header packages. Reports what is
      missing with the pacman line to run, then stops. It does not install.
   2. Clones llama.cpp at the tested commit pinned in upstream.lock.json and
      builds it with the Vulkan backend. 5-15 minutes.

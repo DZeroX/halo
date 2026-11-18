@@ -38,7 +38,8 @@ class SetupPage(Page):
 
         update = W.Card("Update")
         update.add(W.dim_label(
-            "Rebuilds llama.cpp from the latest upstream commit and reinstalls the latest llama-swap. The previous "
+            "Rebuilds llama.cpp from the latest upstream commit and downloads the latest llama-swap. Each is checked "
+            "against your router config first; if a check fails, the working binaries are kept. The previous "
             "commit is recorded as last-known-good, so a bad upstream commit can be rolled back."))
         self.update_status = W.dim_label("")
         update.add(self.update_status)
@@ -131,6 +132,6 @@ class SetupPage(Page):
             a[2:].replace("-only", "") for a in args)))
 
     def run_update(self):
-        if W.confirm(self, "Update", "Rebuild llama.cpp from the latest source and reinstall llama-swap? "
-                     "A running router restarts afterwards.", danger=False, ok_text="Update"):
+        if W.confirm(self, "Update", "Rebuild llama.cpp from the latest source and download the latest llama-swap? "
+                     "Nothing is replaced unless the new ones pass halo's checks. A running router restarts afterwards.", danger=False, ok_text="Update"):
             self.console.show_job(self.ctx.run(["update"], "Update llama.cpp and llama-swap"))

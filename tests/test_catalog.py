@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Schema checks for models.json. Nothing else validates the catalog, and the
-shell reads it field by field with jq, so a wrong type or a dangling default
+"""Schema checks for models.json. Nothing else validates the catalog, and halo
+reads it field by field, so a wrong type or a dangling default
 only shows up at runtime."""
 import json
 import re

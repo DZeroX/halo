@@ -1,7 +1,7 @@
 $ halo mcp --print-config
 rc=0
 --- stdout
-claude mcp add halo -- REPO/halo mcp
+claude mcp add --scope user halo -- REPO/halo mcp
 
 {
   "mcpServers": {

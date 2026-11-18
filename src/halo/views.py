@@ -375,7 +375,7 @@ def state_doc(h: Halo) -> dict[str, Any]:
 
 # -- models spec / flags (read-only forms) ---------------------------------------------
 
-SPEC_MODES = ["auto", "mtp", "none", "ngram-mod", "ngram-cache", "ngram-simple", "draft:<model-id>"]
+SPEC_MODES = ["auto", "mtp", "none", "ngram-mod", "ngram-cache", "ngram-simple", "ngram-map-k", "draft:<model-id>"]
 OVERRIDE_KEYS = "ctx ubatch cache_type_k cache_type_v parallel threads extra"
 
 
@@ -399,7 +399,7 @@ def models_spec_list(h: Halo, slot: str) -> None:
         return
     for s, m, f in rows:
         o.line("  %-8s %-24s %s%s%s" % (s, m, o.DIM, f or "no speculative decoding", o.RESET))
-    o.note("Change with: halo models spec <slot> auto|mtp|none|ngram-mod|ngram-cache|draft:<model-id>")
+    o.note("Change with: halo models spec <slot> auto|mtp|none|ngram-mod|ngram-cache|ngram-simple|ngram-map-k|draft:<model-id>")
 
 
 def models_flags_show(h: Halo, model_id: str) -> None:

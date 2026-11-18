@@ -1,12 +1,14 @@
 $ halo logs --help
 rc=0
 --- stdout
-halo logs [n] [--no-follow] [--since TIME]
+halo logs [n | -n N] [--no-follow] [--since TIME]
 
-Follows the service journal. Ctrl-C to stop.
+Follows the service journal, starting with the last n lines (50 by
+default). Ctrl-C to stop.
 
   --no-follow     print and exit instead of following
-  --since TIME    anything journalctl accepts: "1 hour ago", "today", ...
+  --since TIME    (or --since=TIME) anything journalctl accepts: "1 hour
+                  ago", "today", ...
   --json          one {ts, prio, msg} object per line
 
 Examples

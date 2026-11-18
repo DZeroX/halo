@@ -4,9 +4,9 @@
   python3 tests/test_inventory.py
 
 The surface is read from the code itself:
-  - top-level commands (the dispatcher in `halo`)
+  - top-level commands (halo.cli.COMMANDS)
   - `models` subcommands, `export` targets, help topics
-  - settings (config_keys)
+  - settings (halo.settings.KEYS)
   - MCP tools (halo-mcp)
 and each item must appear in tests/inventory.json with at least one piece of
 evidence: "<test file>: <regex>" (the regex must match inside that file) or

@@ -1,0 +1,5 @@
+$ halo _complete words models clean 
+rc=0
+--- stdout
+--dry-run
+--- stderr

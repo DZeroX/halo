@@ -21,10 +21,12 @@ What it does:
 - **Tunes them**: speculative decoding (MTP, n-gram, draft models), per-model
   server flags, a memory planner, benchmarks with history.
 - **Connects clients**: config for Crush, OpenCode, Aider, Continue, Open
-  WebUI, LiteLLM and your shell, put in place on request; an MCP server; API
-  keys and access from your network or Tailscale.
+  WebUI, LiteLLM, Codex CLI, Qwen Code, Claude Code and your shell, put in
+  place on request; an MCP server; API keys and access from your network or
+  Tailscale; images to vision models (`HALO_VISION`).
 - **Watches the machine**: GPU, power, temperatures and memory, a recorder,
-  and a guard that unloads models when the tablet runs hot or on battery.
+  per-model request and token totals (`halo usage`), and a guard that unloads
+  models when the tablet runs hot or on battery.
 - **A desktop app** (`halo gui`) with a tray icon that does all of the above.
 
 ## Contents
@@ -59,7 +61,7 @@ What it does:
 packages. That was verified by running every command with a `sudo` that
 refuses to execute, and checking for files created outside `$HOME`.
 
-It does **not** mean the script cannot affect your machine. Running as your
+It does **not** mean halo cannot affect your machine. Running as your
 own user, it can still:
 
 - **Fill your disk.** Three models is 100+ GB. `models pull` refuses to start a
@@ -83,8 +85,8 @@ own user, it can still:
     stable-diffusion.cpp) from upstream source and runs it.
   - `setup` downloads a prebuilt `llama-swap` binary from GitHub releases and
     executes it. Its sha256 is checked against the one pinned in
-    `upstream.lock.json` (or, on `update`, the one GitHub publishes), but
-    there is no signature verification.
+    `upstream.lock.json` (or, on `update`, the one GitHub publishes, when it
+    publishes one), but there is no signature verification.
   - `models pull` runs the Hugging Face CLI, which is pip-installed code.
   - GGUF files are parsed by llama.cpp, which has had parser CVEs.
 
@@ -99,7 +101,7 @@ packages, does not write to `/etc`, and does not rebuild your initramfs.
 
 | Written | |
 |---|---|
-| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`) and the desktop app; what `setup`/`update` installed (`upstream.lock.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private) |
+| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`) and the desktop app; what `setup`/`update` installed (`upstream.installed.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private) |
 | `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600), and `client.env` from `halo export env` |
 | `~/.config/systemd/user/halo-swap.service` | the router, a **user** unit, not a system one |
 | `~/.config/systemd/user/halo-monitor.service` | only after `halo monitor enable`: the telemetry recorder and guard |
@@ -145,7 +147,7 @@ readlink -f "$(command -v halo)"
 type -a halo                        # more than one line means a stale copy
 ```
 
-Some pre-release builds copied the script to `~/.local/bin/halo` instead of
+Some pre-release builds copied the `halo` script to `~/.local/bin/halo` instead of
 linking it; `bash install.sh` replaces such a stale copy cleanly.
 
 ## Install
@@ -192,28 +194,35 @@ See [Running untuned](#running-untuned) for what running without it costs.
 
 ### Keeping it current
 
-`halo setup` installs the llama.cpp, stable-diffusion.cpp and whisper.cpp
-commits, the llama-swap release and the huggingface_hub version named in
-`upstream.lock.json`: a combination tested on this hardware. `halo update`
+A fresh `halo setup` installs the llama.cpp, stable-diffusion.cpp and
+whisper.cpp commits, the llama-swap release and the huggingface_hub version
+(for the `--with-hf` venv) named in `upstream.lock.json`: a combination tested
+on this hardware. Re-running setup on an existing install moves llama.cpp to
+the newest commit, as `update` does, and a repository you point halo at with
+`HALO_*_REPO` is followed as it is, not pinned. `halo update`
 moves to the newest llama.cpp and llama-swap, but checks them before they
 replace anything that works:
 
 - the new llama-server must accept every flag your router config uses;
-- the llama-swap download must match the sha256 GitHub publishes for it;
-- the new llama-swap must accept your router config (`-validate`).
+- the llama-swap download must match the sha256 GitHub publishes for it
+  (when the release has one);
+- the new llama-swap must accept your router config (`-validate`, when that
+  llama-swap supports it).
 
 If a check fails, the installed binaries stay and halo says why. `halo update
 --check` shows what is available against the tested pins, `halo update
 --rollback` returns to the llama.cpp commit you had before, and `halo doctor`
 checks the installed binaries against your config at any time. What is
-installed is recorded in `~/.local/share/halo/upstream.lock.json`.
+installed is recorded in `~/.local/share/halo/upstream.installed.json`.
 
 ## The desktop app
 
 `halo gui` is a PyQt6 app with a system tray icon. It is a thin client: every
 change it makes is a `halo` command, run exactly as you would type it, so the
 same validation, locks and confirmations apply, and a terminal and the app can
-be used side by side. Changes run one at a time, as the CLI's lock requires;
+be used side by side. To stay responsive it reads state, the catalog and
+settings by calling halo's own Python code on a worker thread rather than
+starting `halo` every few seconds. Changes run one at a time, as the CLI's lock requires;
 if a terminal command holds the lock, the app says which one and offers to
 run when it finishes.
 
@@ -226,7 +235,7 @@ run when it finishes.
 | Hugging Face Hub | search, discover, upgrades; per-repo quants with fit, the model card, add to a slot | `models search` `discover` `upgrades` `info` `readme` `add` |
 | Activity | every command the app ran, with download progress, speed, ETA, cancel and retry | `models pull --json` progress events |
 | Disk | space per slot, leftovers, free space, clean up with a preview | `models disk` `models clean --dry-run` then `--yes` |
-| Logs | the service journal with follow, level and filter; llama-swap's live log; every request the router served with tokens, speed and how many drafted tokens were accepted | `logs --json`, `/logs/stream`, `/api/metrics/activity` |
+| Logs | the service journal with follow, level and filter; llama-swap's live log; every request the router served with tokens, speed and how many drafted tokens were accepted | `logs --json`, `/logs/stream`, `/api/metrics/activity`, `usage` |
 | Settings | a form for every setting, built from `config --schema`, with where each value comes from; a raw `config.env` editor that still validates through halo | `config --show` `--set` `--unset` |
 | Profiles | save, load (with a diff and an autosave first), import, export | `profile` |
 | Access and API keys | this machine, your network, or Tailscale; create, copy and revoke keys | `expose` `apikey` |
@@ -245,9 +254,9 @@ hidden. Starting `halo gui` again brings the running window forward
 (`halo gui --page slots` opens it on a page); `HALO_GUI_DEBUG=1` logs every
 command the app runs to stderr.
 
-A test (`tests/test_gui_smoke.py`) reads the command list out of the `halo`
-script and fails if any command has no place in the app, so the two cannot
-drift.
+A test (`tests/test_gui_smoke.py`) reads the command list from halo's Python
+package (`halo.cli.COMMANDS`) and fails if any command has no place in the app
+(shell completions excepted), so the two cannot drift.
 
 ## Slots, not models
 
@@ -280,7 +289,9 @@ editor config.
 
 ### Speed-first layout
 
-The default is built for tokens per second at a 256K context:
+The default layout is built for tokens per second at long context (128K out
+of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
+[Configuring](#configuring)):
 
 - **One model, one process.** Slots that select the same model share a
   single `llama-server`. Nothing is swapped or reloaded, there is one warm
@@ -314,12 +325,13 @@ The default is built for tokens per second at a 256K context:
   `HALO_SLOT_PARAMS=0`. The app's Chat page does the former in its "Custom"
   sampling mode.
 - **Why Qwen3.6-35B-A3B.** It activates 3B parameters per token and only 10
-  of its 40 layers use full attention, so the KV cache at 256K is about 5 GiB
+  of its 40 layers use full attention, so the KV cache at 256K is about 2.7 GiB
+with the q8_0 cache it runs (5 GiB at f16)
   and it keeps its speed deep into the context. It embeds MTP layers:
   measured 59.5 -> 79 t/s on a Flow Z13.
 - **Why the abliterated build.** huihui-ai's abliteration removes refusals
-  from the same weights. It ships plain llama-quantize Q5_K (25 GB), which
-  reads fewer bytes per token than Unsloth's UD-Q5_K_XL (27 GB). Measured
+  from the same weights. It ships plain llama-quantize Q5_K (24 GiB), which
+  reads fewer bytes per token than Unsloth's UD-Q5_K_XL (26 GiB). Measured
   head to head with the served settings: decode +18% empty, +14% at 64K,
   +9% at 196K, with the same prompt speed, MTP acceptance, 172K needle
   result, tool calls and coding answers. Unsloth's `qwen3.6-35b` stays one
@@ -337,7 +349,7 @@ The default is built for tokens per second at a 256K context:
 - **q8_0 KV cache.** The catalog runs Qwen3.6 with a q8_0 cache: decode
   measured +11% at 64K and +16% at 196K, the same at short context, and the
   197K needle test still passes.
-- **Memory.** 26 GiB of weights plus a few GiB of KV at 256K leaves room
+- **Memory.** 24 GiB of weights plus a few GiB of KV at 256K leaves room
   for a large prompt cache (`HALO_CACHE_RAM`), which keeps several long agent
   sessions warm.
 
@@ -393,10 +405,13 @@ rather than at download time. Set `HF_TOKEN`, or log in once with
 
 Your additions live in `~/.config/halo/models.user.json`, which `halo setup`
 never touches — the shipped `models.json` can be replaced without losing them.
-A model you add with the same id as a shipped one overrides it.
+An entry in that file with the same id as a shipped model overrides it (edit
+the file for that; `halo models add` refuses an id already in the catalog).
 
-Added models have no curated parameter counts or measured speeds, so they show
-as "size unknown" until you run `halo bench` on them.
+Added models have no curated parameter counts, so they show as "size unknown";
+`halo bench` records their speed in the benchmark history (`models quants`,
+`bench history`), and you can add `params_total`/`params_active` to their
+entry in `models.user.json` yourself.
 
 ### Available options
 
@@ -419,10 +434,10 @@ t/s, no MTP, always thinks) · `laguna-s` (118B-A8B, 54G) ·
 `seed-oss-36b` (36B dense, 512K ctx)
 
 **fast** — `qwen3.6-35b-opus-abliterated` (huihui-ai's abliteration of an
-Opus reasoning distill; 25G Q5_K, ~70 t/s, ~79 with MTP, short thinking; the
-default everywhere) · `qwen3.6-35b-abliterated` (huihui-ai, 25G Q5_K, ~70
+Opus reasoning distill; 24G Q5_K, ~70 t/s, ~79 with MTP, short thinking; the
+default everywhere) · `qwen3.6-35b-abliterated` (huihui-ai, 24G Q5_K, ~70
 t/s, ~81 with MTP; the default until 2026-11-17) · `qwen3.6-35b-heretic`
-(llmfan46's Heretic build, 25G Q5_K_M, ~70 t/s, ~79 with MTP) ·
+(llmfan46's Heretic build, 24G Q5_K_M, ~70 t/s, ~79 with MTP) ·
 `qwen3.6-35b` (Unsloth, 26G, ~60 t/s, 79 with MTP) · `nemotron-3.5-lightning` (28G, 1M ctx, MTP) ·
 `granite-4-small` (32B, 9B active, Mamba, 1M ctx)
 
@@ -522,7 +537,9 @@ halo logs          # follow the service journal (--no-follow, --since today)
 halo bench coder   # tokens/sec at the current context
 halo bench-ctx     # compare 32K / 64K / 128K / 256K
 halo bench history # every run, with model, quant and llama.cpp commit
-halo enable        # start at login (prints the lingering command)
+halo bench sweep coder --apply   # find the fastest ubatch and KV cache type, and keep it
+halo usage         # requests and tokens per model since the router started
+halo enable        # start at login (prints the lingering command); 'halo disable' stops that
 halo update        # rebuild llama.cpp, refresh llama-swap ('--check' first, '--rollback' to undo)
 ```
 
@@ -566,7 +583,8 @@ halo export fish --write          # OPENAI_* variables for every new fish shell
 
 Anything `--write` changes is copied to `<file>.halo-backup-<date>` first, and
 a file holding an API key is made readable only by you. The app's
-Integrations page shows the same destination, steps and an Apply button.
+Integrations page shows the same destination, steps and an Apply button for
+every target.
 `halo crush-config` still prints Crush's block on its own; don't redirect it
 over an existing `crush.json`, which would replace your other settings.
 
@@ -574,8 +592,8 @@ halo is also an MCP server, so Claude Code (or any MCP client) can check the
 stack and ask the local models:
 
 ```bash
-claude mcp add halo -- halo mcp                     # read-only tools, plus ask_slot
-claude mcp add halo -- halo mcp --allow-mutations   # also start/stop, switch, load/unload
+claude mcp add --scope user halo -- halo mcp                     # read-only tools, plus ask_slot
+claude mcp add --scope user halo -- halo mcp --allow-mutations   # also start/stop, switch, load/unload
 halo mcp --print-config                             # print the line above, and the JSON for other clients
 ```
 
@@ -647,8 +665,15 @@ halo update --check          # anything new? 'halo update --rollback' undoes a b
   micro-batch, parallel slots, threads, and extra `--flag value` items, all
   validated before they reach the command llama-swap runs. They are stored in
   `models.user.json`, so they survive catalog updates.
-- **Update and rollback.** `halo update` records the commit it replaces;
-  `halo update --rollback` rebuilds that commit, and running it again returns.
+- **Update and rollback.** `halo update` keeps the working binaries if the
+  new ones fail halo's checks, and records the commit it replaces when it
+  moves to a new one; `halo update --rollback` rebuilds that commit, and
+  running it again returns. `halo doctor` checks the installed binaries
+  against your router config (Compatibility) at any time.
+- **Finding the fastest settings.** `halo bench sweep <slot>` runs
+  llama-bench over ubatch 512/1024/2048 with the f16 and q8_0 KV cache and
+  ranks them by the time of a typical agent turn; `--depth N` measures deep in
+  the context, and `--apply` stores the winner as that model's flags.
 
 ## More kinds of model
 
@@ -723,21 +748,24 @@ halo config --set HALO_GUARD_ON_BATTERY=unload-heavy --set HALO_GUARD_BATTERY_PC
 The heat condition must hold for the whole sustain window, and the guard acts
 again only after the GPU cools 5 °C below the limit. It waits for in-flight
 requests, retries an unload the router refused, and never changes power
-profiles or anything else system-wide; it only asks the router to unload.
+profiles or anything else system-wide: it asks the router to unload, or (with
+`HALO_PROFILE_ON_AC`/`HALO_PROFILE_ON_BATTERY`) loads a halo profile and
+restarts the router.
 `halo guard --once` checks right now.
 
 ## Configuring
 
 ```bash
-halo config                                   # guided: context, idle TTL, budget, quant ceiling, port
+halo config                                   # guided: context, idle TTL, mmap, MTP, prompt cache, budget, quant ceiling, port
 halo config --show                            # every effective setting, and where it came from
 halo config --set HALO_IDLE_TTL=3600          # without prompts; checked before anything is written
 halo config --unset HALO_UBATCH               # back to the default
 halo config --edit                            # the raw file in $EDITOR
 ```
 
-Every setting is listed, with its type and presets, by `halo help config` and
-`halo config --show`; the app's Settings page is built from the same table.
+Every setting is listed by `halo help config` and `halo config --show`;
+`halo config --schema --json` gives each one's type and presets, and the app's
+Settings page is built from that table.
 
 For the fastest 256K setup on a tuned 128 GB machine, these were measured on
 a Flow Z13:
@@ -765,7 +793,7 @@ Every command accepts `--json`, `--yes` and `--quiet`, anywhere on the line.
   `readme`, `quants`, `spec`, `flags <id>`, `clean --dry-run`, `slots`,
   `profile list`/`show`, `apikey list`/`show`, `expose`, `export <client>`,
   `update --check`, `bench history`, `telemetry`, `history`, `monitor status`,
-  `ask`.
+  `usage`, `ask`.
 - Commands that change things print JSON Lines as they go and end with
   `{"ev":"done","rc":N}`; downloads add `download_start`, `progress` and
   `download_end` events, benchmarks `bench_row`, `ctx_start` and `ctx_row`.
@@ -808,7 +836,8 @@ any slot with no resolved list rather than guessing, and keeps draft models in
 use. The app's Disk page previews and asks the same way.
 
 The Hugging Face cache under `~/.cache/huggingface` is shown by `disk` but
-never touched, since other tools share it. Clear it with `hf cache delete`.
+never touched, since other tools share it. Clear it with `hf cache rm <repo>`
+(or `hf cache prune`).
 
 ## Choosing a context size
 
@@ -865,8 +894,8 @@ it will pick larger quants on its own.
 - halo is one Python package (`src/halo`, standard library only) behind a
   small launcher; the desktop app and the MCP server use the same code. The
   router config is generated by `swapconfig.py`; settings are declared once
-  in `settings.py`, which `config`, `help config` and the app's Settings page
-  all read. The tests pin its behaviour: golden router configs, recorded
+  in `settings.py`, which `config`, `config --schema` and the app's Settings
+  page read (`halo help config` describes them in prose). The tests pin its behaviour: golden router configs, recorded
   command output, and an inventory test that fails when anything a user can
   reach has no test.
 - Upstream versions are pinned in `upstream.lock.json` (see
@@ -895,8 +924,8 @@ it will pick larger quants on its own.
   catalog ships the measured best rather than vendor suggestions. No draft
   model is downloaded for MTP. Set `HALO_MTP=0` to turn it off everywhere, or
   choose per slot with `halo models spec`.
-- Some models ship their MTP head as a separate file instead (every
-  Qwen3.8-Flash-Next build: `mtp-<model>-Q8_0.gguf`). Catalog entries with
+- Some builds ship their MTP head as a separate file instead
+  (`mtp-<model>-<quant>.gguf`; in the catalog, `qwen3.8-flash-next-abliterated`). Catalog entries with
   `"mtp_sidecar": true` resolve, download and budget that head with the
   weights (Q8_0 preferred; `"mtp_quant"` picks another), and halo serves it
   with `--spec-type draft-mtp --spec-draft-model <head>`. Without the head on
@@ -946,8 +975,9 @@ network, use Tailscale rather than `lan`, and `halo expose local` when you are
 done.
 
 **Executing third-party binaries.** `setup` runs a prebuilt `llama-swap` from
-GitHub releases (its sha256 is checked, but nothing is signed, so that only
-proves it is the file that was pinned or published), compiles upstream llama.cpp
+GitHub releases (its sha256 is checked: the pinned one on setup, and on update
+the one GitHub publishes, when it publishes one; nothing is signed, so that
+only proves it is the file that was pinned or published), compiles upstream llama.cpp
 (and whisper.cpp and stable-diffusion.cpp if you ask), and `pull` uses
 pip-installed Hugging Face code. Any of these could be compromised upstream,
 and all run with your full user privileges. This is not fixable within the
@@ -973,11 +1003,11 @@ and `halo help json` for scripting. The app's Help page shows the same topics.
 ## Tests
 
 ```bash
-bash tests/run_all.sh                         # every suite below, no network, a sandbox each
+bash tests/run_all.sh                         # every suite except the HALO_E2E ones, no network, a sandbox each
 UPDATE=1 bash tests/test_commands.sh          # re-record output after an intended change (review the diff)
 HALO_E2E=1 bash tests/test_e2e.sh             # real downloads (a few GB of small models, cached) and real models on the GPU
 HALO_E2E=1 bash tests/test_e2e_rollback.sh    # update and rollback with three real llama.cpp builds
-HALO_E2E=1 bash tests/test_sweep.sh           # every command and subcommand, for real, in a sandbox
+HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcommand, for real, in a sandbox
 ```
 
 | Suite | Covers |
@@ -986,16 +1016,17 @@ HALO_E2E=1 bash tests/test_sweep.sh           # every command and subcommand, fo
 | `test_json.sh` | the `--json` contract, non-interactive forms, exit codes, locking, download progress |
 | `test_features.sh` | speculative decoding, server flags, slot kinds, the memory plan, API keys and exposure, export and `--write`, profiles, MCP, update and rollback |
 | `test_commands.sh` | every command whose output does not depend on the machine, against recorded output: exit code, stdout, stderr and the systemctl, journalctl, router and Hub calls it made (stubs, a fake router and a fake Hub); a `sudo` that refuses is on the PATH throughout |
-| `test_diff.sh` | 556 recorded cases from the port to Python, each checked against the bash implementation at the time: output, exit code and every file a change left behind |
+| `test_diff.sh` | 558 recorded cases from the port to Python, each checked against the bash implementation at the time: output, exit code and every file a change left behind |
 | `test_inventory.py` | every command, `models` subcommand, export target, help topic, setting and MCP tool has a test that covers it |
 | `test_catalog.py` | the catalog schema |
+| `test_docs.py` | the documentation against the code: every command, setting and default, export target, speculative decoding mode and help topic appears in the help, the README and the app; usage errors exit 2; the version agrees everywhere |
 | `test_install.sh` | install, upgrade (catalog backups) and uninstall in a throwaway `HOME` |
 | `test_resolve.py` | quant parsing and choice in `halo-resolve` |
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
 | `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router |
 | `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
 | `test_e2e_rollback.sh` | `update`, `update --check` and `update --rollback` with real builds |
-| `test_sweep.sh` | every command and subcommand run for real (a full `setup`, benchmarks, Hub requests, loading models), with your binaries and weights hard-linked into a sandbox |
+| `test_sweep.sh` | nearly every command and subcommand run for real (a full `setup`, benchmarks, Hub requests, loading models), with your binaries and weights hard-linked into a sandbox |
 
 Every suite runs halo under its own config and data directories and its own
 `HOME`, and the end-to-end tests run their own llama-swap on a free port, so

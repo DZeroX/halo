@@ -14,5 +14,5 @@ Examples
 
 Notes
   ~/.cache/huggingface is reported but never touched; other tools share it.
-  Clear it with 'hf cache delete'.
+  Clear it with 'hf cache rm <repo>' (or 'hf cache prune').
   Draft models live in a slot's draft/ folder and count towards that slot.

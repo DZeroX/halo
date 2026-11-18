@@ -1,0 +1,5 @@
+$ halo _complete words export opencode 
+rc=0
+--- stdout
+--write
+--- stderr

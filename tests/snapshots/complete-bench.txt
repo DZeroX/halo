@@ -1,0 +1,10 @@
+$ halo _complete words bench 
+rc=0
+--- stdout
+coder
+fast
+reason
+history
+sweep
+--save-pp
+--- stderr

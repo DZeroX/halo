@@ -8,9 +8,10 @@
 # leaves them alone.
 #
 # Groups: the router service; the telemetry recorder, desktop entries and
-# halo's fish file; downloaded models; program files (scripts, desktop app,
-# llama.cpp, whisper.cpp and stable-diffusion.cpp builds, the HF venv, bench
-# and telemetry history, chats); configuration (settings, slots, profiles,
+# halo's fish files (environment and tab completion); downloaded models;
+# program files (scripts, desktop app, llama.cpp, whisper.cpp and
+# stable-diffusion.cpp builds, the HF venv, bench and telemetry history,
+# chats); configuration (settings, slots, profiles,
 # API keys); the launcher on your PATH. Config that 'halo export --write'
 # merged into other programs is listed, not removed.
 #
@@ -52,7 +53,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run)     DRY_RUN=1 ;;
     --keep-models) KEEP_MODELS=1 ;;
-    -h|--help)     sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)     sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -211,7 +212,7 @@ if [ -d "$DATA_DIR" ]; then
     note "Skipped: it still contains the models you kept."
     note "Removing everything except the models instead:"
     subs_found=0
-    for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache; do
+    for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache; do
       if [ -e "$DATA_DIR/$sub" ]; then
         printf '    %s  (%s)\n' "$DATA_DIR/$sub" "$(size_of "$DATA_DIR/$sub")"
         subs_found=1
@@ -219,7 +220,7 @@ if [ -d "$DATA_DIR" ]; then
     done
     [ "$subs_found" -eq 1 ] || note "nothing left to remove here"
     if [ "$subs_found" -eq 1 ] && confirm; then
-      for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache; do
+      for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache; do
         [ -e "$DATA_DIR/$sub" ] && { remove_path "$DATA_DIR/$sub" || true; }
       done
     fi
@@ -312,7 +313,8 @@ say "Not removed"
 # list it so you can take halo out of it, never delete it.
 exported=0
 for f in "$HOME/.config/crush/crush.json" "$HOME/.config/opencode/opencode.json" "$HOME/.aider.conf.yml" \
-         "$HOME/.continue/config.yaml" "$HOME/open-webui.env" "$HOME/.config/litellm/halo.yaml"; do
+         "$HOME/.continue/config.yaml" "$HOME/open-webui.env" "$HOME/.config/litellm/halo.yaml" \
+         "$HOME/.codex/config.toml" "$HOME/.qwen/settings.json"; do
   if [ -f "$f" ] && grep -q 'halo' "$f" 2>/dev/null; then
     [ "$exported" -eq 1 ] || note "Client config that mentions halo (from 'halo export --write'); edit or restore it yourself:"
     exported=1
@@ -320,7 +322,8 @@ for f in "$HOME/.config/crush/crush.json" "$HOME/.config/opencode/opencode.json"
   fi
 done
 if ls "$HOME"/.config/crush/*.halo-backup-* "$HOME"/.config/opencode/*.halo-backup-* "$HOME"/.*.halo-backup-* \
-     "$HOME"/.continue/*.halo-backup-* >/dev/null 2>&1; then
+     "$HOME"/.continue/*.halo-backup-* "$HOME"/.config/litellm/*.halo-backup-* "$HOME"/.codex/*.halo-backup-* \
+     "$HOME"/.qwen/*.halo-backup-* >/dev/null 2>&1; then
   note "  Backups from before halo changed them are beside them (*.halo-backup-<date>)."
 fi
 if command -v claude >/dev/null 2>&1 && claude mcp get halo >/dev/null 2>&1; then

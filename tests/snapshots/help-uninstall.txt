@@ -5,7 +5,8 @@ bash ~/.local/share/halo/uninstall.sh [--dry-run] [--keep-models]
 
 Removes everything halo created. Asks before each group. Never calls sudo.
 
-Groups: the router service; the telemetry recorder and the desktop entries;
+Groups: the router service; the telemetry recorder, the desktop entries and
+halo's fish files (environment and tab completion);
 downloaded models; program files (scripts, desktop app, llama.cpp,
 whisper.cpp and stable-diffusion.cpp builds, the HF venv, bench and
 telemetry history, chats); configuration (settings, slots, profiles, API
@@ -19,7 +20,8 @@ Notes
   Groups are separate, so you can drop 100 GB of weights and keep your config.
   Declining models also protects the parent directory from removal.
   Config that 'halo export --write' put into other programs is listed at the
-  end but left alone; their .halo-backup-* files restore the old versions.
+  end but left alone (except halo's own fish file, removed with the desktop
+  entries); their .halo-backup-* files restore the old versions.
   If it finds /etc files from a pre-release build it reports them with revert
   commands and leaves them alone.
 --- stderr

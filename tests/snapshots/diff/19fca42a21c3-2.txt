@@ -8,8 +8,9 @@ halo 3.0 - local LLM stack for AMD Strix Halo on CachyOS
     setup --whisper-only Build whisper.cpp for speech-to-text slots
     setup --sd-only      Build stable-diffusion.cpp for image slots
     doctor               Read-only report on this machine
+    version              halo's version; --json adds llama.cpp and llama-swap
     tune                 Print optional system tuning; applies nothing
-    update               Rebuild llama.cpp and refresh llama-swap
+    update               Rebuild llama.cpp and refresh llama-swap, checked first
     config               Guided setup of context, TTL and budget
     config --show        Print every effective setting
     config --set K=V     Change settings without prompts (--unset K resets)
@@ -27,7 +28,7 @@ halo 3.0 - local LLM stack for AMD Strix Halo on CachyOS
     models upgrades [q]  What still fits, and newer repos in your families
     models add <slot> <repo>   Add any Hugging Face GGUF repo
     models forget <id>   Remove a model you added
-    models pull <slot>   Download a slot's model, or 'all'
+    models pull <slot>   Download a slot's model (or several), or 'all'
     models rm <slot>     Delete a slot's weights
     models disk          Show disk used per slot, plus free space
     models clean         Delete leftover weights (--dry-run to preview)
@@ -37,6 +38,7 @@ halo 3.0 - local LLM stack for AMD Strix Halo on CachyOS
     stop                 Stop it, freeing all memory
     restart              Regenerate config and unit, then restart
     status               Service state, slots, loaded models, memory
+    state --json         Everything in one JSON document (what the app reads)
     load <slot>          Load a slot's model now; 'unload [slot|all]' frees it
     logs [n]             Follow the service log
     enable               Start at login (prints the lingering command)
@@ -60,7 +62,7 @@ halo 3.0 - local LLM stack for AMD Strix Halo on CachyOS
   Tuning
     plan                 Do the selected models fit in GPU memory together?
     models quants <slot> Every quant with size, fit and decode speed
-    models spec <slot> M Speculative decoding: auto, mtp, ngram-mod, draft:<id>
+    models spec <slot> M Speculative decoding: auto, mtp, ngram-*, draft:<id>
     models flags <id>    Per-model llama-server flags (context, KV cache type)
     slots add <name>     Your own slots: embedding, rerank, speech, image
     profile save <name>  Snapshots of your setup; 'profile load' switches

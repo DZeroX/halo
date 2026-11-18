@@ -5,7 +5,7 @@ halo models select [slot]
 halo models select <slot> <model-id>
 halo models select --set slot=model-id [--set ...]
 
-Interactive picker. With no argument it walks all three slots; press enter to
+Interactive picker. With no argument it walks every slot; press enter to
 keep the current choice. With a model id, or --set, it selects without
 asking; every pair is checked first, so a typo changes nothing. Any catalog
 model can be picked for any slot this way.

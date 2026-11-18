@@ -19,7 +19,7 @@ from .output import Out
 NOT_SETTINGS = {"HALO_VERSION", "HALO_JSON", "HALO_YES", "HALO_QUIET", "HALO_STREAM",
                 "HALO_LOCK_HELD", "HALO_ENV_KEYS"}
 
-# `: "${HALO_X:=default}"` at the top of the bash script.
+# Built-in defaults, applied before slots.conf and config.env are read.
 DEFAULTS = {
     "HALO_PORT": "8080",
     "HALO_GTT_GIB": "",
@@ -96,7 +96,7 @@ class Halo:
         self.env_keys = {k for k in env if k.startswith("HALO_")}
         self.vars = self._load_vars(env)
         self.gtt_gib = self._detect_gtt()
-        # Defaults bash applied after reading the files (`: "${X:=...}"`).
+        # Defaults that depend on the files (and the machine), set after reading them.
         if not self.vars.get("HALO_MEMORY_MAX"):
             self.vars["HALO_MEMORY_MAX"] = "%dG" % (self.gtt_gib + 4)
         if not self.vars.get("HALO_CTX_SIZES"):

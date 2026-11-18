@@ -1,6 +1,6 @@
 $ halo help models-spec
 rc=0
-halo models spec [slot [auto|mtp|none|ngram-mod|ngram-cache|ngram-simple|draft:<id>]]
+halo models spec [slot [auto|mtp|none|ngram-mod|ngram-cache|ngram-simple|ngram-map-k|draft:<id>]]
 
 Speculative decoding per slot: a cheap guess at the next tokens that the model
 checks in one pass, for faster decoding with the same output.
@@ -14,4 +14,5 @@ checks in one pass, for faster decoding with the same output.
 Examples
   halo models spec
   halo models spec coder ngram-mod
+  halo models select coder qwen3-coder-next      # a draft needs the same tokenizer
   halo models spec coder draft:qwen3-0.6b-draft && halo models pull coder

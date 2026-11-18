@@ -56,10 +56,10 @@ def git(*args: str) -> int:
 def check_deps(h: Halo) -> None:
     o = h.out
     o.say("Checking dependencies")
-    pkg_of = {"cmake": "cmake", "ninja": "ninja", "git": "git", "curl": "curl", "jq": "jq", "glslc": "shaderc",
+    pkg_of = {"cmake": "cmake", "ninja": "ninja", "git": "git", "glslc": "shaderc",
               "vulkaninfo": "vulkan-tools", "python3": "python", "cc": "base-devel"}
     missing = []
-    for tool in ("cmake", "ninja", "git", "curl", "jq", "glslc", "vulkaninfo", "python3", "cc"):
+    for tool in ("cmake", "ninja", "git", "glslc", "vulkaninfo", "python3", "cc"):
         if which(h, tool):
             o.ok(tool)
         else:
@@ -107,7 +107,7 @@ def install_catalog(h: Halo) -> None:
     os.makedirs(h.config_dir, exist_ok=True)
     h.catalog_file = os.path.join(h.config_dir, "models.json")
     if not os.path.isfile(source):
-        o.warn("models.json not found beside the script")
+        o.warn("models.json not found beside halo")
         return
     if os.path.isfile(h.catalog_file):
         if filecmp.cmp(source, h.catalog_file, shallow=False):
@@ -670,7 +670,7 @@ def cmd_doctor(h: Halo, args: list[str]) -> None:
     if os.access(h.resolver, os.X_OK):
         o.ok("halo-resolve present")
     else:
-        o.bad("halo-resolve missing beside the script")
+        o.bad("halo-resolve missing beside halo")
     if os.path.isfile(h.resolved_file):
         r = h.resolved
         if r is not None and r is not False:

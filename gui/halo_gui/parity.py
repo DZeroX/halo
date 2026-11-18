@@ -1,7 +1,7 @@
 """Every halo command, and where the GUI offers it.
 
-tests/test_gui_smoke.py reads the command list out of the halo script and
-fails if any command is missing here, so the GUI cannot fall behind the CLI.
+tests/test_gui_smoke.py reads the command table from halo.cli (COMMANDS,
+MODELS_SUBCOMMANDS) and fails if any command is missing here, so the GUI cannot fall behind the CLI.
 Values are (page id, what to use there).
 """
 

@@ -4,4 +4,4 @@ rc=0
   acme/Widget-7B-GGUF                                     12345 dl  2026-11-01
   acme/Widget-70B-GGUF                                      999 dl  2026-10-15
 
-  To use one, add it to SB/cfg/halo/models.json and run: halo models refresh
+  Add one with:  halo models add <slot> <repo>

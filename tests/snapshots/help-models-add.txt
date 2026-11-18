@@ -8,13 +8,16 @@ Adds any Hugging Face GGUF repo to a slot.
 Examples
   halo models add coder unsloth/Devstral-Small-2510-GGUF
   halo models add fast bartowski/Some-Model-GGUF my-model
-  halo models add embed Qwen/Qwen3-Embedding-0.6B-GGUF   # a slot you added
+  halo models add embed second-state/All-MiniLM-L6-v2-Embedding-GGUF   # a slot you added
 
 Notes
   The repo is resolved against your memory budget before anything is written,
   so a typo or an unusable repo fails immediately rather than at download.
   Additions go to ~/.config/halo/models.user.json, which 'halo setup' never
-  touches. An id matching a shipped model overrides it.
-  Added models show "size unknown" until you benchmark them.
+  touches. An id already in the catalog is refused; pass your own id as the
+  third argument. (To override a shipped model, edit models.user.json: an
+  entry there with the same id replaces it.)
+  Added models show "size unknown" (no curated parameter counts); 'halo
+  bench' records their speed in the benchmark history.
   Adding does not select it: 'halo models select <slot> <id>'.
 --- stderr

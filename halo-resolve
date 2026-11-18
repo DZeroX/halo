@@ -2,7 +2,7 @@
 """
 halo-resolve - talk to the Hugging Face Hub API on behalf of `halo`.
 
-Three commands:
+Commands:
 
   resolve <repo> <budget_gib> [quant] [ceiling]
         Pick the best GGUF quant in a repo that fits a memory budget, and list
@@ -53,7 +53,7 @@ Environment:
                                        a catalog entry's "include" field.
 
 Only the standard library is used, so this runs on a bare Arch install.
-Output is tab-separated so the shell side can consume it with `read`.
+Output is tab-separated lines, which halo (src/halo/hubcmds.py) parses.
 
 Examples:
   halo-resolve resolve unsloth/GLM-4.7-Flash-GGUF 67
@@ -109,8 +109,9 @@ PROJECTOR_RE = re.compile(r"mmproj", re.IGNORECASE)
 
 # Speculative-decoding sidecars (MTP heads, DSpark and DFlash drafters) are
 # small GGUFs that carry quant labels of their own. Counted as quant groups,
-# a 2.5 GB "Q4_K_M" MTP head wins the budget over a 100 GB model. halo loads
-# embedded MTP layers from the main file, so sidecars are never needed.
+# a 2.5 GB "Q4_K_M" MTP head wins the budget over a 100 GB model, so they are
+# never a quant group. A model whose MTP head is a separate file gets it from
+# pick_mtp(), when halo asks for it (HALO_RESOLVE_MTP=1).
 DRAFT_RE = re.compile(r"(?:^|/)(?:mtp|dspark|dflash)(?:[-_/]|$)", re.IGNORECASE)
 
 # Importance matrices are calibration data some repos ship beside the

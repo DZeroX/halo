@@ -1,8 +1,8 @@
 $ halo help models-pull
 rc=0
-halo models pull <slot|all>
+halo models pull <slot...|all>
 
-Downloads the resolved quant for one slot, or every selected slot, plus the
+Downloads the resolved quant for the slots named, or every selected slot, plus the
 draft model of any slot using one for speculative decoding.
 
 Examples

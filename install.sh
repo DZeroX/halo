@@ -7,17 +7,22 @@ case "${1:-}" in
     cat <<'EOF'
 install.sh - put halo on your PATH
 
-Copies halo, halo-resolve, halo-metrics, halo-mcp, models.json,
-uninstall.sh, the desktop app (gui/) and the tests into ~/.local/share/halo,
+Copies halo and its Python package (src/), halo-resolve, halo-metrics,
+halo-mcp, models.json, upstream.lock.json, uninstall.sh, the desktop app
+(gui/) and the tests into ~/.local/share/halo,
 then symlinks ~/.local/bin/halo to it. The files must stay together: halo
 locates its siblings relative to itself. Your settings, models and service
 are not touched, so re-running it upgrades in place.
 
 On an upgrade it also refreshes the catalog halo reads,
 ~/.config/halo/models.json, as 'halo setup' does: a changed copy is backed up
-beside it (models.json.<date>.bak) first. Your additions live in
+beside it (models.json.<date>.bak; the three newest are kept) first. Your
+additions live in
 models.user.json, which is never touched. A first install leaves the config
 directory to 'halo setup'.
+
+With fish installed, it also writes fish tab completion to
+~/.config/fish/completions/halo.fish (unless you wrote that file yourself).
 
 Touches nothing else. No sudo, no packages, no system files. Safe to re-run;
 it replaces a stale copy cleanly, symlink or not.
@@ -111,6 +116,10 @@ if [ -d "$here/tests" ]; then
   if compgen -G "$here/tests/snapshots/*.txt" >/dev/null; then
     mkdir -p "$dest/tests/snapshots"
     install -m 0644 "$here"/tests/snapshots/*.txt "$dest/tests/snapshots/"
+  fi
+  if compgen -G "$here/tests/snapshots/diff/*.txt" >/dev/null; then
+    mkdir -p "$dest/tests/snapshots/diff"
+    install -m 0644 "$here"/tests/snapshots/diff/*.txt "$dest/tests/snapshots/diff/"
   fi
   if compgen -G "$here/tests/fixtures/*.py" >/dev/null; then
     mkdir -p "$dest/tests/fixtures"
