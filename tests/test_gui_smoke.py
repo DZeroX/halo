@@ -25,7 +25,6 @@ Checks:
 
 import json
 import os
-import re
 import shutil
 import sys
 import tempfile
@@ -207,14 +206,10 @@ try:
         t("page %s" % pid, len(errors) == before, errors[before:])
 
     print("Parity with the CLI")
-    # The dispatcher of the commands still in bash; ported ones keep their
-    # case labels there until the bash is removed.
-    script = open(os.path.join(REPO, "libexec", "halo-legacy")).read()
-    dispatch = script[script.rindex('case "${1:-help}" in'):]
-    top = set(re.findall(r"^  ([a-z_][a-z0-9-]*)(?:\|[^)]*)?\)", dispatch, re.M))
-    cm = script[script.index("cmd_models() {"):]
-    cm = cm[cm.index('    list)'):cm.index("    *) die_usage")]
-    subs = set(re.findall(r"^    ([a-z]+)\)", cm, re.M))
+    sys.path.insert(0, os.path.join(REPO, "src"))
+    from halo import cli as halo_cli
+    top = {c for c in halo_cli.COMMANDS if c and not c.startswith("-")}
+    subs = set(halo_cli.MODELS_SUBCOMMANDS)
     missing = sorted(c for c in top if c not in PARITY and c not in INTERNAL and c not in ("help", "version"))
     missing += sorted("models " + s for s in subs if "models " + s not in PARITY)
     t("found the dispatch tables", len(top) > 15 and len(subs) > 10, (len(top), len(subs)))

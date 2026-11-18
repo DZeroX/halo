@@ -41,34 +41,24 @@ def read(path):
         return fh.read()
 
 
-def function_body(src, name):
-    m = re.search(r"^%s\(\) \{\n(.*?)^\}" % re.escape(name), src, re.S | re.M)
-    return m.group(1) if m else ""
-
-
-def case_labels(body, indent):
-    labels = []
-    for m in re.finditer(r"^%s([a-z_-][a-z0-9|_-]*)\)" % (" " * indent), body, re.M):
-        labels.extend(m.group(1).split("|"))
-    return labels
-
-
 def surface():
-    halo = read("libexec/halo-legacy")
+    """Everything a user can reach, read from the Python implementation."""
+    sys.path.insert(0, os.path.join(REPO, "src"))
+    from halo import cli, clients, helptext, settings
     items = {}
-    dispatch = halo[halo.index("# Dispatch"):]
-    for c in case_labels(dispatch, 2):
-        if c not in ("help", "version"):
+    for c in cli.COMMANDS:
+        if c not in ("", "-h", "--help"):
             items["command " + c] = True
-    items["command help"] = items["command version"] = True
-    for c in case_labels(function_body(halo, "cmd_models"), 4):
+    items["command -h"] = items["command --help"] = True
+    for c in cli.MODELS_SUBCOMMANDS:
         items["models " + c] = True
-    targets = re.search(r'^EXPORT_TARGETS="([^"]+)"', halo, re.M).group(1).split()
-    for t in targets:
+    for t in clients.EXPORT_TARGETS.split():
         items["export " + t] = True
-    for t in case_labels(function_body(halo, "help_topic"), 2):
-        items["help " + t] = True
-    for k in re.findall(r"^(HALO_[A-Z0-9_]+)\t", function_body(halo, "config_keys"), re.M):
+    for labels in helptext.TOPICS:
+        for t in labels.split("|"):
+            items["help " + t] = True
+    items["help models-readme"] = items["help readme"] = True
+    for k, *_ in settings.KEYS:
         items["setting " + k] = True
     items["setting HALO_QUANT_<slot>"] = items["setting HALO_THINK_<slot>"] = True
     mcp = read("halo-mcp")

@@ -1,5 +1,4 @@
-"""The halo command line: global flags, dispatch, and the hand-over to the
-legacy bash implementation for commands not yet ported.
+"""The halo command line: global flags and dispatch.
 
 Global flags are accepted anywhere: --json (machine-readable output), --yes
 (confirmations), --quiet (no notes); "--" ends them. Exit codes: 0 ok,
@@ -9,7 +8,6 @@ Global flags are accepted anywhere: --json (machine-readable output), --yes
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import sys
 from collections.abc import Callable
@@ -35,26 +33,10 @@ def split_globals(argv: list[str]) -> tuple[dict[str, bool], list[str]]:
     return flags, args
 
 
-def home() -> str:
-    """The directory holding the launcher, the helpers and the shipped catalog."""
-    self = os.environ.get("HALO_SELF") or os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "..", "halo"))
-    return os.path.dirname(self)
-
-
-def run_legacy(argv: list[str]) -> int:
-    """Replace this process with the bash implementation, same arguments."""
-    legacy = os.path.join(home(), "libexec", "halo-legacy")
-    bash = shutil.which("bash") or "/bin/bash"
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os.execv(bash, [bash, legacy, *argv])
-    return 127  # not reached
-
-
-# -- ported commands ----------------------------------------------------------------
-# Each handler takes (halo, args) and returns an exit code or None. A command
-# is routed here only when `route` accepts its arguments; anything else (and
-# every command not listed) still runs in bash.
+# -- commands -------------------------------------------------------------------------
+# Each handler takes (halo, args) and returns an exit code or None. Commands
+# that change things set out.stream, so --json prints JSON Lines events
+# ending in {"ev":"done","rc":N}; read commands print one document.
 
 def _regen(h, args):
     from .swapconfig import write_swap_config
@@ -71,12 +53,8 @@ def _state(h, args):
     cmd_state(h, args)
 
 
-def _models_route(a: list[str]) -> bool:
-    sub = a[0] if a else "list"
-    if sub in ("list", "options", "spec", "flags", "forget", "info", "readme", "quants", "discover", "search",
-               "upgrades", "add", "refresh"):
-        return True
-    return sub in ("select", "pull", "rm", "disk", "clean")
+MODELS_SUBCOMMANDS = ("list", "options", "select", "search", "add", "forget", "refresh", "discover", "upgrades",
+                      "pull", "rm", "disk", "clean", "info", "readme", "quants", "spec", "flags")
 
 
 def _models(h, args):
@@ -127,6 +105,8 @@ def _models(h, args):
         from . import hubcmds
         from .modelcmds import locked
         locked(h, getattr(hubcmds, "models_" + sub), args[1:])
+    elif sub != "flags":
+        raise h.out.usage("usage: halo models [%s]" % "|".join(MODELS_SUBCOMMANDS))
     elif sub == "flags":
         from . import slots as S
         mid = args[1] if len(args) > 1 else ""
@@ -195,6 +175,23 @@ def _bench_ctx(h, args):
     cmd_bench_ctx(h, args)
 
 
+def _help(h, args):
+    from .help import cmd_help
+    return cmd_help(h, args)
+
+
+def _help_exact(h, args):
+    """`--help` after a command: the topic, or exit 1 when there is none."""
+    from .help import help_topic
+    if args[0] == "models" and len(args) > 1:
+        return 0 if help_topic(h, "models-" + args[1]) else 1
+    return 0 if help_topic(h, args[0]) else 1
+
+
+def _unknown(h, args):
+    raise h.out.usage("unknown command: %s  (try: halo help)" % h.argv_text.split(" ", 1)[0])
+
+
 def _plan(h, args):
     from .plan import cmd_plan
     cmd_plan(h, args)
@@ -222,57 +219,71 @@ def _config(h, args):
 
 
 Handler = Callable[..., "int | None"]
-PORTED: dict[str, tuple[Callable[[list[str]], bool], Handler]] = {
-    "_regen": (lambda a: True, _regen),
-    "version": (lambda a: True, _version),
-    "--version": (lambda a: True, _version),
-    "state": (lambda a: True, _state),
-    "models": (_models_route, _models),
-    "plan": (lambda a: True, _plan),
-    "slots": (lambda a: True, _slots),
-    "start": (lambda a: True, _service("start", lock=True, stream=True)),
-    "stop": (lambda a: True, _service("stop", lock=True, stream=True)),
-    "restart": (lambda a: True, _service("restart", lock=True, stream=True)),
-    "enable": (lambda a: True, _service("enable", stream=True)),
-    "disable": (lambda a: True, _service("disable", stream=True)),
-    "status": (lambda a: True, _service("status")),
-    "logs": (lambda a: True, _service("logs")),
-    "load": (lambda a: True, _service("load", stream=True)),
-    "unload": (lambda a: True, _service("unload", stream=True)),
-    "setup": (lambda a: True, _setup_cmd("setup", lock=True, stream=True)),
-    "update": (lambda a: True, _setup_cmd("update", stream=True)),
-    "doctor": (lambda a: True, _setup_cmd("doctor", stream=True)),
-    "tune": (lambda a: True, _setup_cmd("tune")),
-    "apikey": (lambda a: True, _module_cmd("access", "apikey")),
-    "expose": (lambda a: True, _module_cmd("access", "expose")),
-    "ask": (lambda a: True, _module_cmd("access", "ask")),
-    "export": (lambda a: True, _module_cmd("clients", "export")),
-    "crush-config": (lambda a: True, _module_cmd("clients", "crush_config")),
-    "mcp": (lambda a: True, _module_cmd("clients", "mcp")),
-    "bench": (lambda a: True, _module_cmd("bench", "bench")),
-    "bench-ctx": (lambda a: True, _bench_ctx),
-    "profile": (lambda a: True, _module_cmd("profiles", "profile")),
-    "telemetry": (lambda a: True, _module_cmd("telemetry", "telemetry")),
-    "top": (lambda a: True, _module_cmd("telemetry", "top")),
-    "monitor": (lambda a: True, _module_cmd("telemetry", "monitor")),
-    "history": (lambda a: True, _module_cmd("telemetry", "history")),
-    "guard": (lambda a: True, _module_cmd("telemetry", "guard")),
-    "gui": (lambda a: True, _module_cmd("telemetry", "gui")),
-    "config": (lambda a: True, _config),
+COMMANDS: dict[str, Handler] = {
+    "_regen": _regen,
+    "version": _version,
+    "--version": _version,
+    "state": _state,
+    "models": _models,
+    "plan": _plan,
+    "slots": _slots,
+    "start": _service("start", lock=True, stream=True),
+    "stop": _service("stop", lock=True, stream=True),
+    "restart": _service("restart", lock=True, stream=True),
+    "enable": _service("enable", stream=True),
+    "disable": _service("disable", stream=True),
+    "status": _service("status"),
+    "logs": _service("logs"),
+    "load": _service("load", stream=True),
+    "unload": _service("unload", stream=True),
+    "setup": _setup_cmd("setup", lock=True, stream=True),
+    "update": _setup_cmd("update", stream=True),
+    "doctor": _setup_cmd("doctor", stream=True),
+    "tune": _setup_cmd("tune"),
+    "config": _config,
+    "apikey": _module_cmd("access", "apikey"),
+    "expose": _module_cmd("access", "expose"),
+    "ask": _module_cmd("access", "ask"),
+    "export": _module_cmd("clients", "export"),
+    "crush-config": _module_cmd("clients", "crush_config"),
+    "mcp": _module_cmd("clients", "mcp"),
+    "bench": _module_cmd("bench", "bench"),
+    "bench-ctx": _bench_ctx,
+    "profile": _module_cmd("profiles", "profile"),
+    "telemetry": _module_cmd("telemetry", "telemetry"),
+    "top": _module_cmd("telemetry", "top"),
+    "monitor": _module_cmd("telemetry", "monitor"),
+    "history": _module_cmd("telemetry", "history"),
+    "guard": _module_cmd("telemetry", "guard"),
+    "gui": _module_cmd("telemetry", "gui"),
+    "help": _help,
+    "-h": _help,
+    "--help": _help,
+    "": _help,
 }
+
+
+class Terminated(BaseException):
+    """SIGTERM, turned into an exception so cleanup still runs."""
+
+
+def _terminate(signum, frame):
+    raise Terminated()
 
 
 def main(argv: list[str]) -> int:
     flags, args = split_globals(argv)
     cmd = args[0] if args else ""
-    entry = PORTED.get(cmd)
+    handler = COMMANDS.get(cmd, _unknown)
     # `halo <command> --help` and `halo models <sub> --help`, exactly where
     # they have always been recognised.
-    wants_help = (len(args) >= 2 and args[1] in ("--help", "-h")) or \
-        (cmd == "models" and len(args) >= 3 and args[2] in ("--help", "-h"))
-    if entry is None or wants_help or not entry[0](args[1:]):
-        return run_legacy(argv)
+    if len(args) >= 2 and args[1] in ("--help", "-h"):
+        topic = ["models", args[2]] if cmd == "models" and len(args) >= 3 else [cmd]
+        handler = lambda h, a, _t=topic: _help_exact(h, _t)
+    elif cmd == "models" and len(args) >= 3 and args[2] in ("--help", "-h"):
+        handler = lambda h, a, _t=["models", args[1]]: _help_exact(h, _t)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    signal.signal(signal.SIGTERM, _terminate)
     from . import VERSION
     os.environ["HALO_VERSION"] = VERSION  # halo-resolve's User-Agent
     from .context import Halo
@@ -280,12 +291,14 @@ def main(argv: list[str]) -> int:
     h.argv_text = " ".join(args)
     rc = 0
     try:
-        r = entry[1](h, args[1:])
+        r = handler(h, args[1:])
         rc = r or 0
     except HaloExit as e:
         rc = e.code
     except KeyboardInterrupt:
         rc = 130
+    except Terminated:
+        rc = 143
     finally:
         sys.stdout.flush()
         from .lock import LOCK

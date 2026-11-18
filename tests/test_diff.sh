@@ -532,6 +532,28 @@ both --json history --points 2
 both monitor
 unset HALO_TEST_ENV
 
+scenario="help"
+stage "$SHARED"
+both
+both help
+both --help
+both -h
+both help nosuch
+both help models
+both help models clean
+both help models nosuch
+both models clean --help
+both models --help
+both bench -h
+both nosuch --help
+both frobnicate
+both --json frobnicate
+for t in $(sed -n '/^help_topic() {/,/^}/p' "$legacy" | grep -oE '^  [a-z|-]+\)' | tr -d ' )' | tr '|' '\n' | sort -u); do
+  both help "$t"
+done
+printf 'HALO_KEY_a=sk-1\n' >"$sb/cfg/halo/apikeys.env"
+HALO_TEST_ENV="HALO_LISTEN=127.0.0.5" both help
+
 scenario="changes"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
