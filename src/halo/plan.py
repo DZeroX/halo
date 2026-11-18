@@ -66,10 +66,14 @@ def gguf_info(h: Halo, path: str) -> dict[str, Any]:
         cache = {}
     from .settings import resolver
     r = resolver(h)
-    if r is None:
-        return {}
     try:
-        info = r.gguf_info(path)
+        if r is not None:
+            info = r.gguf_info(path)
+        else:
+            import subprocess
+            out = subprocess.run([h.resolver, "ggufinfo", path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL)
+            info = jsonfmt.loads(out.stdout.decode()) if out.returncode == 0 else {}
     except Exception:  # as `halo-resolve ggufinfo || echo '{}'`
         return {}
     if not isinstance(info, dict):

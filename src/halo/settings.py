@@ -162,6 +162,8 @@ def resolver(h: Halo):
         sys.dont_write_bytecode, old = True, sys.dont_write_bytecode
         try:
             loader.exec_module(mod)
+        except Exception:
+            return None  # not the Python resolver (a stand-in program): callers run it instead
         finally:
             sys.dont_write_bytecode = old
         _resolver_mod = mod
@@ -169,8 +171,18 @@ def resolver(h: Halo):
 
 
 def quant_names(h: Halo) -> list[str]:
-    r = resolver(h) if os.access(h.resolver, os.X_OK) else None
-    return list(r.QUANT_RANK) if r is not None else []
+    if not os.access(h.resolver, os.X_OK):
+        return []
+    r = resolver(h)
+    if r is not None:
+        return list(r.QUANT_RANK)
+    import subprocess
+    try:
+        out = subprocess.run([h.resolver, "quants"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
+    except OSError:
+        return []
+    return out.split("\n")[:-1] if out.endswith("\n") else out.split("\n") if out else []
 
 
 def config_json(h: Halo, schema: bool) -> dict[str, Any]:

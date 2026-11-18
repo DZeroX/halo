@@ -73,7 +73,8 @@ def _state(h, args):
 
 def _models_route(a: list[str]) -> bool:
     sub = a[0] if a else "list"
-    if sub in ("list", "options", "spec", "flags", "forget"):
+    if sub in ("list", "options", "spec", "flags", "forget", "info", "readme", "quants", "discover", "search",
+               "upgrades", "add", "refresh"):
         return True
     if sub == "select":
         # The interactive menu still runs in bash.
@@ -118,6 +119,13 @@ def _models(h, args):
     elif sub == "forget":
         from .modelcmds import locked, models_forget
         locked(h, models_forget, args[1:])
+    elif sub in ("info", "readme", "quants", "discover", "search", "upgrades"):
+        from . import hubcmds
+        getattr(hubcmds, "models_" + sub)(h, args[1:])
+    elif sub in ("add", "refresh"):
+        from . import hubcmds
+        from .modelcmds import locked
+        locked(h, getattr(hubcmds, "models_" + sub), args[1:])
     elif sub == "flags":
         from . import slots as S
         mid = args[1] if len(args) > 1 else ""
@@ -182,6 +190,8 @@ def main(argv: list[str]) -> int:
     if entry is None or not entry[0](args[1:]) or "--help" in args[1:] or "-h" in args[1:]:
         return run_legacy(argv)
     signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    from . import VERSION
+    os.environ["HALO_VERSION"] = VERSION  # halo-resolve's User-Agent
     from .context import Halo
     h = Halo(flags)
     h.argv_text = " ".join(args)

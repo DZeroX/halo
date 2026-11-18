@@ -145,6 +145,64 @@ echo '{}' >"$sb/cfg/halo/models.json"
 both models list
 both --json state
 
+# A fake Hub for the commands that ask it.
+hub_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 "$here/fixtures/fake_hub.py" "$hub_port" "$sb/hub.log" & hub_pid=$!
+trap 'kill $hub_pid 2>/dev/null; rm -rf "$sb"' EXIT
+for _ in $(seq 50); do curl -fs "http://127.0.0.1:$hub_port/api/models?search=x" >/dev/null 2>&1 && break; sleep 0.1; done
+
+scenario="hub"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+export HALO_TEST_ENV="HF_ENDPOINT=http://127.0.0.1:$hub_port"
+both models info acme/Widget-7B-GGUF
+both --json models info acme/Widget-70B-GGUF
+both models info acme/Nope-GGUF
+both --json models info acme/Nope-GGUF
+both models info
+both models readme acme/Widget-7B-GGUF
+both --json models readme acme/Widget-7B-GGUF
+both models readme acme/Nope-GGUF
+both --json models readme acme/Nope-GGUF
+both models quants acme/Widget-7B-GGUF
+both --json models quants acme/Widget-70B-GGUF
+both models quants coder
+both models quants nosuch
+both models quants
+both models discover widget
+both --json models discover widget 70b
+both models discover
+both --json models discover
+both models search widget
+both --json models search widget
+both models search nothingatall
+both --json models search nothingatall
+HALO_TEST_ENV="$HALO_TEST_ENV HALO_SEARCH_DETAIL=1" both models search widget
+both models upgrades
+both --json models upgrades
+both models upgrades widget
+both --json models upgrades widget
+both_mut --json --yes models add coder acme/Widget-7B-GGUF
+both_mut models add coder acme/Widget-70B-GGUF big70
+both_mut models add coder acme/Nope-GGUF
+both_mut models add coder not-a-repo
+both_mut models add nosuch acme/Widget-7B-GGUF
+both_mut models add coder acme/Widget-7B-GGUF qwen3.6-35b
+both_mut models add coder
+printf '%s\n' '{"models":[{"id":"w7","slot":"coder","repo":"acme/Widget-7B-GGUF","note":"n","discover":["widget"]},' \
+  '{"id":"w70","slot":"fast","repo":"acme/Widget-70B-GGUF","note":"n","mtp":2,"mtp_sidecar":true},' \
+  '{"id":"gone","slot":"reason","repo":"acme/Nope-GGUF","note":"n"}]}' >"$sb/cfg/halo/models.user.json"
+printf 'SLOT_coder="w7"\nSLOT_fast="w70"\nSLOT_reason="gone"\nSPEC_coder="draft:w7"\n' >"$sb/cfg/halo/slots.conf"
+both_mut --json models refresh
+both_mut models refresh coder
+HALO_TEST_ENV="$HALO_TEST_ENV HALO_QUANT_coder=Q4_K_M" both_mut models refresh coder fast
+HALO_TEST_ENV="$HALO_TEST_ENV HALO_QUANT_coder=IQ1_S HALO_QUANT_BUDGET_GIB=4" both_mut models refresh
+both_mut models refresh nosuch
+both models upgrades
+both --json models upgrades
+both models quants coder
+unset HALO_TEST_ENV
+
 scenario="changes"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
