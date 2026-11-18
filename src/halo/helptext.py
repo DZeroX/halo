@@ -959,8 +959,8 @@ checks in one pass, for faster decoding with the same output.
 {B}Examples{R}
   halo models spec
   halo models spec coder ngram-mod
-  halo models select coder qwen3-coder-next      {D}# a draft needs the same tokenizer{R}
-  halo models spec coder draft:qwen3-0.6b-draft && halo models pull coder
+  halo models spec <slot> draft:<id> && halo models pull <slot>
+                  {D}# only for a model with the draft's tokenizer; Qwen3.6 uses MTP{R}
 """,
     'models-flags|flags': """\
 {B}halo models flags <model-id> [--set key=value ...] [--unset key ...]{R}

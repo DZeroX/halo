@@ -15,6 +15,6 @@ checks in one pass, for faster decoding with the same output.
 Examples
   halo models spec
   halo models spec coder ngram-mod
-  halo models select coder qwen3-coder-next      # a draft needs the same tokenizer
-  halo models spec coder draft:qwen3-0.6b-draft && halo models pull coder
+  halo models spec <slot> draft:<id> && halo models pull <slot>
+                  # only for a model with the draft's tokenizer; Qwen3.6 uses MTP
 --- stderr
