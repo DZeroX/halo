@@ -1,0 +1,13 @@
+$ halo setup --whisper-only --with-sd
+rc=2
+error: --whisper-only and --sd-only build just those; run a full setup for --with-* options
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14
+home/.cache/mesa_shader_cache/index e33aed84c876e171
+home/.cache/mesa_shader_cache/marker e3b0c44298fc1c14
+home/.cache/radv_builtin_shaders/index e33aed84c876e171
+home/.cache/radv_builtin_shaders/marker e3b0c44298fc1c14

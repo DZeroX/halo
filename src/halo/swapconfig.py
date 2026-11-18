@@ -213,6 +213,9 @@ def render(h: Halo) -> str:
         w("    cmd: >\n")
         w("      %s\n" % server)
         w("      --model '%s'\n" % path)
+        proj = vision_projector(h, slot, sel)
+        if proj:
+            w("      --mmproj '%s'\n" % S.sq(proj))
         w("      --port ${PORT}\n")
         w("      --host 127.0.0.1\n")
         w("      --n-gpu-layers 99\n")
@@ -274,6 +277,22 @@ def render(h: Halo) -> str:
         w("    preload:\n")
         w('      - "%s"\n' % chat_keys[0])
     return "".join(out)
+
+
+def vision_projector(h: Halo, slot: str, sel: str) -> str | None:
+    """With HALO_VISION=1: the model's downloaded mmproj file, if any."""
+    if h.var("HALO_VISION", "0") != "1":
+        return None
+    path = S.slot_model_path(h, slot)
+    if not path:
+        return None
+    d = os.path.join(h.model_dir, S.slot_dir_of(h, path))
+    for f in S.resolved_files(h, sel):
+        if "mmproj" in f.lower():
+            p = S.part_path(d, f)
+            if p:
+                return p
+    return None
 
 
 def _match(v: str, pattern: str) -> str:

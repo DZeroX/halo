@@ -1,0 +1,13 @@
+$ halo --json ask fast hi
+rc=0
+{
+  "slot": "fast",
+  "content": "pong",
+  "reasoning": null,
+  "finish": "stop",
+  "usage": {
+    "prompt_tokens": 7,
+    "completion_tokens": 1
+  },
+  "timings": null
+}

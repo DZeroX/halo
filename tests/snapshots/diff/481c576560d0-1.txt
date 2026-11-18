@@ -1,0 +1,39 @@
+$ halo --json plan
+rc=0
+{
+  "keys": [
+    {
+      "key": "coder",
+      "model": "qwen3-coder-next",
+      "group": "heavy",
+      "ctx": 131072,
+      "weights": 1,
+      "downloaded": true,
+      "kv": null,
+      "compute": 1610612736,
+      "arch": null,
+      "kv_layers": 0,
+      "layers": 0,
+      "total": 1610612737
+    },
+    {
+      "key": "qwen3.6-35b",
+      "model": "qwen3.6-35b",
+      "group": "fast",
+      "ctx": 32768,
+      "weights": 1,
+      "downloaded": true,
+      "kv": null,
+      "compute": 1610612736,
+      "arch": null,
+      "kv_layers": 0,
+      "layers": 0,
+      "total": 1610612737
+    }
+  ],
+  "gtt": 120259084288,
+  "worst_case": 3221225474,
+  "headroom": 117037858814,
+  "fits": true,
+  "note": "Heavy models swap with each other; one heavy, one fast and every aux model can be resident at once. KV is estimated from the GGUF header; compute buffers are a flat 1.5 GiB guess."
+}

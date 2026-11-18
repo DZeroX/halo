@@ -1,0 +1,7 @@
+$ halo --json apikey list
+rc=0
+{
+  "file": "SB/cfg/halo/apikeys.env",
+  "keys": [],
+  "required": false
+}

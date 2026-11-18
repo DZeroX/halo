@@ -1,0 +1,8 @@
+$ halo ask coder hi --image SB/nope.png
+rc=1
+--- stdout
+
+--- stderr
+error: cannot read SB/nope.png: No such file or directory
+--- router
+GET /running

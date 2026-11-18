@@ -1,0 +1,13 @@
+$ halo models spec coder mtp
+rc=0
+  [warn] qwen3-coder-next ships no MTP layers in the catalog; mtp will do nothing
+  [warn] coder shares one process with fast; the first explicit choice among them applies to all
+  [ ok ] coder: speculative decoding mtp
+  Run 'halo restart' to apply.
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml 3de6324f4ac13be9
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 4dc7e31d0bd9ce03
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

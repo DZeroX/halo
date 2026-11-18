@@ -1,0 +1,5 @@
+$ halo models discover
+rc=0
+==> Searching the Hub for GGUF repos
+
+  To use one, add it to SB/cfg/halo/models.json and run: halo models refresh

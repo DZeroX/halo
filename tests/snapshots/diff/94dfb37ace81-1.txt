@@ -1,0 +1,14 @@
+$ halo profile save bad name
+rc=2
+error: usage: halo profile save <name> [--note TEXT]  (letters, digits, . _ -)
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env 82a7e89df2ac9025
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/profiles/one/config.env 82a7e89df2ac9025
+cfg/halo/profiles/one/meta.json 0f9d5294ecc0be69
+cfg/halo/profiles/one/resolved.json 03825ff1d992d7fd
+cfg/halo/profiles/one/slots.conf 95e39509905bcef2
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

@@ -1,0 +1,36 @@
+$ halo models --help
+rc=0
+halo models <subcommand>
+
+halo thinks in slots - roles you fill, not fixed models:
+  coder    where real coding work goes; thinks first
+  fast     low-latency edits, tool loops, agent turns; no thinking
+  reason   harder problems; thinks at length
+and any you add yourself, including embedding, rerank, speech-to-text and
+image slots ('halo slots add').
+
+The API model name is always the slot name, so changing the underlying model
+never breaks your editor config. Slots selecting the same model share one
+process and one download, and each applies its own request profile
+(thinking on or off, sampling) when the model's catalog entry defines them.
+
+Subcommands
+  list       what each slot holds and whether it is downloaded
+  options    every candidate per slot, with scores and speeds
+  select     choose a model for a slot (menu, or <slot> <id>)
+  search     search Hugging Face by name, with details
+  info       what the Hub knows about one repo; 'readme' prints its card
+  add        add any Hugging Face GGUF repo to a slot
+  forget     remove a model you added
+  refresh    ask the Hub which quant fits your memory budget
+  quants     every quant of a slot's model: size, fit, decode speed
+  upgrades   what still fits, and newer repos in your families
+  discover   raw repo search, no details
+  pull       download a slot's weights (and its draft model)
+  spec       speculative decoding per slot: auto, mtp, n-gram, draft model
+  flags      per-model llama-server settings (context, KV cache type, ...)
+  rm         delete a slot's weights
+  disk       disk used per slot, plus free space
+  clean      delete weights no longer in use
+
+Run 'halo help models <subcommand>' for detail on any of them.

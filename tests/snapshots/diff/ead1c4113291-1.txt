@@ -1,0 +1,7 @@
+$ halo plan
+rc=0
+  MODEL                  GROUP  CONTEXT   WEIGHTS   KV        TOTAL     
+  qwen3.6-35b            fast   128K      1B        ?         1.5G      
+
+  [ ok ] worst case 1.5G of 112 GiB GTT; 110.5G to spare
+  Heavy models swap; one heavy, one fast and every aux model can be resident at once.

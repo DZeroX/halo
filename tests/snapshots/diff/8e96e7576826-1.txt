@@ -1,0 +1,8 @@
+$ halo telemetry
+rc=0
+GPU     37% busy   61.0 W   70.5 C   ?
+GTT     30G of 112G used
+CPU     ?   load 0.5 0.25 1.0
+Fans    cpu_fan 2400
+Power   ?  battery 64% Discharging  profile ?
+Memory  62.5G available of 125G

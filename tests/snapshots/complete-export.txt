@@ -1,0 +1,16 @@
+$ halo _complete words export 
+rc=0
+--- stdout
+crush
+opencode
+aider
+continue
+openwebui
+litellm
+env
+fish
+mcp
+codex
+qwen-code
+claude-code
+--- stderr

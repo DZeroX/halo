@@ -1,0 +1,10 @@
+$ halo help ask
+rc=0
+halo ask <slot> [prompt] [--system TEXT] [--max-tokens N]
+
+One question to a local model through the router; the prompt can also come on
+stdin. --json adds the reasoning, token counts and speed.
+
+Examples
+  halo ask fast "one-line summary of what MTP is"
+  git diff | halo ask coder --system "Review this diff. Be brief."

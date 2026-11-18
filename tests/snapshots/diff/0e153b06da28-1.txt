@@ -1,0 +1,14 @@
+$ halo --json models forget mine
+rc=0
+{"ev":"ok","msg":"removed 'mine' from the catalog"}
+{"ev":"note","msg":"Downloaded weights are untouched; use 'halo models rm <slot>' for those."}
+{"ev":"done","rc":0}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env 871d455cd0d7b25e
+cfg/halo/llama-swap.yaml 3de6324f4ac13be9
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.user.json 4e5636b8d67d4245
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf e03d22d0bbf742d4
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

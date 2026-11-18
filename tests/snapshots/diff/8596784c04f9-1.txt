@@ -1,0 +1,12 @@
+$ halo models refresh nosuch
+rc=1
+==> Resolving quantizations from the Hugging Face API (budget 67 GiB each)
+error: not a known slot: 'nosuch'  (valid: coder fast reason)
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml 6ef6b4a6563af565
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.user.json 37a3e916dadf57fa
+cfg/halo/resolved.json 220cb19ec84db68e
+cfg/halo/slots.conf a33d87da731c786d
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

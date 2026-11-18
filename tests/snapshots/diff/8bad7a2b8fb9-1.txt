@@ -1,0 +1,7 @@
+$ halo export aider
+rc=0
+# Aider settings for halo (http://127.0.0.1:1/v1)
+openai-api-base: http://127.0.0.1:1/v1
+openai-api-key: local
+model: openai/coder
+weak-model: openai/fast

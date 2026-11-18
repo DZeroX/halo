@@ -1,0 +1,13 @@
+$ halo models add coder acme/Widget-70B-GGUF big70
+rc=0
+==> Checking acme/Widget-70B-GGUF
+  [ ok ] found Q4_K_M, 40.0G
+  [ ok ] added 'big70' to slot coder
+  Select it with:  halo models select coder
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.user.json 8e4928f1db713e00
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

@@ -1,0 +1,14 @@
+$ halo --json config --set HALO_CTX_HEAVY=65536 --set HALO_CTX_SIZES=8192 16384
+rc=0
+{"ev":"ok","msg":"HALO_CTX_HEAVY = 65536"}
+{"ev":"ok","msg":"HALO_CTX_SIZES = 8192 16384"}
+{"ev":"note","msg":"Run 'halo restart' to apply."}
+{"ev":"done","rc":0}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env a8e71e76444aaf09
+cfg/halo/llama-swap.yaml 0aa2216a58dbc492
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

@@ -1,0 +1,3 @@
+$ halo models info acme/Nope-GGUF
+rc=1
+error: repository not found

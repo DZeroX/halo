@@ -1,0 +1,19 @@
+$ halo --json models pull coder
+rc=1
+{"ev":"say","msg":"Downloading coder = bad  (UD-Q5_K_XL, 1 file(s))"}
+{"ev":"note","msg":"fail/me"}
+{"ev":"download_start","slot":"coder","model":"bad","repo":"fail/me","dir":"SB/data/halo/models/coder","bytes":1,"files":1}
+{"ev":"download_end","slot":"coder","model":"bad","rc":3}
+{"ev":"bad","msg":"coder: download exited with code 3"}
+{"ev":"note","msg":"Re-run 'halo models pull coder' to resume."}
+{"ev":"bad","msg":"coder: no .gguf landed on disk"}
+error: 1 download(s) did not complete
+{"ev":"error","msg":"1 download(s) did not complete","code":1}
+{"ev":"done","rc":1}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml 6ef6b4a6563af565
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.user.json 04f6b5f669ae3cae
+cfg/halo/resolved.json af650716a195eb10
+cfg/halo/slots.conf 9d2b157d2ec657d1

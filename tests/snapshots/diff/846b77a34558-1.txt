@@ -1,0 +1,3 @@
+$ halo --json history --points 2
+rc=0
+(output depends on the machine)

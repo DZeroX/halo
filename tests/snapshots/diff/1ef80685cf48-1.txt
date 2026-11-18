@@ -1,0 +1,72 @@
+$ halo config
+rc=0
+==> Configure halo
+  Enter keeps the current value. Ctrl-C to stop; earlier answers are saved.
+  Detected GTT: 112 GiB. Quant budget: 67 GiB.
+
+HALO_CTX_HEAVY  context for coder and reason; the main latency lever
+  current: 65536
+   1) 32768        32K  ~1m to fill
+   2) 65536        64K  ~3m to fill  (current)
+   3) 131072       128K ~7m to fill
+   4) 262144       256K ~14m to fill
+  Choose 1-4, type a value, or enter to keep: 
+HALO_CTX_FAST  context for the fast slot
+  current: 65536
+   1) 16384        16K  quick edits
+   2) 32768        32K  balanced
+   3) 65536        64K  roomy  (current)
+   4) 262144       256K for hybrid models, whose KV cache stays small
+  Choose 1-4, type a value, or enter to keep: 
+HALO_IDLE_TTL  seconds before an idle model unloads (0 = never)
+  current: 900
+   1) 900          15 min  default; kind to battery  (current)
+   2) 3600         1 hour
+   3) 14400        4 hours  avoids reloads all day
+   4) 0            never    stays resident
+  Choose 1-4, type a value, or enter to keep: 
+HALO_NO_MMAP  disable mmap; only if you see load thrash
+  current: unset
+   1) 0            off  much faster cold starts
+   2) 1            on   reads the whole file up front
+  Choose 1-2, type a value, or enter to keep: 
+HALO_MTP  MTP speculative decoding, for models that ship MTP layers
+  current: 1
+   1) 1            on   ~1.5-2x decode (default)  (current)
+   2) 0            off  plain decoding
+  Choose 1-2, type a value, or enter to keep: 
+HALO_CACHE_RAM  prompt cache in RAM (MiB); keeps agent sessions warm
+  current: unset
+   1) 8192         8 GiB   llama.cpp default
+   2) 32768        32 GiB  several 256K sessions; fine beside one model
+   3) 0            off
+  Choose 1-3, type a value, or enter to keep: 
+HALO_QUANT_BUDGET_GIB  per-model size ceiling used by refresh (GiB)
+  current: unset
+   1) 67           60% of GTT (default)
+   2) 50           45%  leaves room for two models
+   3) 89           80%  one large model only
+  Choose 1-3, type a value, or enter to keep: 
+HALO_QUANT_CEILING  best quant refresh will auto-select
+  current: UD-Q5_K_XL
+   1) UD-Q4_K_XL   fastest sensible; ~4 bits
+   2) UD-Q5_K_XL   default; good balance  (current)
+   3) Q6_K         higher quality, slower
+   4) Q8_0         near-lossless, about half the speed of Q4
+  Choose 1-4, type a value, or enter to keep: 
+HALO_PORT  port the endpoint listens on
+  current: 1
+   1) 8080         default
+   2) 8081         if 8080 is taken
+  Choose 1-2, type a value, or enter to keep: 
+  [ ok ] saved to SB/cfg/halo/config.env
+  Run 'halo restart' to apply.
+  Changed the context or budget? Re-run 'halo models refresh' too.
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env 384ea13a4d57b646
+cfg/halo/llama-swap.yaml 707e3bd68ae41f6f
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

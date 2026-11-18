@@ -1,0 +1,25 @@
+$ halo models select coder
+rc=0
+
+coder  where real coding work goes; thinks first
+   1) qwen3-coder-next   80B-A3B, ~47.1 t/s. Coding specialist. No MTP layers, so it decodes slower here than Qwen3.6 with MTP.
+   2) flint              40B-A3B, ~61.0 t/s, SWE-bench 74.2*. 54.9 on Terminal-Bench 2.1 (self-reported). Always thinks (no thinking switch), so coder only. No MTP layers: a little faster than Qwen3.6 without MTP, but 61 vs 79 t/s with it, and slower past 64K context.
+   3) laguna-s           118B-A8B. 70.2 on Terminal-Bench 2.1 and 78.5 on SWE-bench Multilingual (self-reported). Only DFlash speculative decoding needs poolside's fork.
+   4) qwen3.8-27b        27B dense. Every token reads all 27B, so decode is several times slower than the A3B models. Ships MTP layers; draft length not yet measured here.
+   5) devstral-small-2   24B dense, SWE-bench 68.0*. Mistral's agentic coder, 384K context.
+   6) seed-oss-36b       36B dense. Very long context (512K). Slow on this hardware, but useful for long inputs.
+   7) none-coder         Leave this slot empty.
+   8) qwen3.6-35b        35B-A3B, ~59.5 t/s (79 with MTP), SWE-bench 73.4*. Best coding score per active parameter here; 51.5 on Terminal-Bench 2.0. Ships MTP layers. Was the default until 2026-11-12; Unsloth's dynamic quant keeps more precision than the abliterated Q5_K.  (current)
+   9) qwen3.6-35b-abliterated 35B-A3B, ~70.6 t/s (81 with MTP). huihui-ai's abliteration of Qwen3.6-35B-A3B (refusals removed; Apache); the default everywhere from 2026-11-12 to 2026-11-17. Same architecture and MTP layer as qwen3.6-35b, so the same profiles and KV cache apply. Its plain Q5_K (25 GB) reads fewer bytes per token than Unsloth's UD-Q5_K_XL, so it decodes faster here: +18% empty, +14% at 64K, +9% at 196K, with the same prompt speed, MTP acceptance, needle result and answers. The repo's patch-unsloth/ files need a script and are not used.
+  10) qwen3.6-35b-opus-abliterated 35B-A3B, ~70.6 t/s (79 with MTP). huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the default everywhere since 2026-11-17. Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. Its MTP layer accepts fewer drafts (80-83% at draft 2 vs 84-92%), so MTP decode is about 79 t/s instead of 81; draft 2 beats 1 and 3.
+  11) qwen3.6-35b-heretic 35B-A3B, ~69.7 t/s (79 with MTP). llmfan46's Heretic build of Qwen3.6-35B-A3B (Apache): the Heretic tool's automatic abliteration, tuned to change the model as little as possible, with the native MTP layer kept. Measured here it behaves like qwen3.6-35b-abliterated (same decode speed, 85-87% MTP acceptance at draft 2, correct code, tool calls and 197K needle), but answers slightly slower: coder 22.1 s vs 19.3 s.
+  Choose 1-11 [enter keeps qwen3.6-35b]:   keeping qwen3.6-35b
+
+  [ ok ] selections saved to SB/cfg/halo/slots.conf
+  Run 'halo models refresh' then 'halo models pull all'.
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml 6ef6b4a6563af565
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 7d2c5ea697f67d6e

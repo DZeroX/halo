@@ -1,0 +1,4 @@
+$ halo help models nosuch
+rc=1
+No detailed help for: models-nosuch
+Try: halo help

@@ -1,0 +1,14 @@
+$ halo profile show Two
+rc=0
+--- current/config.env
++++ Two/config.env
+@@ -1 +1 @@
+-HALO_CTX_HEAVY=65536
++HALO_CTX_HEAVY=32768
+--- current/slots.conf
++++ Two/slots.conf
+@@ -1,3 +1 @@
+-SLOT_coder="qwen3.6-35b"
+-SLOT_fast="qwen3.6-35b"
+-SLOT_reason="qwen3.6-35b"
++SLOT_coder="qwen3-coder-next"

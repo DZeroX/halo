@@ -1,0 +1,13 @@
+$ halo config --set HALO_PORT=5000
+rc=0
+  [warn] HALO_PORT is also set in your environment, which wins for commands run from it
+  [ ok ] HALO_PORT = 5000
+  Run 'halo restart' to apply.
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env b8bb91ade9c6e037
+cfg/halo/llama-swap.yaml 707e3bd68ae41f6f
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

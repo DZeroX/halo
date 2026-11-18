@@ -1,0 +1,8 @@
+$ halo --json monitor status
+rc=0
+{
+  "installed": false,
+  "active": false,
+  "db": "SB/data/halo/telemetry.sqlite",
+  "db_bytes": 0
+}

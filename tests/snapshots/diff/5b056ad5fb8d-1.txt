@@ -1,0 +1,10 @@
+$ halo help state
+rc=0
+halo state --json
+
+One JSON snapshot of everything: version, service, slots, what is loaded,
+memory, the lock holder, binaries, paths. The GUI paints from it; scripts can
+too.
+
+Examples
+  halo state --json | jq .lock

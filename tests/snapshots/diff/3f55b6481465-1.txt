@@ -1,0 +1,25 @@
+$ halo help restart
+rc=0
+halo start | stop | restart
+
+Controls the llama-swap service. When every chat slot shares one model (the
+default), it is preloaded at start so the first request does not wait;
+embedding, speech and image slots do not change that and load on demand. In
+other layouts models load on demand: the first request for each loads it.
+'halo start' uses the router config as it is; 'halo restart' regenerates it
+first, so run restart after changing settings or upgrading.
+
+Examples
+  halo start
+  halo restart               # after changing config
+  halo stop                  # free all GPU memory
+
+Notes
+  'restart' regenerates both the router config and the systemd unit, so it is
+  what applies a config change: contexts, flags, speculative decoding, the
+  listen address and API keys. ('halo apikey' and 'halo expose' restart a
+  running router themselves.)
+  'start' returns as soon as systemd accepts the unit, slightly before the
+  port accepts connections. Allow a second before the first request.
+  'start' refuses if no models are downloaded.
+  To free one model's memory without stopping everything: halo unload <slot>.

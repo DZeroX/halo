@@ -1,0 +1,3 @@
+$ halo --json history --since 60 --points 5
+rc=0
+(output depends on the machine)

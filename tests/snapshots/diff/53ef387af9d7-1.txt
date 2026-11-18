@@ -1,0 +1,15 @@
+$ halo config --set HALO_QUANT_coder=Q8_0 HALO_THINK_fast=-1 HALO_GUARD_ON_BATTERY=unload-all HALO_MEASURED_PP=310.5
+rc=0
+  [ ok ] HALO_QUANT_coder = Q8_0
+  [ ok ] HALO_THINK_fast = -1
+  [ ok ] HALO_GUARD_ON_BATTERY = unload-all
+  [ ok ] HALO_MEASURED_PP = 310.5
+  Run 'halo restart' to apply.
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env 384ea13a4d57b646
+cfg/halo/llama-swap.yaml 707e3bd68ae41f6f
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

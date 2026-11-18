@@ -1,0 +1,12 @@
+$ halo export mcp
+rc=0
+{
+  "mcpServers": {
+    "halo": {
+      "command": "/home/dzerox/Development/halo/halo",
+      "args": [
+        "mcp"
+      ]
+    }
+  }
+}

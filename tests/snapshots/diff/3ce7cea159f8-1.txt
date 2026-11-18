@@ -1,0 +1,19 @@
+$ halo --json models flags qwen3.6-35b
+rc=0
+{
+  "model": "qwen3.6-35b",
+  "overrides": {},
+  "keys": [
+    "ctx",
+    "ubatch",
+    "cache_type_k",
+    "cache_type_v",
+    "parallel",
+    "threads",
+    "extra"
+  ],
+  "cache_type": {
+    "k": "q8_0",
+    "v": "q8_0"
+  }
+}

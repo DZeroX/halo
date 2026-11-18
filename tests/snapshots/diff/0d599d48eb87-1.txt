@@ -1,0 +1,3 @@
+$ halo models flags qwen3.6-35b bogus
+rc=2
+error: expected --set key=value or --unset key, got 'bogus'

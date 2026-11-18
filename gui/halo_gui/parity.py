@@ -64,4 +64,4 @@ PARITY = {
 }
 
 # Internal commands that are not user features.
-INTERNAL = {"_regen"}
+INTERNAL = {"_regen", "_complete", "completions"}  # internal, or shell-only

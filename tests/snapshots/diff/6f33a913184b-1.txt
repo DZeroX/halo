@@ -1,0 +1,11 @@
+$ halo config --set
+rc=2
+error: --set needs KEY=VALUE
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env 384ea13a4d57b646
+cfg/halo/llama-swap.yaml 707e3bd68ae41f6f
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

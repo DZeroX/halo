@@ -1,0 +1,10 @@
+$ halo models pull nosuch
+rc=1
+error: not a known slot: 'nosuch'  (valid: coder fast reason)
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml d3b9f20cd3eda846
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf 09ecb6ebc8bcefc7

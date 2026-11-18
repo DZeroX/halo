@@ -1,0 +1,8 @@
+$ halo models quants coder
+rc=0
+  QUANT          SIZE      FITS   DECODE       
+  Q8_0           8.5G      yes    -            current
+  UD-Q5_K_XL     5.5G      yes    -            
+  Q4_K_M         4.5G      yes    -            
+  ~ marks an estimate; plain numbers come from 'halo bench'. Fits = within the 67 GiB budget.
+  Pin one with: halo config --set HALO_QUANT_coder=<quant>, then halo models refresh coder

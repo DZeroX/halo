@@ -1,0 +1,14 @@
+$ halo --json models rm coder --dry-run
+rc=0
+{"ev":"note","msg":"would remove SB/data/halo/models/coder (SIZE)"}
+{"ev":"warn","msg":"also used by: fast reason - they would be unavailable until the next pull"}
+{"ev":"note","msg":"Dry run; nothing removed."}
+{"ev":"plan","path":"SB/data/halo/models/coder","bytes":0,"strands":["fast","reason"]}
+{"ev":"done","rc":0}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml d3b9f20cd3eda846
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

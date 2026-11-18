@@ -1,0 +1,763 @@
+$ halo config --schema
+rc=0
+{
+  "file": "SB/cfg/halo/config.env",
+  "gtt_gib": 112,
+  "quant_budget_gib": 67,
+  "quants": [
+    "BF16",
+    "F16",
+    "F32",
+    "UD-Q8_K_XL",
+    "Q8_0",
+    "UD-Q6_K_XL",
+    "Q6_K",
+    "UD-Q5_K_XL",
+    "Q5_K_M",
+    "Q5_K",
+    "Q5_K_S",
+    "Q5_0",
+    "UD-Q4_K_XL",
+    "Q4_K_M",
+    "Q4_K",
+    "Q4_K_S",
+    "Q4_0",
+    "MXFP4",
+    "UD-IQ4_XS",
+    "UD-IQ4_NL",
+    "IQ4_XS",
+    "IQ4_NL",
+    "UD-Q3_K_XL",
+    "Q3_K_L",
+    "UD-Q3_K_M",
+    "Q3_K_M",
+    "Q3_K",
+    "UD-IQ3_S",
+    "IQ3_M",
+    "UD-IQ3_XXS",
+    "IQ3_XXS",
+    "UD-Q2_K_XL",
+    "Q2_K",
+    "UD-IQ2_M",
+    "IQ2_M",
+    "IQ2_XS",
+    "Q2_0",
+    "UD-IQ2_XXS",
+    "IQ2_XXS",
+    "UD-IQ1_M",
+    "IQ1_M",
+    "UD-IQ1_S",
+    "IQ1_S"
+  ],
+  "settings": [
+    {
+      "key": "HALO_CTX_HEAVY",
+      "type": "ctx",
+      "group": "context",
+      "interactive": true,
+      "description": "context for coder and reason; the main latency lever",
+      "default": "131072",
+      "presets": [
+        {
+          "value": "32768",
+          "label": "32K  ~2m to fill"
+        },
+        {
+          "value": "65536",
+          "label": "64K  ~4m to fill"
+        },
+        {
+          "value": "131072",
+          "label": "128K ~8m to fill"
+        },
+        {
+          "value": "262144",
+          "label": "256K ~17m to fill"
+        }
+      ]
+    },
+    {
+      "key": "HALO_CTX_FAST",
+      "type": "ctx",
+      "group": "context",
+      "interactive": true,
+      "description": "context for the fast slot",
+      "default": "65536",
+      "presets": [
+        {
+          "value": "16384",
+          "label": "16K  quick edits"
+        },
+        {
+          "value": "32768",
+          "label": "32K  balanced"
+        },
+        {
+          "value": "65536",
+          "label": "64K  roomy"
+        },
+        {
+          "value": "262144",
+          "label": "256K for hybrid models, whose KV cache stays small"
+        }
+      ]
+    },
+    {
+      "key": "HALO_IDLE_TTL",
+      "type": "int",
+      "group": "service",
+      "interactive": true,
+      "description": "seconds before an idle model unloads (0 = never)",
+      "default": "900",
+      "presets": [
+        {
+          "value": "900",
+          "label": "15 min  default; kind to battery"
+        },
+        {
+          "value": "3600",
+          "label": "1 hour"
+        },
+        {
+          "value": "14400",
+          "label": "4 hours  avoids reloads all day"
+        },
+        {
+          "value": "0",
+          "label": "never    stays resident"
+        }
+      ]
+    },
+    {
+      "key": "HALO_NO_MMAP",
+      "type": "bool",
+      "group": "server",
+      "interactive": true,
+      "description": "disable mmap; only if you see load thrash",
+      "default": "0",
+      "presets": [
+        {
+          "value": "0",
+          "label": "off  much faster cold starts"
+        },
+        {
+          "value": "1",
+          "label": "on   reads the whole file up front"
+        }
+      ]
+    },
+    {
+      "key": "HALO_MTP",
+      "type": "bool",
+      "group": "server",
+      "interactive": true,
+      "description": "MTP speculative decoding, for models that ship MTP layers",
+      "default": "1",
+      "presets": [
+        {
+          "value": "1",
+          "label": "on   ~1.5-2x decode (default)"
+        },
+        {
+          "value": "0",
+          "label": "off  plain decoding"
+        }
+      ]
+    },
+    {
+      "key": "HALO_CACHE_RAM",
+      "type": "cacheram",
+      "group": "server",
+      "interactive": true,
+      "description": "prompt cache in RAM (MiB); keeps agent sessions warm",
+      "default": "",
+      "presets": [
+        {
+          "value": "8192",
+          "label": "8 GiB   llama.cpp default"
+        },
+        {
+          "value": "32768",
+          "label": "32 GiB  several 256K sessions; fine beside one model"
+        },
+        {
+          "value": "0",
+          "label": "off"
+        }
+      ]
+    },
+    {
+      "key": "HALO_QUANT_BUDGET_GIB",
+      "type": "intopt",
+      "group": "models",
+      "interactive": true,
+      "description": "per-model size ceiling used by refresh (GiB)",
+      "default": "67",
+      "presets": [
+        {
+          "value": "67",
+          "label": "60% of GTT (default)"
+        },
+        {
+          "value": "50",
+          "label": "45%  leaves room for two models"
+        },
+        {
+          "value": "89",
+          "label": "80%  one large model only"
+        }
+      ]
+    },
+    {
+      "key": "HALO_QUANT_CEILING",
+      "type": "quant",
+      "group": "models",
+      "interactive": true,
+      "description": "best quant refresh will auto-select",
+      "default": "UD-Q5_K_XL",
+      "presets": [
+        {
+          "value": "UD-Q4_K_XL",
+          "label": "fastest sensible; ~4 bits"
+        },
+        {
+          "value": "UD-Q5_K_XL",
+          "label": "default; good balance"
+        },
+        {
+          "value": "Q6_K",
+          "label": "higher quality, slower"
+        },
+        {
+          "value": "Q8_0",
+          "label": "near-lossless, about half the speed of Q4"
+        }
+      ]
+    },
+    {
+      "key": "HALO_PORT",
+      "type": "port",
+      "group": "service",
+      "interactive": true,
+      "description": "port the endpoint listens on",
+      "default": "8080",
+      "presets": [
+        {
+          "value": "8080",
+          "label": "default"
+        },
+        {
+          "value": "8081",
+          "label": "if 8080 is taken"
+        }
+      ]
+    },
+    {
+      "key": "HALO_UBATCH",
+      "type": "intopt",
+      "group": "server",
+      "interactive": false,
+      "description": "llama-server --ubatch-size; llama.cpp default if empty",
+      "default": "",
+      "presets": [
+        {
+          "value": "512",
+          "label": "llama.cpp default"
+        },
+        {
+          "value": "1024",
+          "label": "faster prefill on this GPU"
+        },
+        {
+          "value": "2048",
+          "label": "faster still; more compute buffer"
+        }
+      ]
+    },
+    {
+      "key": "HALO_THREADS",
+      "type": "int",
+      "group": "server",
+      "interactive": false,
+      "description": "CPU threads per llama-server",
+      "default": "N",
+      "presets": []
+    },
+    {
+      "key": "HALO_SLOT_PARAMS",
+      "type": "bool",
+      "group": "models",
+      "interactive": false,
+      "description": "apply each slot's catalog sampling profile",
+      "default": "1",
+      "presets": [
+        {
+          "value": "1",
+          "label": "on (default)"
+        },
+        {
+          "value": "0",
+          "label": "off  clients send their own sampling"
+        }
+      ]
+    },
+    {
+      "key": "HALO_GTT_GIB",
+      "type": "intopt",
+      "group": "system",
+      "interactive": false,
+      "description": "GPU-addressable memory in GiB; auto-detected if empty",
+      "default": "auto",
+      "presets": []
+    },
+    {
+      "key": "HALO_MEMORY_MAX",
+      "type": "memsize",
+      "group": "service",
+      "interactive": false,
+      "description": "MemoryHigh brake on the service cgroup (e.g. 116G)",
+      "default": "GTT+4G",
+      "presets": []
+    },
+    {
+      "key": "HALO_CTX_SIZES",
+      "type": "intlist",
+      "group": "bench",
+      "interactive": false,
+      "description": "context sizes bench-ctx measures",
+      "default": "32768 65536 131072 262144",
+      "presets": []
+    },
+    {
+      "key": "HALO_MEASURED_PP",
+      "type": "number",
+      "group": "bench",
+      "interactive": false,
+      "description": "prefill t/s used for fill-time hints (bench --save-pp sets it)",
+      "default": "244",
+      "presets": []
+    },
+    {
+      "key": "HALO_SEARCH_DETAIL",
+      "type": "int",
+      "group": "models",
+      "interactive": false,
+      "description": "search results enriched with details",
+      "default": "8",
+      "presets": []
+    },
+    {
+      "key": "HALO_METRICS",
+      "type": "bool",
+      "group": "server",
+      "interactive": false,
+      "description": "add --metrics to llama-server (Prometheus endpoint per model)",
+      "default": "0",
+      "presets": [
+        {
+          "value": "0",
+          "label": "off (default)"
+        },
+        {
+          "value": "1",
+          "label": "on"
+        }
+      ]
+    },
+    {
+      "key": "HALO_VISION",
+      "type": "bool",
+      "group": "server",
+      "interactive": false,
+      "description": "give chat models their vision projector (mmproj) when it is downloaded, so they accept images",
+      "default": "0",
+      "presets": [
+        {
+          "value": "0",
+          "label": "off (default)"
+        },
+        {
+          "value": "1",
+          "label": "on   images in chat; the projector takes about 1 GiB more"
+        }
+      ]
+    },
+    {
+      "key": "HALO_LISTEN",
+      "type": "listen",
+      "group": "service",
+      "interactive": false,
+      "description": "address the endpoint binds (halo expose); beyond this machine needs an API key",
+      "default": "127.0.0.1",
+      "presets": [
+        {
+          "value": "127.0.0.1",
+          "label": "this machine only (default)"
+        },
+        {
+          "value": "0.0.0.0",
+          "label": "every network; needs an API key"
+        }
+      ]
+    },
+    {
+      "key": "HALO_UPSTREAM_PORT",
+      "type": "portopt",
+      "group": "service",
+      "interactive": false,
+      "description": "first port for model processes (llama-swap's startPort; default 5800); change it to run a second router",
+      "default": "",
+      "presets": []
+    },
+    {
+      "key": "HALO_GUARD_TEMP_C",
+      "type": "intopt",
+      "group": "guard",
+      "interactive": false,
+      "description": "unload models when the GPU stays above this many degrees C",
+      "default": "",
+      "presets": [
+        {
+          "value": "",
+          "label": "off (default)"
+        },
+        {
+          "value": "90",
+          "label": "90 C"
+        },
+        {
+          "value": "95",
+          "label": "95 C"
+        }
+      ]
+    },
+    {
+      "key": "HALO_GUARD_SUSTAIN_S",
+      "type": "int",
+      "group": "guard",
+      "interactive": false,
+      "description": "seconds a guard condition must hold before acting",
+      "default": "30",
+      "presets": [
+        {
+          "value": "30",
+          "label": "30 s (default)"
+        },
+        {
+          "value": "120",
+          "label": "2 min"
+        }
+      ]
+    },
+    {
+      "key": "HALO_GUARD_ON_BATTERY",
+      "type": "enum:none|unload-heavy|unload-all",
+      "group": "guard",
+      "interactive": false,
+      "description": "what the guard does on battery",
+      "default": "none",
+      "presets": [
+        {
+          "value": "none",
+          "label": "do nothing (default)"
+        },
+        {
+          "value": "unload-heavy",
+          "label": "unload heavy models"
+        },
+        {
+          "value": "unload-all",
+          "label": "unload everything"
+        }
+      ]
+    },
+    {
+      "key": "HALO_GUARD_BATTERY_PCT",
+      "type": "int",
+      "group": "guard",
+      "interactive": false,
+      "description": "battery level that triggers the battery action",
+      "default": "20",
+      "presets": [
+        {
+          "value": "20",
+          "label": "20% (default)"
+        },
+        {
+          "value": "10",
+          "label": "10%"
+        }
+      ]
+    },
+    {
+      "key": "HALO_PROFILE_ON_AC",
+      "type": "profile",
+      "group": "guard",
+      "interactive": false,
+      "description": "profile the guard loads when AC power returns (halo profile)",
+      "default": "",
+      "presets": []
+    },
+    {
+      "key": "HALO_PROFILE_ON_BATTERY",
+      "type": "profile",
+      "group": "guard",
+      "interactive": false,
+      "description": "profile the guard loads when running on battery",
+      "default": "",
+      "presets": []
+    },
+    {
+      "key": "HALO_QUANT_coder",
+      "type": "quantopt",
+      "group": "models",
+      "interactive": false,
+      "description": "pin the quant for slot coder (empty = automatic)",
+      "default": "",
+      "presets": [
+        {
+          "value": "",
+          "label": "automatic"
+        },
+        {
+          "value": "UD-Q4_K_XL",
+          "label": "~4 bits"
+        },
+        {
+          "value": "UD-Q5_K_XL",
+          "label": "balanced"
+        },
+        {
+          "value": "Q6_K",
+          "label": "higher quality"
+        },
+        {
+          "value": "Q8_0",
+          "label": "near-lossless"
+        }
+      ]
+    },
+    {
+      "key": "HALO_QUANT_fast",
+      "type": "quantopt",
+      "group": "models",
+      "interactive": false,
+      "description": "pin the quant for slot fast (empty = automatic)",
+      "default": "",
+      "presets": [
+        {
+          "value": "",
+          "label": "automatic"
+        },
+        {
+          "value": "UD-Q4_K_XL",
+          "label": "~4 bits"
+        },
+        {
+          "value": "UD-Q5_K_XL",
+          "label": "balanced"
+        },
+        {
+          "value": "Q6_K",
+          "label": "higher quality"
+        },
+        {
+          "value": "Q8_0",
+          "label": "near-lossless"
+        }
+      ]
+    },
+    {
+      "key": "HALO_QUANT_reason",
+      "type": "quantopt",
+      "group": "models",
+      "interactive": false,
+      "description": "pin the quant for slot reason (empty = automatic)",
+      "default": "",
+      "presets": [
+        {
+          "value": "",
+          "label": "automatic"
+        },
+        {
+          "value": "UD-Q4_K_XL",
+          "label": "~4 bits"
+        },
+        {
+          "value": "UD-Q5_K_XL",
+          "label": "balanced"
+        },
+        {
+          "value": "Q6_K",
+          "label": "higher quality"
+        },
+        {
+          "value": "Q8_0",
+          "label": "near-lossless"
+        }
+      ]
+    },
+    {
+      "key": "HALO_QUANT_embed",
+      "type": "quantopt",
+      "group": "models",
+      "interactive": false,
+      "description": "pin the quant for slot embed (empty = automatic)",
+      "default": "",
+      "presets": [
+        {
+          "value": "",
+          "label": "automatic"
+        },
+        {
+          "value": "UD-Q4_K_XL",
+          "label": "~4 bits"
+        },
+        {
+          "value": "UD-Q5_K_XL",
+          "label": "balanced"
+        },
+        {
+          "value": "Q6_K",
+          "label": "higher quality"
+        },
+        {
+          "value": "Q8_0",
+          "label": "near-lossless"
+        }
+      ]
+    },
+    {
+      "key": "HALO_QUANT_talk",
+      "type": "quantopt",
+      "group": "models",
+      "interactive": false,
+      "description": "pin the quant for slot talk (empty = automatic)",
+      "default": "",
+      "presets": [
+        {
+          "value": "",
+          "label": "automatic"
+        },
+        {
+          "value": "UD-Q4_K_XL",
+          "label": "~4 bits"
+        },
+        {
+          "value": "UD-Q5_K_XL",
+          "label": "balanced"
+        },
+        {
+          "value": "Q6_K",
+          "label": "higher quality"
+        },
+        {
+          "value": "Q8_0",
+          "label": "near-lossless"
+        }
+      ]
+    },
+    {
+      "key": "HALO_THINK_coder",
+      "type": "think",
+      "group": "models",
+      "interactive": false,
+      "description": "thinking budget for slot coder in tokens, when its model thinks (empty = catalog default, -1 = unlimited, 0 = none)",
+      "default": "1024",
+      "presets": [
+        {
+          "value": "",
+          "label": "catalog default"
+        },
+        {
+          "value": "-1",
+          "label": "unlimited: best on hard problems"
+        },
+        {
+          "value": "4096",
+          "label": "long"
+        },
+        {
+          "value": "1024",
+          "label": "balanced"
+        },
+        {
+          "value": "256",
+          "label": "quick"
+        },
+        {
+          "value": "0",
+          "label": "no thinking"
+        }
+      ]
+    },
+    {
+      "key": "HALO_THINK_fast",
+      "type": "think",
+      "group": "models",
+      "interactive": false,
+      "description": "thinking budget for slot fast in tokens, when its model thinks (empty = catalog default, -1 = unlimited, 0 = none)",
+      "default": "-1",
+      "presets": [
+        {
+          "value": "",
+          "label": "catalog default"
+        },
+        {
+          "value": "-1",
+          "label": "unlimited: best on hard problems"
+        },
+        {
+          "value": "4096",
+          "label": "long"
+        },
+        {
+          "value": "1024",
+          "label": "balanced"
+        },
+        {
+          "value": "256",
+          "label": "quick"
+        },
+        {
+          "value": "0",
+          "label": "no thinking"
+        }
+      ]
+    },
+    {
+      "key": "HALO_THINK_reason",
+      "type": "think",
+      "group": "models",
+      "interactive": false,
+      "description": "thinking budget for slot reason in tokens, when its model thinks (empty = catalog default, -1 = unlimited, 0 = none)",
+      "default": "-1",
+      "presets": [
+        {
+          "value": "",
+          "label": "catalog default"
+        },
+        {
+          "value": "-1",
+          "label": "unlimited: best on hard problems"
+        },
+        {
+          "value": "4096",
+          "label": "long"
+        },
+        {
+          "value": "1024",
+          "label": "balanced"
+        },
+        {
+          "value": "256",
+          "label": "quick"
+        },
+        {
+          "value": "0",
+          "label": "no thinking"
+        }
+      ]
+    }
+  ]
+}

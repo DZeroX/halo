@@ -1,0 +1,8 @@
+$ halo monitor disable
+rc=0
+  monitor is not installed
+--- files
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

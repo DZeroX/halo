@@ -1,0 +1,52 @@
+$ halo crush-config
+rc=0
+{
+  "$schema": "https://charm.land/crush.json",
+  "providers": {
+    "halo": {
+      "name": "halo (local)",
+      "type": "llamacpp",
+      "base_url": "http://127.0.0.1:RPORT/v1",
+      "api_key": "local",
+      "models": [
+        {
+          "id": "coder",
+          "name": "coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)",
+          "context_window": 131072,
+          "default_max_tokens": 16384,
+          "cost_per_1m_in": 0,
+          "cost_per_1m_out": 0,
+          "supports_tools": true
+        },
+        {
+          "id": "fast",
+          "name": "fast: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)",
+          "context_window": 65536,
+          "default_max_tokens": 16384,
+          "cost_per_1m_in": 0,
+          "cost_per_1m_out": 0,
+          "supports_tools": true
+        },
+        {
+          "id": "reason",
+          "name": "reason: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)",
+          "context_window": 131072,
+          "default_max_tokens": 16384,
+          "cost_per_1m_in": 0,
+          "cost_per_1m_out": 0,
+          "supports_tools": true
+        }
+      ]
+    }
+  },
+  "models": {
+    "large": {
+      "model": "coder",
+      "provider": "halo"
+    },
+    "small": {
+      "model": "fast",
+      "provider": "halo"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+$ halo --json models select --set fast=none-fast
+rc=0
+{"ev":"ok","msg":"fast -> none-fast"}
+{"ev":"ok","msg":"selections saved to SB/cfg/halo/slots.conf"}
+{"ev":"note","msg":"Run 'halo models refresh' then 'halo models pull all'."}
+{"ev":"done","rc":0}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml c08055f8509ac82e
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 4c2a97b465580e4a
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

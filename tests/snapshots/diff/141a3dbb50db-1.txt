@@ -1,0 +1,7 @@
+$ halo --json profile diff Two
+rc=0
+{
+  "name": "Two",
+  "diff": "--- current/config.env\n+++ Two/config.env\n@@ -1 +1 @@\n-HALO_CTX_HEAVY=65536\n+HALO_CTX_HEAVY=32768\n--- current/slots.conf\n+++ Two/slots.conf\n@@ -1,3 +1 @@\n-SLOT_coder=\"qwen3.6-35b\"\n-SLOT_fast=\"qwen3.6-35b\"\n-SLOT_reason=\"qwen3.6-35b\"\n+SLOT_coder=\"qwen3-coder-next\"\n",
+  "changes": true
+}

@@ -1,0 +1,16 @@
+$ halo export mcp --write
+rc=3
+error: Run: claude mcp add --scope user halo -- /home/dzerox/Development/halo/halo mcp ? -- confirmation needed; re-run with --yes
+--- files
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.user.json 943ca65f15153742
+cfg/halo/resolved.json 6c9551b4ee27994a
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf e3b0c44298fc1c14
+data/halo/models/embed/e.gguf e3b0c44298fc1c14
+home/.aider.conf.yml a5eb6f45afb130d1
+home/.config/crush/crush.json cb02b3d862184244
+home/.config/fish/conf.d/halo.fish 9afdb5235b1628a4
+home/.config/opencode/opencode.json d41b8371fd182a88
+home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
+home/claude.calls 1fd613c93fdad260

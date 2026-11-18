@@ -1,0 +1,3 @@
+$ halo telemetry --watch x
+rc=2
+error: --watch takes seconds

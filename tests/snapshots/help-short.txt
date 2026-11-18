@@ -49,7 +49,9 @@ halo 2.0 - local LLM stack for AMD Strix Halo on CachyOS
   Using it
     ask <slot> [prompt]  Ask a local model; the prompt can come on stdin
     export <client>      Config for crush, opencode, aider, continue, openwebui,
-                         litellm, env, fish or mcp; --write puts it in place
+                         litellm, codex, qwen-code, claude-code, env, fish or
+                         mcp; --write puts it in place
+    completions <shell>  Tab completion for fish, bash or zsh
     crush-config         The Crush part of 'export crush', printed
     mcp                  MCP server for Claude Code and other MCP clients
     expose [local|lan|tailscale]   Who can reach the router

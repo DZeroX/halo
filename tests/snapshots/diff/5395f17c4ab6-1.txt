@@ -1,0 +1,13 @@
+$ halo --json models spec coder ngram-mod
+rc=0
+{"ev":"warn","msg":"coder shares one process with fast; the first explicit choice among them applies to all"}
+{"ev":"ok","msg":"coder: speculative decoding ngram-mod"}
+{"ev":"note","msg":"Run 'halo restart' to apply."}
+{"ev":"done","rc":0}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml d8eeedf49d478dbb
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 6876f07ff7a9e288
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

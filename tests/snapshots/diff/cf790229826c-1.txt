@@ -1,0 +1,76 @@
+$ halo help config
+rc=0
+halo config [--show|--edit|--schema|--set K=V ...|--unset K ...]
+
+With no argument, walks you through the settings that matter, one at a time.
+Each shows its current value and a few presets; press enter to keep, type a
+number to pick a preset, or type any value directly.
+
+Context sizes show an estimated fill time, since that wait is the practical
+limit on how much context is useful.
+
+  --show          print every effective setting and where it came from
+                  (config.env, the environment, or the built-in default)
+  --edit          open ~/.config/halo/config.env in $EDITOR instead
+  --set K=V       set one or more settings without prompts; every value is
+                  checked first, and nothing is written if one is invalid
+  --unset K       remove a setting from config.env, back to its default
+  --schema        every setting's type, presets and description (--json)
+
+Settings
+  HALO_PORT              listen port                        (default 8080)
+  HALO_GTT_GIB           override GTT detection             (auto-detected)
+  HALO_MEMORY_MAX        cgroup brake for the service       (GTT + 4G)
+  HALO_THREADS           CPU threads                        (auto, nproc)
+  HALO_CTX_HEAVY         context for coder and reason       (131072)
+  HALO_CTX_FAST          context for the fast slot          (65536)
+  HALO_IDLE_TTL          seconds before unloading           (900)
+  HALO_NO_MMAP           1 disables mmap; much slower       (0)
+  HALO_MTP               0 disables MTP speculative decoding (1)
+  HALO_UBATCH            llama-server --ubatch-size         (llama.cpp's)
+  HALO_CACHE_RAM         prompt cache in RAM, MiB           (llama.cpp's)
+  HALO_SLOT_PARAMS       0 stops per-slot request profiles  (1)
+  HALO_QUANT_BUDGET_GIB  per-model size ceiling             (60% of GTT)
+  HALO_QUANT_<slot>      pin one slot to a quant            (unset)
+  HALO_THINK_<slot>      thinking budget in tokens; -1 = unlimited,
+                         0 = none (catalog: coder 1024, others unlimited).
+                         Sent per request on shared models, as
+                         --reasoning-budget on a model one slot uses; a
+                         profile that turns thinking off ignores it.
+  HALO_QUANT_CEILING     best quant refresh will pick       (UD-Q5_K_XL)
+  HALO_CTX_SIZES         sizes bench-ctx tries              (32K-256K)
+  HALO_SEARCH_DETAIL     results to enrich in search        (8)
+  HALO_MEASURED_PP       prefill t/s for fill-time hints    (244)
+  HALO_METRICS           1 adds --metrics to llama-server   (0)
+  HALO_LISTEN            bind address; see 'halo expose'    (127.0.0.1)
+  HALO_UPSTREAM_PORT     first port for model processes     (5800)
+  HALO_GUARD_TEMP_C      guard: unload above this GPU temp  (off)
+  HALO_GUARD_SUSTAIN_S   guard: for this long               (30)
+  HALO_GUARD_ON_BATTERY  guard: none|unload-heavy|unload-all (none)
+  HALO_GUARD_BATTERY_PCT guard: at or below this battery %  (20)
+  HALO_PROFILE_ON_AC     guard: profile to load on AC       (none)
+  HALO_PROFILE_ON_BATTERY guard: profile to load on battery (none)
+
+Read from the environment, not config.env
+  HF_TOKEN               Hugging Face token. Raises the API rate limit and
+                         allows gated repos. Also HUGGING_FACE_HUB_TOKEN.
+  EDITOR                 editor 'halo config' opens         (nano)
+  TMPDIR                 scratch space for benchmarks       (/tmp)
+  XDG_CONFIG_HOME        moves ~/.config/halo
+  XDG_DATA_HOME          moves ~/.local/share/halo
+
+Examples
+  halo config                    # guided
+  halo config --show             # what is in effect right now
+  halo config --edit             # raw file
+  halo config --set HALO_CTX_HEAVY=65536 --set HALO_IDLE_TTL=3600
+  halo config --unset HALO_UBATCH
+  HALO_QUANT_coder=IQ4_XS halo models refresh coder   # one-off, not saved
+  EDITOR=vim halo config --edit
+  HF_TOKEN=hf_xxx halo models search llama            # avoid rate limits
+
+Notes
+  Anything set on the command line applies to that invocation only.
+  Model choices live in slots.conf, not here; use 'halo models select'.
+  HALO_VERSION is set by the script itself and exported so halo-resolve can
+  report it; do not set it yourself.

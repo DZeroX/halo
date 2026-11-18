@@ -1,0 +1,10 @@
+$ halo --json models search nothingatall
+rc=0
+{
+  "terms": [
+    "nothingatall"
+  ],
+  "budget_gib": 67,
+  "repos": [],
+  "error": null
+}

@@ -1,0 +1,39 @@
+$ halo --json models upgrades
+rc=0
+{
+  "budget_gib": 67,
+  "slots": [
+    {
+      "slot": "coder",
+      "model": "w7",
+      "repo": "acme/Widget-7B-GGUF",
+      "fits": true,
+      "best": {
+        "name": "Q8_0",
+        "bytes": 9126805504,
+        "fits": true
+      }
+    },
+    {
+      "slot": "fast",
+      "model": "w70",
+      "repo": "acme/Widget-70B-GGUF",
+      "fits": true,
+      "best": {
+        "name": "Q4_K_M",
+        "bytes": 42949672960,
+        "fits": true
+      }
+    },
+    {
+      "slot": "reason",
+      "model": "gone",
+      "repo": "acme/Nope-GGUF",
+      "error": "could not reach the Hub"
+    }
+  ],
+  "terms": [
+    "widget"
+  ],
+  "newer": []
+}

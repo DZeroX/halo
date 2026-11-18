@@ -1,0 +1,4 @@
+$ halo models spec coder
+rc=0
+  coder    auto                     --spec-type draft-mtp --spec-draft-n-max 2
+  Change with: halo models spec <slot> auto|mtp|none|ngram-mod|ngram-cache|draft:<model-id>

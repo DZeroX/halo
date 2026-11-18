@@ -1,0 +1,7 @@
+$ halo _complete words models pull 
+rc=0
+--- stdout
+coder
+fast
+reason
+--- stderr

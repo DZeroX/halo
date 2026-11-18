@@ -1,0 +1,35 @@
+$ halo --json models disk
+rc=0
+{
+  "model_dir": "SB/data/halo/models",
+  "dirs": [
+    {
+      "name": "coder",
+      "model": "qwen3.6-35b",
+      "bytes": N,
+      "quant": "UD-Q5_K_XL",
+      "files": 2,
+      "orphan": false
+    },
+    {
+      "name": "fast",
+      "model": "qwen3.6-35b",
+      "bytes": N,
+      "quant": "UD-Q5_K_XL",
+      "files": 1,
+      "orphan": false
+    },
+    {
+      "name": "orphan",
+      "model": null,
+      "bytes": N,
+      "quant": null,
+      "files": 0,
+      "orphan": true
+    }
+  ],
+  "total": N,
+  "hf_cache": 0,
+  "free_bytes": N,
+  "mount": "/tmp"
+}

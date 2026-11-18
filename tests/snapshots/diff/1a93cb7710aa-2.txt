@@ -1,0 +1,18 @@
+$ halo --json export crush
+rc=0
+{
+  "target": "crush",
+  "file": "~/.config/crush/crush.json",
+  "path": "SB/home/.config/crush/crush.json",
+  "exists": true,
+  "mode": "merge",
+  "command": null,
+  "steps": [
+    "Crush reads its global settings from ~/.config/crush/crush.json (a crush.json in a project overrides it).",
+    "Apply adds the 'halo (local)' provider to that file, keeping everything else, and makes halo's 'coder' Crush's large model and 'fast' its small one.",
+    "Start crush; switch between the halo models in its model picker."
+  ],
+  "content": "{\n  \"$schema\": \"https://charm.land/crush.json\",\n  \"providers\": {\n    \"halo\": {\n      \"name\": \"halo (local)\",\n      \"type\": \"llamacpp\",\n      \"base_url\": \"http://127.0.0.1:RPORT/v1\",\n      \"api_key\": \"local\",\n      \"models\": [\n        {\n          \"id\": \"coder\",\n          \"name\": \"coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\",\n          \"context_window\": 131072,\n          \"default_max_tokens\": 16384,\n          \"cost_per_1m_in\": 0,\n          \"cost_per_1m_out\": 0,\n          \"supports_tools\": true\n        },\n        {\n          \"id\": \"fast\",\n          \"name\": \"fast: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\",\n          \"context_window\": 65536,\n          \"default_max_tokens\": 16384,\n          \"cost_per_1m_in\": 0,\n          \"cost_per_1m_out\": 0,\n          \"supports_tools\": true\n        },\n        {\n          \"id\": \"reason\",\n          \"name\": \"reason: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\",\n          \"context_window\": 131072,\n          \"default_max_tokens\": 16384,\n          \"cost_per_1m_in\": 0,\n          \"cost_per_1m_out\": 0,\n          \"supports_tools\": true\n        }\n      ]\n    }\n  },\n  \"models\": {\n    \"large\": {\n      \"model\": \"coder\",\n      \"provider\": \"halo\"\n    },\n    \"small\": {\n      \"model\": \"fast\",\n      \"provider\": \"halo\"\n    }\n  }\n}",
+  "hint": null,
+  "apply": "Add halo to ~/.config/crush/crush.json (backed up first)"
+}

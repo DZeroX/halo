@@ -1,0 +1,29 @@
+$ halo bench-ctx coder 8192 4096 100 x
+rc=0
+==> Context benchmark: coder (qwen3.6-35b)
+  Model is 0B; about 112 GiB left for KV cache.
+  Each size loads the model again. Budget several minutes per size.
+
+  CONTEXT    PREFILL      DECODE       FILL TIME      NOTE
+  -------    -------      ------       ---------      ----
+  [1/4] 8K context: loading model and running benchmark...
+          finished in Ns
+  8K         812 t/s      71.0 t/s     10s            comfortable
+  [2/4] 4K context: loading model and running benchmark...
+          finished in Ns
+  4K         -            -            -              boom: out of memory
+  [warn] skipping invalid size: 100
+  [warn] skipping invalid size: x
+
+  FILL TIME is how long a full context takes to ingest before the first
+  token appears. Pick the largest size whose wait you accept, then set it:
+    halo config    # HALO_CTX_HEAVY=<tokens>
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env 71978fc857899988
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/bench.jsonl 64d88e7c6cd50de7
+data/halo/bin/llama-bench 05b6241cf83d4846
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

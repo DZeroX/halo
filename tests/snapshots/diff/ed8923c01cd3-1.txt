@@ -1,0 +1,18 @@
+$ halo help models-add
+rc=0
+halo models add <slot> <hf-repo> [id]
+
+Adds any Hugging Face GGUF repo to a slot.
+
+Examples
+  halo models add coder unsloth/Devstral-Small-2510-GGUF
+  halo models add fast bartowski/Some-Model-GGUF my-model
+  halo models add embed Qwen/Qwen3-Embedding-0.6B-GGUF   # a slot you added
+
+Notes
+  The repo is resolved against your memory budget before anything is written,
+  so a typo or an unusable repo fails immediately rather than at download.
+  Additions go to ~/.config/halo/models.user.json, which 'halo setup' never
+  touches. An id matching a shipped model overrides it.
+  Added models show "size unknown" until you benchmark them.
+  Adding does not select it: 'halo models select <slot> <id>'.

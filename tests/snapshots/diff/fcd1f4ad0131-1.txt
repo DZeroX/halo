@@ -1,0 +1,18 @@
+$ halo --json models pull all
+rc=0
+{"ev":"say","msg":"Downloading coder = qwen3.6-35b  (UD-Q5_K_XL, 1 file(s))"}
+{"ev":"note","msg":"unsloth/Qwen3.6-35B-A3B-MTP-GGUF"}
+{"ev":"download_start","slot":"coder","model":"qwen3.6-35b","repo":"unsloth/Qwen3.6-35B-A3B-MTP-GGUF","dir":"SB/data/halo/models/coder","bytes":1,"files":1}
+unsloth/Qwen3.6-35B-A3B-MTP-GGUF q.gguf
+{"ev":"download_end","slot":"coder","model":"qwen3.6-35b","rc":0}
+{"ev":"ok","msg":"coder ready"}
+{"ev":"note","msg":"fast shares qwen3.6-35b with coder"}
+{"ev":"note","msg":"reason shares qwen3.6-35b with coder"}
+{"ev":"done","rc":0}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml d3b9f20cd3eda846
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf 09ecb6ebc8bcefc7

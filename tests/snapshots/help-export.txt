@@ -3,6 +3,7 @@ rc=0
 --- stdout
 halo export <client> [--write]
   clients: crush opencode aider continue openwebui litellm env fish mcp
+           codex qwen-code claude-code
 
 Configuration for another program, built from your actual slots, contexts
 and API key. By default it is printed, followed (on a terminal) by where it
@@ -10,10 +11,12 @@ goes and what to do with it. --json returns {file, path, exists, steps,
 apply, content}.
 
 --write puts it there, after asking (scripts pass --yes):
-  crush, opencode   merged into your existing JSON file: only the halo
-                    provider is added (OpenCode keeps your default model)
+  crush, opencode,  merged into your existing JSON file: only halo's
+  qwen-code         provider is added (your default model is kept)
   aider, continue,  created if missing; an existing file is never
-  litellm           rewritten, add the printed lines yourself
+  litellm, codex    rewritten, add the printed lines yourself
+  claude-code       ~/.config/halo/claude-code.env: ANTHROPIC_* variables
+                    for Claude Code, using llama-server's Anthropic API
   env, fish, ...    written (fish: ~/.config/fish/conf.d/halo.fish, which
                     fish loads by itself)
   mcp               runs: claude mcp add --scope user halo -- halo mcp

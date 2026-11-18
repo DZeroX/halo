@@ -1,0 +1,4 @@
+$ halo models spec coder
+rc=0
+  coder    auto                     no speculative decoding
+  Change with: halo models spec <slot> auto|mtp|none|ngram-mod|ngram-cache|draft:<model-id>

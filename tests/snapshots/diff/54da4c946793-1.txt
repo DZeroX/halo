@@ -1,0 +1,6 @@
+$ halo --json apikey show one
+rc=0
+{
+  "name": "one",
+  "key": "sk-aaa"
+}

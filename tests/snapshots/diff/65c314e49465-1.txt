@@ -1,0 +1,6 @@
+$ halo models spec
+rc=0
+  coder    ngram-mod                --spec-type ngram-mod
+  fast     auto                     --spec-type draft-mtp --spec-draft-n-max 2
+  reason   auto                     no speculative decoding
+  Change with: halo models spec <slot> auto|mtp|none|ngram-mod|ngram-cache|draft:<model-id>

@@ -1,0 +1,5 @@
+$ halo --json profile list
+rc=0
+{
+  "profiles": []
+}

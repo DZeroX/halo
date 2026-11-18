@@ -1,0 +1,13 @@
+$ halo models pull coder
+rc=0
+==> Downloading coder = qwen3.6-35b  (UD-Q5_K_XL, 1 file(s))
+  unsloth/Qwen3.6-35B-A3B-MTP-GGUF
+unsloth/Qwen3.6-35B-A3B-MTP-GGUF q.gguf
+  [ ok ] coder ready
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml d3b9f20cd3eda846
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/models/coder/q.gguf 09ecb6ebc8bcefc7

@@ -1,0 +1,71 @@
+$ halo --json models search widget
+rc=0
+{
+  "terms": [
+    "widget"
+  ],
+  "budget_gib": 67,
+  "repos": [
+    {
+      "repo": "acme/Widget-7B-GGUF",
+      "downloads": 12345,
+      "modified": "2026-11-01",
+      "in_catalog": false,
+      "info": {
+        "repo": "acme/Widget-7B-GGUF",
+        "params": "7.0B",
+        "arch": "qwen3",
+        "context": 262144,
+        "license": "apache-2.0",
+        "downloads": 12345,
+        "modified": "2026-11-01",
+        "gated": false,
+        "fits": true,
+        "quant_error": null,
+        "quants": [
+          {
+            "name": "Q8_0",
+            "bytes": 9126805504,
+            "fits": true
+          },
+          {
+            "name": "UD-Q5_K_XL",
+            "bytes": 5905580032,
+            "fits": true
+          },
+          {
+            "name": "Q4_K_M",
+            "bytes": 4831838208,
+            "fits": true
+          }
+        ]
+      }
+    },
+    {
+      "repo": "acme/Widget-70B-GGUF",
+      "downloads": 999,
+      "modified": "2026-10-15",
+      "in_catalog": false,
+      "info": {
+        "repo": "acme/Widget-70B-GGUF",
+        "params": "70B",
+        "arch": "qwen3",
+        "context": 131072,
+        "license": "mit",
+        "downloads": 999,
+        "modified": "2026-10-15",
+        "gated": false,
+        "fits": true,
+        "quant_error": null,
+        "quants": [
+          {
+            "name": "Q4_K_M",
+            "bytes": 42949672960,
+            "fits": true
+          }
+        ]
+      }
+    }
+  ],
+  "error": null
+}

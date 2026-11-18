@@ -1,0 +1,6 @@
+$ halo --json models readme acme/Widget-7B-GGUF
+rc=0
+{
+  "repo": "acme/Widget-7B-GGUF",
+  "markdown": "---\nlicense: apache-2.0\n---\n# Widget 7B\n\nA small test model."
+}

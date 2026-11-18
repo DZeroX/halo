@@ -1,0 +1,5 @@
+$ halo models flags mine
+rc=0
+  mine: no overrides; halo's defaults apply
+  KV cache: K f16, V f16
+  Keys: ctx ubatch cache_type_k cache_type_v parallel threads extra

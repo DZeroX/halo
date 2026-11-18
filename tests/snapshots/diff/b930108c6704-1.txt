@@ -1,0 +1,21 @@
+$ halo --json models clean --dry-run
+rc=0
+{
+  "model_dir": "SB/data/halo/models",
+  "doomed": [
+    {
+      "bytes": N,
+      "path": "coder/old-Q4.gguf"
+    },
+    {
+      "bytes": N,
+      "path": "fast/stale.gguf"
+    },
+    {
+      "bytes": N,
+      "path": "orphan"
+    }
+  ],
+  "freed": N,
+  "skipped": []
+}

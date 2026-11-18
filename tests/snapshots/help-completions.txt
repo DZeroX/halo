@@ -1,0 +1,14 @@
+$ halo help completions
+rc=0
+--- stdout
+halo completions fish|bash|zsh
+
+Prints a tab-completion script for that shell: commands, subcommands and
+options, plus your current slot, model and profile names (asked from halo
+when you press Tab, so they are never stale).
+
+  fish   install.sh puts it in ~/.config/fish/completions/halo.fish
+         already; to redo it:  halo completions fish > ~/.config/fish/completions/halo.fish
+  bash   add to ~/.bashrc:     source <(halo completions bash)
+  zsh    add to ~/.zshrc:      source <(halo completions zsh)
+--- stderr

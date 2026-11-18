@@ -36,6 +36,8 @@ KEYS = [
     ("HALO_MEASURED_PP", "number", "bench", False, "prefill t/s used for fill-time hints (bench --save-pp sets it)"),
     ("HALO_SEARCH_DETAIL", "int", "models", False, "search results enriched with details"),
     ("HALO_METRICS", "bool", "server", False, "add --metrics to llama-server (Prometheus endpoint per model)"),
+    ("HALO_VISION", "bool", "server", False,
+     "give chat models their vision projector (mmproj) when it is downloaded, so they accept images"),
     ("HALO_LISTEN", "listen", "service", False,
      "address the endpoint binds (halo expose); beyond this machine needs an API key"),
     ("HALO_UPSTREAM_PORT", "portopt", "service", False,
@@ -71,7 +73,7 @@ def quant_budget_default(h: Halo) -> int:
 def config_default(h: Halo, key: str) -> str:
     fixed = {
         "HALO_PORT": "8080", "HALO_CTX_HEAVY": "131072", "HALO_CTX_FAST": "65536", "HALO_IDLE_TTL": "900",
-        "HALO_MTP": "1", "HALO_SLOT_PARAMS": "1", "HALO_NO_MMAP": "0", "HALO_METRICS": "0",
+        "HALO_MTP": "1", "HALO_SLOT_PARAMS": "1", "HALO_NO_MMAP": "0", "HALO_METRICS": "0", "HALO_VISION": "0",
         "HALO_LISTEN": "127.0.0.1", "HALO_QUANT_CEILING": "UD-Q5_K_XL", "HALO_GTT_GIB": "auto",
         "HALO_MEMORY_MAX": "GTT+4G", "HALO_CTX_SIZES": "32768 65536 131072 262144", "HALO_SEARCH_DETAIL": "8",
         "HALO_MEASURED_PP": "244", "HALO_GUARD_SUSTAIN_S": "30", "HALO_GUARD_ON_BATTERY": "none",
@@ -120,6 +122,7 @@ def config_presets(h: Halo, key: str) -> list[tuple[str, str]]:
         "HALO_UBATCH": ["512|llama.cpp default", "1024|faster prefill on this GPU", "2048|faster still; more compute buffer"],
         "HALO_SLOT_PARAMS": ["1|on (default)", "0|off  clients send their own sampling"],
         "HALO_METRICS": ["0|off (default)", "1|on"],
+        "HALO_VISION": ["0|off (default)", "1|on   images in chat; the projector takes about 1 GiB more"],
         "HALO_LISTEN": ["127.0.0.1|this machine only (default)", "0.0.0.0|every network; needs an API key"],
         "HALO_GUARD_TEMP_C": ["|off (default)", "90|90 C", "95|95 C"],
         "HALO_GUARD_SUSTAIN_S": ["30|30 s (default)", "120|2 min"],

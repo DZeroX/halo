@@ -1,0 +1,18 @@
+$ halo --json export opencode
+rc=0
+{
+  "target": "opencode",
+  "file": "~/.config/opencode/opencode.json",
+  "path": "SB/home/.config/opencode/opencode.json",
+  "exists": false,
+  "mode": "merge",
+  "command": null,
+  "steps": [
+    "OpenCode reads its global settings from ~/.config/opencode/opencode.json (an opencode.json in a project adds to it).",
+    "Apply adds the 'halo' provider to that file, keeping everything else; it makes halo the default model only if you have none set.",
+    "Run opencode and pick a halo model with /models."
+  ],
+  "content": "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"provider\": {\n    \"halo\": {\n      \"npm\": \"@ai-sdk/openai-compatible\",\n      \"name\": \"halo (local)\",\n      \"options\": {\n        \"baseURL\": \"http://127.0.0.1:1/v1\",\n        \"apiKey\": \"local\"\n      },\n      \"models\": {\n        \"coder\": {\n          \"name\": \"coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\",\n          \"limit\": {\n            \"context\": 131072,\n            \"output\": 16384\n          }\n        },\n        \"fast\": {\n          \"name\": \"fast: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\",\n          \"limit\": {\n            \"context\": 65536,\n            \"output\": 16384\n          }\n        },\n        \"reason\": {\n          \"name\": \"reason: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\",\n          \"limit\": {\n            \"context\": 131072,\n            \"output\": 16384\n          }\n        }\n      }\n    }\n  },\n  \"model\": \"halo/coder\",\n  \"small_model\": \"halo/fast\"\n}",
+  "hint": null,
+  "apply": "Create ~/.config/opencode/opencode.json"
+}

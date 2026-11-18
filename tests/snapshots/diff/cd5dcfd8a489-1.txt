@@ -1,0 +1,17 @@
+$ halo bench fast --save-pp
+rc=0
+==> Benchmarking fast (qwen3.6-35b)
+  Catalog speeds were measured on a Flow Z13 with this same tg128 test.
+  Nothing prints until the first result row completes - allow several minutes.
+| model | t/s |
+  [ ok ] saved HALO_MEASURED_PP=812; fill-time hints now use it
+  Saved to the bench history: halo bench history
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/config.env 71978fc857899988
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf 95e39509905bcef2
+data/halo/bench.jsonl 0e962913f4eab0a8
+data/halo/bin/llama-bench 05b6241cf83d4846
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

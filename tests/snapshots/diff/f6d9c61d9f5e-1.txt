@@ -1,0 +1,18 @@
+$ halo --json models quants acme/Widget-70B-GGUF
+rc=0
+{
+  "slot": null,
+  "model": null,
+  "repo": "acme/Widget-70B-GGUF",
+  "budget_gib": 67,
+  "quants": [
+    {
+      "name": "Q4_K_M",
+      "bytes": 42949672960,
+      "fits": true,
+      "current": false,
+      "measured_ts": null,
+      "est_ts": null
+    }
+  ]
+}

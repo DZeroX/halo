@@ -1,0 +1,18 @@
+$ halo help models-disk
+rc=0
+halo models disk
+
+Disk used per slot, plus the Hugging Face cache and free space.
+
+Shows the resolved quant and GGUF file count per slot. A slot holding more
+files than its quant needs has leftovers from an earlier pull. Directories
+that do not match a slot are listed as orphaned.
+
+Examples
+  halo models disk
+  halo models disk --json
+
+Notes
+  ~/.cache/huggingface is reported but never touched; other tools share it.
+  Clear it with 'hf cache delete'.
+  Draft models live in a slot's draft/ folder and count towards that slot.

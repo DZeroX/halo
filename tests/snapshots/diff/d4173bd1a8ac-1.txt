@@ -1,0 +1,14 @@
+$ halo --json slots add embed --kind embedding
+rc=0
+{"ev":"ok","msg":"added slot 'embed' (embedding, aux group)"}
+{"ev":"note","msg":"Pick a model with: halo models select embed <id>, or find one: halo models search <term>"}
+{"ev":"note","msg":"The API model name is 'embed'."}
+{"ev":"done","rc":0}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml 3de6324f4ac13be9
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.user.json 22fbb83dc28c661a
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf e03d22d0bbf742d4
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

@@ -1,0 +1,14 @@
+$ halo models select coder qwen3-coder-next
+rc=0
+  [ ok ] coder -> qwen3-coder-next
+  SB/data/halo/models/coder keeps serving: reason
+
+  [ ok ] selections saved to SB/cfg/halo/slots.conf
+  Run 'halo models refresh' then 'halo models pull all'.
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml 77cc6da5bed42d03
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/slots.conf bf44f19042752a26
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

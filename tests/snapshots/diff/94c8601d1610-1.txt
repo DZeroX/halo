@@ -1,0 +1,13 @@
+$ halo models disk
+rc=0
+  SLOT     MODEL                  SIZE       QUANT        FILES
+  -------  -----                  ----       -----        -----
+  coder    qwen3.6-35b            SIZE         UD-Q5_K_XL   2
+  fast     qwen3.6-35b            SIZE         UD-Q5_K_XL   1
+  orphan   (not a slot)           SIZE         -            orphaned
+
+  TOTAL                           SIZE
+
+  Free space: N
+  Remove a slot with:  halo models rm <slot>
+  Remove leftovers with:  halo models clean

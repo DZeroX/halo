@@ -1,0 +1,12 @@
+$ halo export codex
+rc=0
+--- stdout
+# Codex CLI settings for halo (http://127.0.0.1:PORT/v1)
+model = "coder"
+model_provider = "halo"
+
+[model_providers.halo]
+name = "halo (local)"
+base_url = "http://127.0.0.1:PORT/v1"
+wire_api = "responses"
+--- stderr

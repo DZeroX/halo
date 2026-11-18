@@ -1,0 +1,3 @@
+$ halo profile show one
+rc=0
+  [ ok ] profile 'one' matches the current setup

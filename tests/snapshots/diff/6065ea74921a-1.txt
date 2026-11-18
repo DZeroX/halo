@@ -1,0 +1,20 @@
+$ halo --json models spec fast
+rc=0
+{
+  "slots": [
+    {
+      "slot": "fast",
+      "spec": "auto",
+      "flags": "--spec-type draft-mtp --spec-draft-n-max 2"
+    }
+  ],
+  "modes": [
+    "auto",
+    "mtp",
+    "none",
+    "ngram-mod",
+    "ngram-cache",
+    "ngram-simple",
+    "draft:<model-id>"
+  ]
+}

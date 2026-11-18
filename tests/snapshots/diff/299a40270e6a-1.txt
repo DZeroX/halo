@@ -1,0 +1,3 @@
+$ halo expose
+rc=0
+  [ ok ] this machine only (127.0.0.1:1)

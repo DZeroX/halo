@@ -1,0 +1,3 @@
+$ halo apikey show two
+rc=0
+sk-bbb

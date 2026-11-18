@@ -1,0 +1,3 @@
+$ halo ask coder hi --max-tokens x
+rc=2
+error: --max-tokens takes a number

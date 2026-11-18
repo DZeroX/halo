@@ -1,0 +1,4 @@
+$ halo --json models info acme/Nope-GGUF
+rc=1
+error: repository not found
+{"ev":"error","msg":"repository not found","code":1}

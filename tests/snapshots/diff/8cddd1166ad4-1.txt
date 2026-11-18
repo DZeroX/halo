@@ -1,0 +1,14 @@
+$ halo help list
+rc=0
+halo models list
+
+One row per slot: chosen model, resolved quant, size, download status, and
+measured speed where known.
+
+Examples
+  halo models list
+  halo models list --json | jq '.slots[] | {slot, kind, selected, status}'
+
+Notes
+  QUANT and SIZE show "-" and "?" until you run 'halo models refresh'.
+  --json adds each slot's kind, group, serving process (swap_key) and path.

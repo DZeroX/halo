@@ -11,6 +11,10 @@
   "command -h": [
    "snapshots/help-short.txt"
   ],
+  "command _complete": [
+   "snapshots/complete-top.txt",
+   "snapshots/complete-pull.txt"
+  ],
   "command _regen": [
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*_regen\\b"
   ],
@@ -27,6 +31,11 @@
   ],
   "command bench-ctx": [
    "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*bench\\-ctx\\b"
+  ],
+  "command completions": [
+   "snapshots/completions-fish.txt",
+   "snapshots/completions-bash.txt",
+   "snapshots/completions-zsh.txt"
   ],
   "command config": [
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*config\\b"
@@ -142,6 +151,12 @@
   "export aider": [
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ aider\\b"
   ],
+  "export claude-code": [
+   "snapshots/export-claude-code.txt"
+  ],
+  "export codex": [
+   "snapshots/export-codex.txt"
+  ],
   "export continue": [
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ continue\\b"
   ],
@@ -167,6 +182,10 @@
   "export openwebui": [
    "snapshots/export-openwebui.txt"
   ],
+  "export qwen-code": [
+   "snapshots/export-qwen-code.txt",
+   "test_commands.sh: qwen-code keeps your other settings"
+  ],
   "help add": [
    "snapshots/help-add.txt"
   ],
@@ -184,6 +203,9 @@
   ],
   "help clean": [
    "snapshots/help-clean.txt"
+  ],
+  "help completions": [
+   "snapshots/help-completions.txt"
   ],
   "help config": [
    "snapshots/help-config.txt"
@@ -588,6 +610,9 @@
   ],
   "setting HALO_UPSTREAM_PORT": [
    "test_e2e.sh: HALO_UPSTREAM_PORT"
+  ],
+  "setting HALO_VISION": [
+   "test_commands.sh: HALO_VISION=1 adds the projector"
   ]
  }
 }

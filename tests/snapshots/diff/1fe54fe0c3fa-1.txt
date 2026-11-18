@@ -1,0 +1,4 @@
+$ halo help nosuch
+rc=1
+No detailed help for: nosuch
+Try: halo help

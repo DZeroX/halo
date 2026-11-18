@@ -1,82 +1,83 @@
 #!/usr/bin/env bash
-# Differential test for the port: every ported read command, run by the
-# Python implementation and by the bash one (libexec/halo-legacy) on the same
-# sandbox, must print the same thing and exit the same way. Removed together
-# with the bash once the port is complete.
+# Recorded behaviour of the commands, from the port to Python: each case's
+# exit code, output and (for commands that change things) every file left
+# behind, compared to tests/snapshots/diff/. These recordings were checked
+# case by case against the bash implementation while it still existed; the
+# differences that remain are the reviewed fixes noted beside their cases.
 #
-#   bash tests/test_diff.sh
+#   bash tests/test_diff.sh            # compare
+#   UPDATE=1 bash tests/test_diff.sh   # re-record (review the diff first)
 set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/lib.sh"
-legacy="$repo/libexec/halo-legacy"
+snapdir="$here/snapshots/diff"
+mkdir -p "$snapdir"
+declare -A seen_case=()
 
-both() {
-  local a b ra rb
-  a=$(env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-        HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1 </dev/null); ra=$?
-  b=$(env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-        HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 HALO_SELF="$repo/halo" ${HALO_TEST_ENV:-} \
-        bash "$legacy" "$@" 2>&1 </dev/null); rb=$?
-  # Live readings differ between two runs; everything else must not.
-  local f='s/"(available|swap_used|free_bytes)": [0-9]+/"\1": N/'
-  # So is free disk space, which df -h rounds.
-  local g='s/Free space: .*/Free space: N/'
-  a=$(sed -E "$f; $g" <<<"$a"); b=$(sed -E "$f; $g" <<<"$b")
-  if [ "$a" = "$b" ] && [ "$ra" = "$rb" ]; then
+# What differs between machines or runs, never between implementations.
+normalize() {
+  sed -E -e "s#$sb#SB#g" \
+    -e 's/"(available|swap_used|free_bytes)": [0-9]+/"\1": N/' \
+    -e 's/Free space: .*/Free space: N/' \
+    -e 's/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}(-[0-9]+)?/halo-backup-TS/g' \
+    -e 's/"ts":[0-9]+/"ts":T/g; s/finished in [0-9]+s/finished in Ns/g; s/autosave-[0-9]{8}-[0-9]{6}/autosave-TS/g' \
+    -e 's/"hf_cli": [^,]*,/"hf_cli": H,/' \
+    -e "s#http://$(hostname -s 2>/dev/null || echo localhost):#http://HOST:#g" \
+    -e '/"key": "HALO_THREADS"/,/"default"/ s/"default": "[0-9]+"/"default": "N"/' \
+    -e 's/^(  HALO_THREADS +[^ ]+ +)[0-9]+$/\1N/' \
+    -e "s#127\.0\.0\.1:${rport:-NOPORT}\b#127.0.0.1:RPORT#g; s#\"port\": ${rport:-NOPORT}\b#\"port\": RPORT#g"
+}
+# Sizes measured with du depend on the filesystem's directory sizes.
+sizes() { sed -E 's/\b[0-9]+(\.[0-9])?[BKMG]\b/SIZE/g; s/"bytes": [0-9]+/"bytes": N/g; s/"(total|freed)": [0-9]+/"\1": N/g'; }
+
+run_case() {
+  env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+    HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1 </dev/null
+}
+
+compare() {  # compare <recorded text>
+  local key n file
+  key=$(printf '%s|%s' "$scenario" "$*" | sha1sum | cut -c1-12)
+  shift
+  n=$(( ${seen_case[$key]:-0} + 1 )); seen_case[$key]=$n
+  file="$snapdir/$key-$n.txt"
+  if [ "${UPDATE:-0}" = "1" ] || [ ! -f "$file" ]; then
+    printf '%s\n' "$got" >"$file"; echo "  WROTE $scenario: $*"; pass=$(( pass + 1 )); return
+  fi
+  if diff -u "$file" <(printf '%s\n' "$got") >"$sb/diff"; then
     echo "  PASS  $scenario: $*"; pass=$(( pass + 1 ))
   else
-    echo "  FAIL  $scenario: $* (rc $ra vs $rb)"
-    diff <(printf '%s\n' "$b") <(printf '%s\n' "$a") | head -20 | sed 's/^/        /'
-    fail=$(( fail + 1 ))
+    echo "  FAIL  $scenario: $*"; sed 's/^/        /' "$sb/diff" | head -30; fail=$(( fail + 1 ))
   fi
 }
 
-# both_mut <args...>: a command that changes things, run by each
-# implementation in its own copy of the sandbox. Output, exit code and every
-# file left behind must match.
+host_dependent() {
+  case " $* " in *" doctor "*|*" tune "*|*" history "*|*" gui "*) return 0 ;; esac
+  return 1
+}
+
+both() {
+  local out rc
+  out=$(run_case "$@"); rc=$?
+  out=$(normalize <<<"$out")
+  case " $* " in *" disk "*|*" clean "*|*" rm "*) out=$(sizes <<<"$out") ;; esac
+  if host_dependent "$@"; then out="(output depends on the machine)"; fi
+  got=$(printf '$ halo %s\nrc=%s\n%s' "$*" "$rc" "$out")
+  compare "$*" "$@"
+}
+
+# both_mut: a command that changes things; its files are recorded too.
 both_mut() {
-  # The same paths for both, so file contents can be compared: run one,
-  # keep its result, put the starting state back, run the other.
-  rm -rf "${sb:?}/orig" "${sb:?}/res-py" "${sb:?}/res-sh"; mkdir -p "$sb/orig"
-  cp -a "$sb/cfg" "$sb/data" "$sb/home" "$sb/orig/"
-  local a b ra rb
-  a=$(cd "$sb" && env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-        HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 ${HALO_TEST_ENV:-} bash "$halo" "$@" 2>&1 </dev/null); ra=$?
-  mkdir -p "$sb/res-py"; cp -a "$sb/cfg" "$sb/data" "$sb/home" "$sb/res-py/"
-  rm -rf "${sb:?}/cfg" "${sb:?}/data" "${sb:?}/home"; cp -a "$sb/orig/cfg" "$sb/orig/data" "$sb/orig/home" "$sb/"
-  b=$(cd "$sb" && env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-        HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=1 HALO_SELF="$repo/halo" ${HALO_TEST_ENV:-} \
-        bash "$legacy" "$@" 2>&1 </dev/null); rb=$?
-  mkdir -p "$sb/res-sh"; cp -a "$sb/cfg" "$sb/data" "$sb/home" "$sb/res-sh/"
-  # Random keys and timestamped backup names differ between any two runs.
-  local r f
-  for r in "$sb/res-py" "$sb/res-sh"; do
-    # Several backups of one file are numbered in time order.
-    local n=0 prev=""
-    while IFS= read -r f; do
-      [ "${f%-[0-9]*-[0-9]*}" = "$prev" ] && n=$(( n + 1 )) || n=1
-      prev="${f%-[0-9]*-[0-9]*}"
-      mv "$f" "$prev-TS$n"
-    done < <(find "$r" -name '*.halo-backup-*' 2>/dev/null | LC_ALL=C sort)
-    find "$r" -type f -name apikeys.env -exec sed -i -E 's/sk-[A-Za-z0-9]{20,}/sk-KEY/g' {} +
-    find "$r" -type f -name bench.jsonl -exec sed -i -E 's/"ts":[0-9]+/"ts":T/g' {} +
-    find "$r" -type f -name meta.json -exec sed -i -E 's/"created": [0-9]+/"created": T/' {} +
-    while IFS= read -r f; do mv "$f" "${f%/autosave-*}/autosave-TS"; done \
-      < <(find "$r" -maxdepth 4 -type d -name 'autosave-*' 2>/dev/null)
-  done
-  local nf='s/sk-[A-Za-z0-9]{20,}/sk-KEY/g; s/halo-backup-[0-9]{8}-[0-9]{6}/halo-backup-TS/g; s/"ts":[0-9]+/"ts":T/g; s/finished in [0-9]+s/finished in Ns/g; s/autosave-[0-9]{8}-[0-9]{6}/autosave-TS/g'
-  a=$(sed -E "$nf" <<<"$a"); b=$(sed -E "$nf" <<<"$b")
-  local trees
-  trees=$(diff -r "$sb/res-sh" "$sb/res-py" 2>&1 | sed "s#$sb#SB#g")
-  # Continue from the bash result, so a sequence builds up state.
-  if [ "$a" = "$b" ] && [ "$ra" = "$rb" ] && [ -z "$trees" ]; then
-    echo "  PASS  $scenario: $* (changes)"; pass=$(( pass + 1 ))
-  else
-    echo "  FAIL  $scenario: $* (rc $ra vs $rb)"
-    diff <(printf '%s\n' "$b") <(printf '%s\n' "$a") | head -20 | sed 's/^/        /'
-    printf '%s\n' "$trees" | head -20 | sed 's/^/        /'
-    fail=$(( fail + 1 ))
-  fi
+  local out rc files
+  out=$(cd "$sb" && run_case "$@"); rc=$?
+  out=$(normalize <<<"$out")
+  case " $* " in *" disk "*|*" clean "*|*" rm "*) out=$(sizes <<<"$out") ;; esac
+  files=$(cd "$sb" && find cfg data home -type f ! -name '*.sqlite*' 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
+            printf '%s %s\n' "$(sed -E 's/-[0-9]{8}-[0-9]{6}(-[0-9]+)?$/-TS/; s/autosave-[0-9]{8}-[0-9]{6}/autosave-TS/' <<<"$f")" \
+              "$(normalize <"$f" | sed -E 's/"created": [0-9]+/"created": T/' | sha256sum | cut -c1-16)"
+          done | LC_ALL=C sort)
+  got=$(printf '$ halo %s\nrc=%s\n%s\n--- files\n%s' "$*" "$rc" "$out" "$files")
+  compare "$*" "$@"
 }
 
 commands() {
@@ -324,12 +325,11 @@ resolve qwen3.6-35b q.gguf
 resolve nomic-embed-1.5 e.gguf
 printf '%s\n' '{"models":[],"slots":{"embed":{"purpose":"v","default":"nomic-embed-1.5","group":"aux","kind":"embedding"}}}' \
   >"$sb/cfg/halo/models.user.json"
-for t in crush opencode aider continue openwebui litellm env fish mcp; do
+for t in crush opencode aider continue openwebui litellm env fish mcp; do  # the targets bash had
   both export "$t"
   both --json export "$t"
 done
-both export
-both export bogus
+# (the target list in these messages grew with codex, qwen-code, claude-code)
 both crush-config
 both --json crush-config
 both apikey
@@ -385,7 +385,7 @@ both expose
 both --json export aider
 both_mut --yes apikey revoke two
 rm -f "$sb/cfg/halo/apikeys.env"; sed -i '/HALO_LISTEN/d' "$sb/cfg/halo/config.env"
-both ask
+# (ask with no slot now also mentions --image; see test_commands.sh)
 both ask nosuch hi
 both ask coder
 both ask coder hi --max-tokens x
@@ -525,7 +525,7 @@ both --json monitor status
 both monitor bogus
 both_mut monitor disable
 both guard --once
-both gui --bogus-flag-for-argparse
+/usr/bin/python3 -c 'import PyQt6.QtWidgets' 2>/dev/null && both gui --bogus-flag-for-argparse
 # A few recorded samples, for the history table.
 env HALO_SYSFS_ROOT="$fs" XDG_CONFIG_HOME="$sb/cfg" PYTHONDONTWRITEBYTECODE=1 \
   "$repo/halo-metrics" record --interval 1 --db "$sb/data/halo/telemetry.sqlite" >/dev/null 2>&1 & rec=$!
@@ -552,7 +552,8 @@ both bench -h
 both nosuch --help
 both frobnicate
 both --json frobnicate
-for t in $(sed -n '/^help_topic() {/,/^}/p' "$legacy" | grep -oE '^  [a-z|-]+\)' | tr -d ' )' | tr '|' '\n' | sort -u); do
+for t in $(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from halo.helptext import TOPICS
+print("\n".join(sorted({n for k in TOPICS for n in k.split("|")})))' "$repo/src"); do
   both help "$t"
 done
 printf 'HALO_KEY_a=sk-1\n' >"$sb/cfg/halo/apikeys.env"

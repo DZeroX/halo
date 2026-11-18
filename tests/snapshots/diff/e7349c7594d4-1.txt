@@ -1,0 +1,58 @@
+$ halo --json models list
+rc=0
+{
+  "slots": [
+    {
+      "slot": "coder",
+      "purpose": "where real coding work goes; thinks first",
+      "group": "heavy",
+      "profile": "coding",
+      "kind": "chat",
+      "selected": "qwen3.6-35b",
+      "empty": false,
+      "quant": "UD-Q5_K_XL",
+      "bytes": 1,
+      "status": "downloaded",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "speed_ts": 79,
+      "swap_key": "qwen3.6-35b",
+      "owner": "coder",
+      "server_missing": null
+    },
+    {
+      "slot": "fast",
+      "purpose": "low-latency edits, tool loops, agent turns; answers without thinking",
+      "group": "fast",
+      "profile": "instruct",
+      "kind": "chat",
+      "selected": "qwen3.6-35b",
+      "empty": false,
+      "quant": "UD-Q5_K_XL",
+      "bytes": 1,
+      "status": "downloaded",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "speed_ts": 79,
+      "swap_key": "qwen3.6-35b",
+      "owner": "coder",
+      "server_missing": null
+    },
+    {
+      "slot": "reason",
+      "purpose": "harder problems; thinks at length",
+      "group": "heavy",
+      "profile": "thinking",
+      "kind": "chat",
+      "selected": "qwen3.6-35b",
+      "empty": false,
+      "quant": "UD-Q5_K_XL",
+      "bytes": 1,
+      "status": "downloaded",
+      "path": "SB/data/halo/models/coder/q.gguf",
+      "speed_ts": 79,
+      "swap_key": "qwen3.6-35b",
+      "owner": "coder",
+      "server_missing": null
+    }
+  ],
+  "resolved": true
+}

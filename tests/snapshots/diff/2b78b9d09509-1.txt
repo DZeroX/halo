@@ -1,0 +1,3 @@
+$ halo gui --bogus-flag-for-argparse
+rc=2
+(output depends on the machine)

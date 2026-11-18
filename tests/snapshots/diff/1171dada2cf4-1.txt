@@ -1,0 +1,23 @@
+$ halo export litellm
+rc=0
+model_list:
+  - model_name: coder
+    litellm_params:
+      model: openai/coder
+      api_base: http://127.0.0.1:1/v1
+      api_key: local
+  - model_name: fast
+    litellm_params:
+      model: openai/fast
+      api_base: http://127.0.0.1:1/v1
+      api_key: local
+  - model_name: reason
+    litellm_params:
+      model: openai/reason
+      api_base: http://127.0.0.1:1/v1
+      api_key: local
+  - model_name: embed
+    litellm_params:
+      model: openai/embed
+      api_base: http://127.0.0.1:1/v1
+      api_key: local

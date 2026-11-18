@@ -1,0 +1,88 @@
+$ halo help
+rc=0
+halo 2.0 - local LLM stack for AMD Strix Halo on CachyOS
+
+  Setup  (nothing outside $HOME is ever written)
+    setup                Build llama.cpp, install the user service
+    setup --with-hf      Same, plus the Hugging Face CLI in a private venv
+    setup --whisper-only Build whisper.cpp for speech-to-text slots
+    setup --sd-only      Build stable-diffusion.cpp for image slots
+    doctor               Read-only report on this machine
+    tune                 Print optional system tuning; applies nothing
+    update               Rebuild llama.cpp and refresh llama-swap
+    config               Guided setup of context, TTL and budget
+    config --show        Print every effective setting
+    config --set K=V     Change settings without prompts (--unset K resets)
+    gui                  The desktop app, with a system tray icon
+
+  Models
+    models list          Each slot: model, resolved quant, size, speed
+    models options       Every candidate per slot, with scores
+    models select [slot] Interactively choose a model for a slot
+    models select <slot> <id>   Choose without prompts
+    models refresh       Ask the Hub which quant fits, per selected model
+    models discover [q]  Search the Hub for newer GGUF repos
+    models info <repo>   What the Hub knows; 'models readme' for the card
+    models search <name> Search by name, with details, then add to a slot
+    models upgrades [q]  What still fits, and newer repos in your families
+    models add <slot> <repo>   Add any Hugging Face GGUF repo
+    models forget <id>   Remove a model you added
+    models pull <slot>   Download a slot's model, or 'all'
+    models rm <slot>     Delete a slot's weights
+    models disk          Show disk used per slot, plus free space
+    models clean         Delete leftover weights (--dry-run to preview)
+
+  Running
+    start                Start the router (models load on first request)
+    stop                 Stop it, freeing all memory
+    restart              Regenerate config and unit, then restart
+    status               Service state, slots, loaded models, memory
+    load <slot>          Load a slot's model now; 'unload [slot|all]' frees it
+    logs [n]             Follow the service log
+    enable               Start at login (prints the lingering command)
+    disable              Do not start at login
+    bench [slot]         Measure tokens/sec
+    bench-ctx [slot]     Compare speed at 32K/64K/128K/256K context
+    bench history        Every recorded benchmark
+
+  Using it
+    ask <slot> [prompt]  Ask a local model; the prompt can come on stdin
+    export <client>      Config for crush, opencode, aider, continue, openwebui,
+                         litellm, codex, qwen-code, claude-code, env, fish or
+                         mcp; --write puts it in place
+    completions <shell>  Tab completion for fish, bash or zsh
+    crush-config         The Crush part of 'export crush', printed
+    mcp                  MCP server for Claude Code and other MCP clients
+    expose [local|lan|tailscale]   Who can reach the router
+    apikey new [name]    API keys, required beyond this machine
+
+  Tuning
+    plan                 Do the selected models fit in GPU memory together?
+    models quants <slot> Every quant with size, fit and decode speed
+    models spec <slot> M Speculative decoding: auto, mtp, ngram-mod, draft:<id>
+    models flags <id>    Per-model llama-server flags (context, KV cache type)
+    slots add <name>     Your own slots: embedding, rerank, speech, image
+    profile save <name>  Snapshots of your setup; 'profile load' switches
+    update --check       Updates available? 'update --rollback' undoes one
+
+  Monitoring
+    telemetry            GPU, power, temperatures, GTT, battery (--watch S)
+    top                  Live screen: telemetry, loaded models, requests
+    monitor enable       Record telemetry in the background, run the guard
+    history              What the monitor recorded
+    guard                Unload on sustained heat or low battery
+
+  Detailed help
+    halo help <command>              e.g. halo help bench-ctx, halo help uninstall
+    halo help json                   --json, --yes and exit codes for scripts
+    halo help models <subcommand>    e.g. halo help models clean
+    halo <command> --help            same thing
+
+  Endpoint
+    http://127.0.0.5:1/v1   (OpenAI-compatible, API key required: halo apikey)
+    Model names are the slot names: coder fast reason
+
+  Removal
+    bash /home/dzerox/Development/halo/uninstall.sh
+                         Remove everything halo created (asks first;
+                         add --dry-run to preview, --keep-models to keep weights)

@@ -1,0 +1,12 @@
+$ halo models upgrades
+rc=0
+==> Checking for newer releases and what fits 67 GiB
+
+  Your slots
+  [ ok ] coder (w7): fits at Q8_0 8.5G
+  [ ok ] fast (w70): fits at Q4_K_M 40.0G
+  [warn] reason (gone): could not reach the Hub
+
+  Newer repos in families you already use
+  Searching 1 model families (pass terms to widen).
+  [ ok ] nothing new found

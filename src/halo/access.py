@@ -195,16 +195,19 @@ def cmd_ask(h: Halo, args: list[str]) -> None:
     o = h.out
     h.require_catalog()
     slot, system, mx = "", "", "2048"
+    images: list[str] = []
     words: list[str] = []
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ("--system", "--max-tokens"):
+        if a in ("--system", "--max-tokens", "--image"):
             if i + 1 >= len(args):
                 raise o.usage("%s needs a value" % a)
             i += 1
             if a == "--system":
                 system = args[i]
+            elif a == "--image":
+                images.append(args[i])
             else:
                 mx = args[i]
         elif not slot:
@@ -213,7 +216,7 @@ def cmd_ask(h: Halo, args: list[str]) -> None:
             words.append(a)
         i += 1
     if not slot:
-        raise o.usage("usage: halo ask <slot> [prompt] [--system TEXT] [--max-tokens N]")
+        raise o.usage("usage: halo ask <slot> [prompt] [--system TEXT] [--max-tokens N] [--image FILE]")
     S.require_slot(h, slot)
     if not re.fullmatch(r"[1-9][0-9]*", mx):
         raise o.usage("--max-tokens takes a number")
@@ -224,7 +227,21 @@ def cmd_ask(h: Halo, args: list[str]) -> None:
         raise o.usage("no prompt given")
     if not router.get(h, "/running"):
         raise o.die("the router is not running. Start it with: halo start")
-    messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+    user: object = prompt
+    if images:
+        # Needs a model with its vision projector loaded (HALO_VISION=1).
+        import mimetypes
+        parts: list[dict] = [{"type": "text", "text": prompt}]
+        for img in images:
+            try:
+                with open(img, "rb") as fh:
+                    data = base64.b64encode(fh.read()).decode()
+            except OSError as e:
+                raise o.die("cannot read %s: %s" % (img, e.strerror)) from None
+            mime = mimetypes.guess_type(img)[0] or "image/png"
+            parts.append({"type": "image_url", "image_url": {"url": "data:%s;base64,%s" % (mime, data)}})
+        user = parts
+    messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user}]
     body = jsonfmt.pretty({"model": slot, "max_tokens": int(mx), "stream": False, "messages": messages}).encode()
     host, port = router.router_host(h), int(h.var("HALO_PORT"))
     headers = dict(router.auth_headers(h))

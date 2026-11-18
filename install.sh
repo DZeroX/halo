@@ -46,7 +46,7 @@ EOF
 esac
 
 here="$(cd "$(dirname "$0")" && pwd)"
-for f in halo libexec/halo-legacy src/halo/cli.py halo-resolve halo-metrics halo-mcp models.json upstream.lock.json uninstall.sh; do
+for f in halo src/halo/cli.py halo-resolve halo-metrics halo-mcp models.json upstream.lock.json uninstall.sh; do
   [ -f "$here/$f" ] || { echo "error: missing $f beside install.sh" >&2; exit 1; }
 done
 # Where halo, the uninstaller and halo's own paths all look.
@@ -57,7 +57,8 @@ install -m 0755 "$here/halo"         "$dest/halo"
 install -m 0755 "$here/halo-resolve" "$dest/halo-resolve"
 install -m 0755 "$here/halo-metrics" "$dest/halo-metrics"
 install -m 0755 "$here/halo-mcp"     "$dest/halo-mcp"
-install -D -m 0755 "$here/libexec/halo-legacy" "$dest/libexec/halo-legacy"
+# The bash implementation halo was ported from; gone since 3.0.
+rm -rf "$dest/libexec"
 # The Python package. Replace it whole, so modules removed upstream do not linger.
 rm -rf "$dest/src"
 (cd "$here" && find src -type d -name __pycache__ -prune -o -type f -name '*.py' -print) |
@@ -113,6 +114,13 @@ if [ -d "$here/tests" ]; then
 fi
 ln -sf "$dest/halo" "$HOME/.local/bin/halo"
 echo "Installed to $HOME/.local/bin/halo"
+# Tab completion for fish users (bash and zsh: see 'halo help completions').
+# A completion file you wrote yourself is left alone.
+fish_completion="${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/halo.fish"
+if command -v fish >/dev/null 2>&1 && { [ ! -e "$fish_completion" ] || head -n1 "$fish_completion" | grep -q '^# halo completions'; }; then
+  mkdir -p "$(dirname "$fish_completion")"
+  "$dest/halo" completions fish >"$fish_completion" 2>/dev/null && echo "Fish completion: $fish_completion"
+fi
 [ -z "$catalog_msg" ] || echo "$catalog_msg"
 case ":$PATH:" in
   *":$HOME/.local/bin:"*) ;;

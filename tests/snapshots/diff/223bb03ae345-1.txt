@@ -1,0 +1,8 @@
+$ halo --json expose
+rc=0
+{
+  "listen": "127.0.0.1",
+  "port": 1,
+  "local_only": true,
+  "keys": 0
+}

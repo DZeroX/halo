@@ -1,0 +1,3 @@
+$ halo bench history
+rc=0
+(output depends on the machine)

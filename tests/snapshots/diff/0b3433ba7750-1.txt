@@ -1,0 +1,26 @@
+$ halo help apikey
+rc=0
+halo apikey [list] | new [name] | show <name> | revoke <name>
+halo expose [local|lan|tailscale]
+
+The router listens on 127.0.0.1 by default. 'expose lan' serves every network
+interface, 'expose tailscale' only the Tailscale address. Either needs an API
+key first: llama-swap starts processes on request, so anything that can reach
+it can make this machine load models.
+
+Keys are stored in ~/.config/halo/apikeys.env (mode 600) and reach llama-swap
+as environment variables, so the router config never contains them. Clients
+send 'Authorization: Bearer <key>'. halo's own requests, the GUI, the guard and
+'halo export' use the first key automatically. Key and access changes restart
+a running router so they apply at once.
+
+Examples
+  halo apikey new phone
+  halo expose lan
+  halo export env             # client settings including the key
+  halo apikey revoke phone
+  halo expose local
+
+Notes
+  Firewall rules are printed, never applied. Tailscale must be installed and
+  up ('sudo tailscale up'); halo never runs it.

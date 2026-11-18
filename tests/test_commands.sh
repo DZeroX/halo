@@ -283,7 +283,8 @@ echo "Help and version"
 snap version version
 snap help help
 # Every topic name and alias that help_topic answers to.
-topics=$(sed -n '/^help_topic() {/,/^}/p' "$repo/libexec/halo-legacy" | grep -oE '^  [a-z|-]+\)' | tr -d ' )' | tr '|' '\n' | sort -u)
+topics=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from halo.helptext import TOPICS
+print("\n".join(sorted({n for k in TOPICS for n in k.split("|")} | {"readme", "models-readme"})))' "$repo/src")
 for t in $topics; do snap "help-$t" help "$t"; done
 snap help-unknown help nosuchtopic
 for c in setup models bench export profile logs; do snap "help-flag-$c" "$c" --help; done
@@ -362,6 +363,45 @@ check "HALO_MEMORY_MAX sets the unit's MemoryHigh" grep -qx 'MemoryHigh=99G' "$s
 h --json config --set HALO_MEASURED_PP=500 >/dev/null
 expect "HALO_MEASURED_PP is stored" "$(h --json config --show | jq -r '.settings[] | select(.key == "HALO_MEASURED_PP") | .value')" "500"
 HALO_TEST_ENV="HALO_SEARCH_DETAIL=1" snap search-detail-1 models search widget
+
+echo "New in 3.0"
+ready
+for sh in fish bash zsh; do snap "completions-$sh" completions "$sh"; done
+snap completions-bad completions tcsh
+snap complete-top _complete words ""
+snap complete-models _complete words models ""
+snap complete-pull _complete words models pull ""
+snap complete-export _complete words export ""
+command -v fish >/dev/null && { h completions fish >"$sb/c.fish"; check "the fish script parses" fish -n "$sb/c.fish"; }
+h completions bash >"$sb/c.bash"; check "the bash script parses" bash -n "$sb/c.bash"
+for t in codex qwen-code claude-code; do snap "export-$t" export "$t"; done
+mkdir -p "$sb/home/.qwen"
+echo '{"theme":"dark","modelProviders":{"openai":[{"id":"other","baseUrl":"http://x/v1","envKey":"X"}]},"model":{"name":"other"}}' \
+  >"$sb/home/.qwen/settings.json"
+h --yes export qwen-code --write >/dev/null
+q="$sb/home/.qwen/settings.json"
+check "qwen-code keeps your other settings" jq -e '.theme == "dark"' "$q"
+check "and your other providers" jq -e '.modelProviders.openai | map(.id) | index("other") != null' "$q"
+check "adds halo's slots" jq -e '.modelProviders.openai | map(.id) | index("coder") != null' "$q"
+check "and keeps your default model" jq -e '.model.name == "other"' "$q"
+h --yes export qwen-code --write >/dev/null
+expect "writing again does not duplicate halo's entries" "$(jq '[.modelProviders.openai[] | select(.envKey == "HALO_API_KEY")] | length' "$q")" "3"
+h _regen
+check "vision is off by default" bash -c "! grep -q -- --mmproj '$sb/cfg/halo/llama-swap.yaml'"
+: >"$sb/data/halo/models/coder/mmproj-F16.gguf"
+jq '."qwen3.6-35b".files += ["mmproj-F16.gguf"]' "$sb/cfg/halo/resolved.json" >"$sb/r" && mv "$sb/r" "$sb/cfg/halo/resolved.json"
+HALO_TEST_ENV="HALO_VISION=1" h _regen
+check "HALO_VISION=1 adds the projector" grep -q -- "--mmproj '$sb/data/halo/models/coder/mmproj-F16.gguf'" "$sb/cfg/halo/llama-swap.yaml"
+rm "$sb/data/halo/models/coder/mmproj-F16.gguf"
+HALO_TEST_ENV="HALO_VISION=1" h _regen
+check "but only once it is downloaded" bash -c "! grep -q -- --mmproj '$sb/cfg/halo/llama-swap.yaml'"
+printf '[{"model":"qwen3.6-35b","state":"ready"}]' >"$state/running.json"
+printf 'PNGDATA' >"$sb/pic.png"
+reset_calls
+h ask coder "what is this" --image "$sb/pic.png" >/dev/null
+check "ask --image sends the image" grep -q '"url": "data:image/png;base64,UE5HREFUQQ=="' "$state/requests.log"
+check "with the prompt as text" grep -q '"text": "what is this"' "$state/requests.log"
+snap ask-image-missing ask coder hi --image "$sb/nope.png"
 
 echo "Machine-dependent commands (shape only)"
 ready

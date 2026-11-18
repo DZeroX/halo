@@ -1,0 +1,22 @@
+$ halo _complete words models 
+rc=0
+--- stdout
+list
+options
+select
+search
+add
+forget
+refresh
+discover
+upgrades
+pull
+rm
+disk
+clean
+info
+readme
+quants
+spec
+flags
+--- stderr

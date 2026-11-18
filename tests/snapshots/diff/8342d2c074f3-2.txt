@@ -1,0 +1,5 @@
+$ halo apikey
+rc=0
+  one
+  two
+  Every request must send one: Authorization: Bearer <key>

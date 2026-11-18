@@ -1,0 +1,6 @@
+$ halo completions tcsh
+rc=2
+--- stdout
+
+--- stderr
+error: usage: halo completions fish|bash|zsh

@@ -1,0 +1,31 @@
+$ halo --json models upgrades
+rc=0
+{
+  "budget_gib": 67,
+  "slots": [
+    {
+      "slot": "coder",
+      "model": "qwen3.6-35b",
+      "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+      "error": "could not reach the Hub"
+    },
+    {
+      "slot": "fast",
+      "model": "qwen3.6-35b",
+      "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+      "error": "could not reach the Hub"
+    },
+    {
+      "slot": "reason",
+      "model": "qwen3.6-35b",
+      "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF",
+      "error": "could not reach the Hub"
+    }
+  ],
+  "terms": [
+    "Qwen3.6-35B",
+    "Qwen3.6-35B",
+    "Qwen3.6-35B"
+  ],
+  "newer": []
+}

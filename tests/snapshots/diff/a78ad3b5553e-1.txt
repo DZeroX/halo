@@ -1,0 +1,17 @@
+$ halo --json models refresh
+rc=0
+{"ev":"say","msg":"Resolving quantizations from the Hugging Face API (budget 67 GiB each)"}
+{"ev":"ok","msg":"coder: UD-Q5_K_XL  5.5G  (best fit, 3 quants available)"}
+{"ev":"ok","msg":"fast: Q4_K_M  40.0G  (best fit, 1 quants available)"}
+{"ev":"warn","msg":"  acme/Widget-70B-GGUF offers no separate MTP head; serving without MTP"}
+{"ev":"bad","msg":"reason (acme/Nope-GGUF): repository not found"}
+{"ev":"ok","msg":"draft w7: Q8_0  8.5G"}
+{"ev":"done","rc":0}
+--- files
+cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/llama-swap.yaml 6ef6b4a6563af565
+cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.user.json 37a3e916dadf57fa
+cfg/halo/resolved.json 220cb19ec84db68e
+cfg/halo/slots.conf a33d87da731c786d
+data/halo/models/coder/q.gguf e3b0c44298fc1c14

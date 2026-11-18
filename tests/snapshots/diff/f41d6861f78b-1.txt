@@ -1,0 +1,23 @@
+$ halo help monitor
+rc=0
+halo monitor [enable|disable|status]
+halo history [--since SECONDS] [--points N]
+halo guard [--once]
+
+'monitor enable' installs and starts a second user unit, halo-monitor.service,
+that records telemetry and router request totals every 5 s to
+~/.local/share/halo/telemetry.sqlite (full detail for a day, one row a minute
+for 30 days) and runs the guard. 'history' reads it back.
+
+The guard unloads models through the router, and tells you with a desktop
+notification, when:
+  HALO_GUARD_TEMP_C         the GPU stays above this for HALO_GUARD_SUSTAIN_S
+  HALO_GUARD_ON_BATTERY     on battery at or below HALO_GUARD_BATTERY_PCT:
+                            none, unload-heavy, or unload-all
+It never changes power profiles or anything system-wide.
+
+Examples
+  halo config --set HALO_GUARD_TEMP_C=92
+  halo monitor enable
+  halo history --since 86400
+  halo guard --once              # check right now

@@ -1,0 +1,40 @@
+$ halo _complete words 
+rc=0
+--- stdout
+version
+state
+models
+plan
+slots
+start
+stop
+restart
+enable
+disable
+status
+logs
+load
+unload
+setup
+update
+doctor
+tune
+config
+apikey
+expose
+ask
+export
+crush-config
+mcp
+bench
+bench-ctx
+profile
+telemetry
+top
+monitor
+history
+guard
+gui
+completions
+help
+--- stderr

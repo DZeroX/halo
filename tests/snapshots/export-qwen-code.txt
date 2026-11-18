@@ -1,0 +1,63 @@
+$ halo export qwen-code
+rc=0
+--- stdout
+{
+  "env": {
+    "HALO_API_KEY": "local"
+  },
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "coder",
+        "name": "halo coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)",
+        "envKey": "HALO_API_KEY",
+        "baseUrl": "http://127.0.0.1:PORT/v1",
+        "generationConfig": {
+          "contextWindowSize": 131072
+        },
+        "capabilities": {
+          "reasoning": {
+            "profile": "qwen-chat-template"
+          }
+        }
+      },
+      {
+        "id": "fast",
+        "name": "halo fast: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)",
+        "envKey": "HALO_API_KEY",
+        "baseUrl": "http://127.0.0.1:PORT/v1",
+        "generationConfig": {
+          "contextWindowSize": 65536
+        },
+        "capabilities": {
+          "reasoning": {
+            "profile": "qwen-chat-template"
+          }
+        }
+      },
+      {
+        "id": "reason",
+        "name": "halo reason: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)",
+        "envKey": "HALO_API_KEY",
+        "baseUrl": "http://127.0.0.1:PORT/v1",
+        "generationConfig": {
+          "contextWindowSize": 131072
+        },
+        "capabilities": {
+          "reasoning": {
+            "profile": "qwen-chat-template"
+          }
+        }
+      }
+    ]
+  },
+  "security": {
+    "auth": {
+      "selectedType": "openai"
+    }
+  },
+  "model": {
+    "name": "coder"
+  }
+}
+--- stderr
