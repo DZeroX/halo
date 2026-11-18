@@ -54,7 +54,7 @@ def case_labels(body, indent):
 
 
 def surface():
-    halo = read("halo")
+    halo = read("libexec/halo-legacy")
     items = {}
     dispatch = halo[halo.index("# Dispatch"):]
     for c in case_labels(dispatch, 2):

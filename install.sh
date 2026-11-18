@@ -46,7 +46,7 @@ EOF
 esac
 
 here="$(cd "$(dirname "$0")" && pwd)"
-for f in halo halo-resolve halo-metrics halo-mcp models.json uninstall.sh; do
+for f in halo libexec/halo-legacy src/halo/cli.py halo-resolve halo-metrics halo-mcp models.json uninstall.sh; do
   [ -f "$here/$f" ] || { echo "error: missing $f beside install.sh" >&2; exit 1; }
 done
 # Where halo, the uninstaller and halo's own paths all look.
@@ -57,6 +57,13 @@ install -m 0755 "$here/halo"         "$dest/halo"
 install -m 0755 "$here/halo-resolve" "$dest/halo-resolve"
 install -m 0755 "$here/halo-metrics" "$dest/halo-metrics"
 install -m 0755 "$here/halo-mcp"     "$dest/halo-mcp"
+install -D -m 0755 "$here/libexec/halo-legacy" "$dest/libexec/halo-legacy"
+# The Python package. Replace it whole, so modules removed upstream do not linger.
+rm -rf "$dest/src"
+(cd "$here" && find src -type d -name __pycache__ -prune -o -type f -name '*.py' -print) |
+  while IFS= read -r f; do
+    install -D -m 0644 "$here/$f" "$dest/$f"
+  done
 # The desktop app. Replace it whole, so files removed upstream do not linger.
 if [ -d "$here/gui/halo_gui" ]; then
   rm -rf "$dest/gui"

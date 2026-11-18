@@ -209,7 +209,8 @@ esac
 # slot refresh reaches first; conflicting pins are reported. A stub resolver
 # echoes the pin it was given, so no network is involved.
 mkdir -p "$sb/bin"
-cp "$halo" "$sb/bin/halo"
+# A copy of the program with the stub resolver beside it, where halo looks.
+cp -r "$repo/halo" "$repo/src" "$repo/libexec" "$repo/models.json" "$sb/bin/"
 cat >"$sb/bin/halo-resolve" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = resolve ] || exit 2

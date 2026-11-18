@@ -283,7 +283,7 @@ echo "Help and version"
 snap version version
 snap help help
 # Every topic name and alias that help_topic answers to.
-topics=$(sed -n '/^help_topic() {/,/^}/p' "$halo" | grep -oE '^  [a-z|-]+\)' | tr -d ' )' | tr '|' '\n' | sort -u)
+topics=$(sed -n '/^help_topic() {/,/^}/p' "$repo/libexec/halo-legacy" | grep -oE '^  [a-z|-]+\)' | tr -d ' )' | tr '|' '\n' | sort -u)
 for t in $topics; do snap "help-$t" help "$t"; done
 snap help-unknown help nosuchtopic
 for c in setup models bench export profile logs; do snap "help-flag-$c" "$c" --help; done

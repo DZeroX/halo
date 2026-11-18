@@ -207,7 +207,9 @@ try:
         t("page %s" % pid, len(errors) == before, errors[before:])
 
     print("Parity with the CLI")
-    script = open(os.path.join(REPO, "halo")).read()
+    # The dispatcher of the commands still in bash; ported ones keep their
+    # case labels there until the bash is removed.
+    script = open(os.path.join(REPO, "libexec", "halo-legacy")).read()
     dispatch = script[script.rindex('case "${1:-help}" in'):]
     top = set(re.findall(r"^  ([a-z_][a-z0-9-]*)(?:\|[^)]*)?\)", dispatch, re.M))
     cm = script[script.index("cmd_models() {"):]
