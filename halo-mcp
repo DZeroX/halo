@@ -46,6 +46,9 @@ _procs = {}
 _procs_lock = threading.Lock()
 _call = threading.local()
 _out_lock = threading.Lock()
+# Tools that change things run one at a time, as they did before requests
+# ran concurrently: each takes halo's lock, and a second would be refused.
+_mut_lock = threading.Lock()
 
 
 def send(obj):
@@ -292,7 +295,11 @@ def call_tool(name, args):
         if args is not None and not isinstance(args, dict):
             return {"content": [{"type": "text", "text": "arguments must be an object"}], "isError": True}
         try:
-            ok, result = fn(args or {})
+            if mut:
+                with _mut_lock:
+                    ok, result = fn(args or {})
+            else:
+                ok, result = fn(args or {})
         except ToolError as exc:
             ok, result = False, str(exc)
         except Exception as exc:  # a bug in a tool is that tool's error, not "unknown tool"

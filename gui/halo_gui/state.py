@@ -32,6 +32,7 @@ class StateStore(QObject):
         self.options = None
         self.config = None
         self._pending = {}
+        self._gen = {}
         self._debounce = QTimer(self, singleShot=True, interval=400)
         self._debounce.timeout.connect(self.refresh_all)
         self._timer = QTimer(self, interval=5000)
@@ -72,8 +73,13 @@ class StateStore(QObject):
         if started and time.monotonic() - started < STALE_S:
             return
         self._pending[key] = time.monotonic()
+        # Results land in order: a read that was given up on and answers
+        # late must not overwrite a newer one.
+        self._gen[key] = gen = self._gen.get(key, 0) + 1
 
         def ok(doc):
+            if gen != self._gen.get(key):
+                return
             self._pending[key] = None
             setattr(self, attr, doc)
             signal.emit(doc)

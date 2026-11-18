@@ -561,6 +561,15 @@ out=$( { printf '%s\n' '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{
 expect "a cancelled call gets no answer" "$(jq -r '.id' <<<"$out" | tr '\n' ',')" "8,"
 check "and stops at once" bash -c "[ \$(( \$(date +%s) - $start )) -lt 3 ]"
 kill "$spid"; wait "$spid" 2>/dev/null
+# Changes run one at a time, as before: three back-to-back select_model calls
+# all succeed instead of colliding on halo's lock.
+out=$(printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"select_model","arguments":{"slot":"coder","model":"qwen3-coder-next"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"select_model","arguments":{"slot":"fast","model":"none-fast"}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"select_model","arguments":{"slot":"reason","model":"none"}}}' \
+  | mcp --allow-mutations)
+expect "parallel changes all succeed" "$(jq -s '[.[] | .result.isError] | unique | tostring' <<<"$out")" '"[false]"'
+check "and all land" bash -c "grep -q 'SLOT_coder=\"qwen3-coder-next\"' '$sb/cfg/halo/slots.conf' && grep -q 'SLOT_fast=\"none-fast\"' '$sb/cfg/halo/slots.conf' && grep -q 'SLOT_reason=\"none\"' '$sb/cfg/halo/slots.conf'"
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask_slot","arguments":{"slot":"coder","prompt":"x","max_tokens":"lots"}}}' | mcp)
 expect "a bad argument is a tool error" "$(jq -r .result.isError <<<"$out")" "true"
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"unload","arguments":{"slot":"--yes"}}}' | mcp --allow-mutations)
@@ -886,6 +895,12 @@ out=$(upd update --json); rc=$?
 expect "a missing build output fails the update" "$rc" "1"
 expect "and the stream still ends" "$(tail -n1 <<<"$out")" '{"ev":"done","rc":1}'
 check "with no traceback" bash -c "! grep -q Traceback '$sb/stderr'"
+
+echo "profile import checks the catalog's shape"
+mkdir -p "$sb/pi/odd" && echo '{"models":[{"id":"ok","files":".."}]}' >"$sb/pi/odd/models.user.json"
+tar -czf "$sb/odd.tgz" -C "$sb/pi" odd
+run --yes profile import "$sb/odd.tgz" >/dev/null; rc=$?
+expect "files that are not a list are refused" "$rc" "1"
 
 echo "update checks a new build before it replaces anything"
 # The router config uses llama-server (weights staged), and the new build's

@@ -42,6 +42,26 @@ def _safe(v) -> bool:
     return isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9 ._:,=/+-]*", v) is not None and ".." not in v
 
 
+def _values(v):
+    """What jq's all(...) iterates: an array's items or an object's values;
+    anything else is an error, which rejects the file."""
+    if isinstance(v, list):
+        return v
+    if isinstance(v, dict):
+        return list(v.values())
+    raise TypeError
+
+
+def _entries(v):
+    """jq's to_entries: an object's pairs; an array gives index keys, which
+    then fail the key checks; anything else is an error."""
+    if isinstance(v, dict):
+        return list(v.items())
+    if isinstance(v, list):
+        return [(i, x) for i, x in enumerate(v)]
+    raise TypeError
+
+
 def user_catalog_ok(path: str) -> bool:
     """Model ids, slot names and defaults are plain names, and every value
     that can reach a command line passes the checks halo applies when you
@@ -54,28 +74,31 @@ def user_catalog_ok(path: str) -> bool:
 
         def orv(v, default):
             return v if v is not None and v is not False else default
-        for m in orv(d.get("models"), []):
+
+        def key_ok(k):
+            return isinstance(k, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,15}", k) is not None
+        for m in _values(orv(d.get("models"), [])):
             if not _id(m.get("id")):
                 return False
-            if not all(_safe(f) and not f.startswith("/") for f in orv(m.get("files"), [])):
+            if not all(_safe(f) and not f.startswith("/") for f in _values(orv(m.get("files"), []))):
                 return False
             if not _safe(orv(m.get("args"), "")):
                 return False
-            for k, v in orv(m.get("parts"), {}).items():
-                if not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", k):
+            for k, v in _entries(orv(m.get("parts"), {})):
+                if not key_ok(k):
                     return False
                 if not _safe(orv(v.get("repo"), "")):
                     return False
                 f = orv(v.get("file"), "")
                 if not (_safe(f) and not f.startswith("/")):
                     return False
-        for k, v in orv(d.get("slots"), {}).items():
-            if not re.fullmatch(r"[a-z][a-z0-9_]{0,15}", k) or not _id(orv(v.get("default"), "none")):
+        for k, v in _entries(orv(d.get("slots"), {})):
+            if not key_ok(k) or not _id(orv(v.get("default"), "none")):
                 return False
-        for k, v in orv(d.get("overrides"), {}).items():
+        for k, v in _entries(orv(d.get("overrides"), {})):
             if not _id(k):
                 return False
-            if not all(_safe(x if isinstance(x, str) else jsonfmt.compact(x)) for x in v.values()):
+            if not all(_safe(x if isinstance(x, str) else jsonfmt.compact(x)) for _k, x in _entries(v)):
                 return False
         return True
     except (OSError, ValueError, AttributeError, TypeError):
