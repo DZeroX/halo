@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared helpers for halo's shell tests. Source it; do not run it.
 #
 # Every helper works inside a throwaway sandbox ($sb) and runs halo under
@@ -13,7 +14,7 @@ pass=0 fail=0
 
 # stage <slots.conf body> <file>...   (files relative to the models dir)
 stage() {
-  rm -rf "$sb/cfg" "$sb/data" "$sb/home"
+  rm -rf "${sb:?}/cfg" "${sb:?}/data" "${sb:?}/home"
   mkdir -p "$sb/cfg/halo" "$sb/data/halo/models" "$sb/home"
   cp "$repo/models.json" "$sb/cfg/halo/models.json"
   printf '%s\n' "$1" >"$sb/cfg/halo/slots.conf"

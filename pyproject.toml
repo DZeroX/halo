@@ -1,0 +1,37 @@
+[project]
+name = "halo"
+description = "One command, and a desktop app, to run a local LLM stack on an AMD Strix Halo machine"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "DZeroX", email = "dzerox@gmail.com" }]
+# Runtime is the standard library only (plus PyQt6 from the distro for the
+# GUI). Nothing here is installed with pip; install.sh copies the files.
+dependencies = []
+dynamic = ["version"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-include = ["halo-resolve", "halo-metrics", "halo-mcp"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "W", "B", "I", "UP", "RUF"]
+ignore = [
+  "UP031",   # %-formatting is fine, and used for aligned tables
+  "E701", "E702",  # one-line `if x: return` / `a; b` in compact helpers
+  "E731", "E741",
+  "RUF001", "RUF002", "RUF003",  # typographic characters in user-facing text are intended
+  "RUF005", "RUF012",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests load the scripts under test after adjusting sys.path.
+"tests/*" = ["E402", "RUF015"]
+# Pre-package scripts; the package code (src/) is held to B904.
+"halo-resolve" = ["B904"]
+"halo-mcp" = ["B904"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-p no:cacheprovider"

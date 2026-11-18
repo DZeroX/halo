@@ -7,16 +7,28 @@ from PyQt6.QtCore import QSize, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
-    QApplication, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
-    QProgressBar, QStackedWidget, QSystemTrayIcon, QWidget,
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QStackedWidget,
+    QSystemTrayIcon,
+    QWidget,
 )
 
 from . import __version__, paths
 from . import widgets as W
 from .cli import EXIT_CONFIRM, HaloCli
+from .pages.access import AccessPage
 from .pages.activity import ActivityPage
 from .pages.bench import BenchPage
 from .pages.catalog import CatalogPage
+from .pages.chat import ChatPage
 from .pages.config import ConfigPage
 from .pages.dashboard import DashboardPage
 from .pages.disk import DiskPage
@@ -25,17 +37,14 @@ from .pages.help import HelpPage
 from .pages.hub import HubPage
 from .pages.integrations import IntegrationsPage
 from .pages.logs import LogsPage
+from .pages.profiles import ProfilesPage
 from .pages.setup import SetupPage
+from .pages.slots import SlotsPage
 from .pages.telemetry import TelemetryPage
 from .pages.tune import TunePage
 from .router import Router
 from .state import StateStore
 from .telemetry import Telemetry
-
-from .pages.slots import SlotsPage
-from .pages.chat import ChatPage
-from .pages.access import AccessPage
-from .pages.profiles import ProfilesPage
 
 PAGES = [DashboardPage, SlotsPage, ChatPage, CatalogPage, HubPage, ActivityPage, DiskPage, LogsPage, ConfigPage,
          ProfilesPage, AccessPage, TelemetryPage, BenchPage, DoctorPage, TunePage, SetupPage, IntegrationsPage,

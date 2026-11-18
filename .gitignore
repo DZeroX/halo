@@ -5,3 +5,7 @@ __pycache__/
 # Local tool state; never part of halo
 .claude/settings.local.json
 .crush/
+
+# Developer tools (ruff, pytest, shellcheck); never needed at runtime
+.venv/
+.ruff_cache/

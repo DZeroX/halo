@@ -72,7 +72,7 @@ class TelemetryPage(Page):
         ts = t.series(lambda s: s["ts"], 300)
 
         def ser(getter, scale=1.0):
-            return [(x, None if v is None else v * scale) for x, v in zip(ts, t.series(getter, 300))]
+            return [(x, None if v is None else v * scale) for x, v in zip(ts, t.series(getter, 300), strict=False)]
 
         self.c_gpu.set_series([("GPU", W.BLUE, ser(lambda s: s["gpu"]["busy_pct"]))], y_max=100)
         self.c_power.set_series([("GPU", W.ORANGE, ser(lambda s: s["gpu"]["power_w"])),

@@ -16,7 +16,7 @@ cat_file="$sb/cfg/halo/models.json"
 backups() { find "$sb/cfg/halo" -name 'models.json.*.bak' 2>/dev/null | wc -l; }
 
 echo "First install"
-rm -rf "$sb/cfg" "$sb/data" "$sb/home"; mkdir -p "$sb/home"
+rm -rf "${sb:?}/cfg" "${sb:?}/data" "${sb:?}/home"; mkdir -p "$sb/home"
 out=$(inst)
 check "files installed" test -x "$sb/data/halo/halo"
 check "shipped catalog installed" cmp -s "$repo/models.json" "$sb/data/halo/models.json"

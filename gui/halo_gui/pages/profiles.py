@@ -1,7 +1,7 @@
 import time
 
-from PyQt6.QtWidgets import QFileDialog, QPlainTextEdit, QSplitter
 from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QFileDialog, QPlainTextEdit, QSplitter
 
 from .. import widgets as W
 from ..dialogs import TextInputDialog

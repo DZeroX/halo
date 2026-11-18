@@ -2,7 +2,15 @@ import os
 import re
 
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QGridLayout, QLabel, QPlainTextEdit, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
+    QLabel,
+    QPlainTextEdit,
+    QScrollArea,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from .. import widgets as W

@@ -66,9 +66,9 @@ with open(os.path.join(cfg, "resolved.json"), "w") as fh:
     json.dump({"qwen3.6-35b": {"quant": "UD-Q5_K_XL", "bytes": 1, "files": ["q.gguf"]}}, fh)
 # A fake OpenAI-compatible router: streams a chat answer with llama-server's
 # timings, and records what each request asked for.
-import http.server  # noqa: E402
-import socket  # noqa: E402
-import threading  # noqa: E402
+import http.server
+import socket
+import threading
 
 seen_requests = []
 
@@ -130,7 +130,8 @@ for var in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
     os.environ.pop(var, None)
 for var in [v for v in os.environ if v.startswith("HALO_")]:
     os.environ.pop(var)       # your own settings must not change the test
-import subprocess  # noqa: E402
+import subprocess
+
 _probe = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True,
                         env=dict(os.environ, HOME=os.path.join(sb, "home")))
 if _probe.returncode == 0 or _probe.stdout.strip() in ("running", "degraded", "starting"):
@@ -143,21 +144,21 @@ os.environ.update({
     "HALO_BIN": os.path.join(REPO, "halo"),
 })
 
-from PyQt6.QtCore import QTimer  # noqa: E402
-from PyQt6.QtTest import QTest  # noqa: E402
-from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6.QtCore import QTimer
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication
 
 errors = []
 sys.excepthook = lambda k, v, tb: errors.append("".join(traceback.format_exception(k, v, tb)))
 
 app = QApplication(sys.argv[:1])
-from halo_gui import app as A  # noqa: E402
-from halo_gui import widgets as W  # noqa: E402
-from halo_gui.cli import HaloCli  # noqa: E402
-from halo_gui.parity import INTERNAL, PARITY  # noqa: E402
-from halo_gui.router import Router  # noqa: E402
-from halo_gui.state import StateStore  # noqa: E402
-from halo_gui.telemetry import Telemetry  # noqa: E402
+from halo_gui import app as A
+from halo_gui import widgets as W
+from halo_gui.cli import HaloCli
+from halo_gui.parity import INTERNAL, PARITY
+from halo_gui.router import Router
+from halo_gui.state import StateStore
+from halo_gui.telemetry import Telemetry
 
 # Dialogs would block a headless run: answer yes, record what was asked.
 asked = []
@@ -549,7 +550,7 @@ try:
     from halo_gui.pages import hub as hubmod
     class FakeDlg:
         def __init__(self, *a):
-            from PyQt6.QtWidgets import QLineEdit, QComboBox
+            from PyQt6.QtWidgets import QComboBox, QLineEdit
             self.repo = QLineEdit("org/Model-GGUF"); self.mid = QLineEdit(""); self.slot = QComboBox()
             self.slot.addItem("coder"); self.select = QComboBox(); self.select.addItem("a")
         def exec(self):
@@ -598,6 +599,7 @@ try:
     # One window per setup: the instance name carries the config folder.
     srv = A.single_instance(None)
     import hashlib
+
     from halo_gui import paths as gp
     t("instance name is per setup", srv is not None and
       srv.serverName().endswith(hashlib.sha1(gp.config_dir().encode()).hexdigest()[:8]), srv and srv.serverName())

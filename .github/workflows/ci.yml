@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  # Push is scoped to main: with `pull_request` also enabled, a wildcard branch
+  # filter would test every PR branch twice for the same signal.
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint and test
+    runs-on: ubuntu-latest
+    # Hermetic suites only: no GPU, no network, nothing outside a sandbox HOME.
+    # The GUI smoke test needs the distro's PyQt6 and runs locally
+    # (tests/run_all.sh skips it when /usr/bin/python3 cannot import PyQt6).
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Tools
+        run: |
+          if ! command -v jq >/dev/null; then
+            apt-get update -qq && apt-get install -y -qq jq >/dev/null
+          fi
+          python -m pip install -q ruff shellcheck-py
+
+      - name: Lint
+        run: |
+          ruff check .
+          shellcheck -S warning halo install.sh uninstall.sh tests/*.sh
+
+      - name: Tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: bash tests/run_all.sh

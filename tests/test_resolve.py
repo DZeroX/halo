@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Tests for halo-resolve: quant parsing, selection, pagination, and edge cases."""
+# Load halo-resolve as a module without executing its __main__ block.
+# The file has no .py extension, so we must provide a loader explicitly.
+import importlib.machinery
 import importlib.util
 import os
 import sys
 
-# Load halo-resolve as a module without executing its __main__ block.
-# The file has no .py extension, so we must provide a loader explicitly.
-import importlib.machinery
 _loader = importlib.machinery.SourceFileLoader("hr", "halo-resolve")
 _spec = importlib.util.spec_from_loader("hr", _loader)
 hr = importlib.util.module_from_spec(_spec)
@@ -158,8 +158,8 @@ t("Q2_0 recognised", hr.quant_of("Q2_0/M-GSQ-RCO-Q2_0-00001-of-00002.gguf"), "Q2
 t("IQ2_XS not read as IQ2_XXS", hr.quant_of("m-IQ2_XXS.gguf"), "IQ2_XXS")
 
 # --- misspelled quant names fail loudly instead of changing behaviour ---
-import io
 import contextlib
+import io
 
 
 def run_quiet(fn, *args):
@@ -306,6 +306,7 @@ t("include: projector still attached", "mmproj-BF16.gguf" in inc["UD-IQ4_XS"]["f
 t("no include: every family", sorted(hr.group_by_quant(mixed)), ["IQ2_XS", "UD-IQ4_XS"])
 t("include matches paths case-insensitively", sorted(hr.group_by_quant(mixed, include="^UNSLOTH-")), ["UD-IQ4_XS"])
 import subprocess as _sp2
+
 _bad = _sp2.run(["./halo-resolve", "resolve", "x/y", "67"], capture_output=True, text=True,
                 env=dict(os.environ, HALO_RESOLVE_INCLUDE="(["))
 t("a bad include pattern is refused before the network", (_bad.returncode, "include" in _bad.stderr), (2, True))
@@ -335,7 +336,9 @@ t("MTP head: include pattern does not hide it",
 
 # resolve with HALO_RESOLVE_MTP=1, the Hub listing stubbed: the head's bytes
 # count against the budget and it is listed as a file and on an MTP line.
-import io as _io, contextlib as _cl
+import contextlib as _cl
+import io as _io
+
 _orig = hr.list_gguf_files
 hr.list_gguf_files = lambda repo: [(p_, s_ * 1024 ** 3) for p_, s_ in fn]
 def _resolve(budget, env):

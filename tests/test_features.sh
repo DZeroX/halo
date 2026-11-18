@@ -329,7 +329,7 @@ expect "plan fits" "$(jq '.fits' <<<"$out")" "true"
 out=$(run plan --ctx 262144 --json)
 expect "plan --ctx" "$(jq '.keys[0].ctx' <<<"$out")" "262144"
 out=$(HALO_TEST_ENV="HALO_GTT_GIB=1" run plan --json)
-expect "plan reports a misfit" "$(HALO_TEST_ENV= jq '.fits' <<<"$out")" "false"
+expect "plan reports a misfit" "$(jq '.fits' <<<"$out")" "false"
 
 echo "API keys and exposure"
 stage "$SHARED" coder/q.gguf
@@ -393,6 +393,7 @@ stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
 H="$sb/home"
 out=$(run export crush --json)
+# shellcheck disable=SC2088  # the literal ~ is what halo prints
 expect "crush goes in ~/.config/crush/crush.json" "$(jq -r .file <<<"$out")" "~/.config/crush/crush.json"
 expect "with the absolute path" "$(jq -r .path <<<"$out")" "$H/.config/crush/crush.json"
 expect "not there yet" "$(jq -r .exists <<<"$out")" "false"
@@ -543,11 +544,12 @@ resolve qwen3.6-35b q.gguf
 mkdir -p "$sb/tsbin"
 printf '#!/bin/sh\necho "5: tailscale0    inet 127.0.0.2/32 scope global tailscale0"\n' >"$sb/tsbin/ip"
 chmod +x "$sb/tsbin/ip"
+export TEST_PORT="$fport"
 run apikey new ts >/dev/null
 TEST_PATH="$sb/tsbin:$PATH" run expose tailscale >/dev/null; rc=$?
 expect "expose tailscale" "$rc" "0"
-check "unit listens on the tailscale address" grep -q -- "--listen 127.0.0.2:18999" "$sb/cfg/systemd/user/halo-swap.service"
-python3 "$sb/fake_router.py" 127.0.0.2 18999 & fake_pid=$!
+check "unit listens on the tailscale address" grep -q -- "--listen 127.0.0.2:$fport" "$sb/cfg/systemd/user/halo-swap.service"
+python3 "$sb/fake_router.py" 127.0.0.2 "$fport" & fake_pid=$!
 sleep 0.5
 out=$(run status --json)
 expect "status reaches a router on the tailscale address" "$(jq -r '.running.running[0].model' <<<"$out")" "coder"
@@ -555,11 +557,12 @@ out=$(run ask coder "ping" 2>/dev/null); rc=$?
 expect "ask reaches it too" "$out" "pong"
 expect "ask exits 0 when stderr is not a terminal" "$rc" "0"
 expect "the guard connects there" \
-  "$(env XDG_CONFIG_HOME="$sb/cfg" python3 -c "import importlib.machinery as m, importlib.util as u
+  "$(env XDG_CONFIG_HOME="$sb/cfg" PYTHONDONTWRITEBYTECODE=1 python3 -c "import importlib.machinery as m, importlib.util as u
 l=m.SourceFileLoader('hm','$repo/halo-metrics'); s=u.spec_from_loader('hm',l); h=u.module_from_spec(s); l.exec_module(h)
 print(h.router_host())")" "127.0.0.2"
 kill "$fake_pid"; wait "$fake_pid" 2>/dev/null
 run expose local >/dev/null
+unset TEST_PORT
 
 # bench refuses a loaded model whether or not systemd started the router.
 stage "$SHARED" coder/q.gguf
@@ -573,9 +576,9 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
 http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
-python3 "$sb/loaded_router.py" 18999 & lr_pid=$!
+python3 "$sb/loaded_router.py" "$fport" & lr_pid=$!
 sleep 0.5
-out=$(run bench coder); rc=$?
+out=$(TEST_PORT="$fport" run bench coder); rc=$?
 expect "bench refuses a model the router has loaded" "$rc" "1"
 check "and says to unload it" grep -q "halo unload coder" <<<"$out"
 kill "$lr_pid"; wait "$lr_pid" 2>/dev/null
@@ -686,7 +689,7 @@ run models select --set embed=nomic-embed-1.5 --set embed2=nomic-embed-1.5 >/dev
 check "shared embedding slots are aliases" bash -c "grep -A20 '\"nomic-embed-1.5\":' '$sb/cfg/halo/llama-swap.yaml' | grep -q '\- \"embed2\"'"
 check "that config validates" validate
 # export continue works when the last slot is not a chat slot.
-step_out=$(run export continue --json); rc=$?
+run export continue --json >/dev/null; rc=$?
 expect "export continue with an embedding slot last" "$rc" "0"
 # Crush follows a per-model context.
 stage "$SHARED" coder/q.gguf

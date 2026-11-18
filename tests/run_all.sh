@@ -2,8 +2,10 @@
 # Run every halo test suite. Exit code is non-zero if any fails.
 #   bash tests/run_all.sh
 set -uo pipefail
+# No bytecode in the repo from loading the scripts under test.
+export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "$0")" && pwd)"
-cd "$(dirname "$here")"
+cd "$(dirname "$here")" || exit 1
 rc=0
 run() {
   echo "== $*"

@@ -13,11 +13,24 @@ import os
 import re
 import time
 
-from PyQt6.QtCore import QByteArray, Qt, QTimer, pyqtSignal, QObject
+from PyQt6.QtCore import QByteArray, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPlainTextEdit, QSpinBox, QSplitter, QTabWidget, QTextBrowser, QVBoxLayout, QWidget,
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QSpinBox,
+    QSplitter,
+    QTabWidget,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
 )
 
 from .. import paths
@@ -677,6 +690,7 @@ class ImagesTab(QWidget):
 
     def show_images(self, b64s):
         import base64
+
         from PyQt6.QtGui import QPixmap
         from PyQt6.QtWidgets import QLabel
         while self.grid.count():

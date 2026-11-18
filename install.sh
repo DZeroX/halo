@@ -46,7 +46,7 @@ EOF
 esac
 
 here="$(cd "$(dirname "$0")" && pwd)"
-for f in halo halo-resolve halo-metrics models.json uninstall.sh; do
+for f in halo halo-resolve halo-metrics halo-mcp models.json uninstall.sh; do
   [ -f "$here/$f" ] || { echo "error: missing $f beside install.sh" >&2; exit 1; }
 done
 # Where halo, the uninstaller and halo's own paths all look.
@@ -56,9 +56,7 @@ mkdir -p "$HOME/.local/bin" "$dest"
 install -m 0755 "$here/halo"         "$dest/halo"
 install -m 0755 "$here/halo-resolve" "$dest/halo-resolve"
 install -m 0755 "$here/halo-metrics" "$dest/halo-metrics"
-for f in halo-mcp; do
-  [ -f "$here/$f" ] && install -m 0755 "$here/$f" "$dest/$f"
-done
+install -m 0755 "$here/halo-mcp"     "$dest/halo-mcp"
 # The desktop app. Replace it whole, so files removed upstream do not linger.
 if [ -d "$here/gui/halo_gui" ]; then
   rm -rf "$dest/gui"
@@ -92,7 +90,7 @@ if [ -d "$here/tests" ]; then
   for f in "$here"/tests/*.py "$here"/tests/*.sh; do
     [ -f "$f" ] && install -m 0644 "$f" "$dest/tests/$(basename "$f")"
   done
-  if [ -d "$here/tests/golden" ]; then
+  if compgen -G "$here/tests/golden/*.yaml" >/dev/null; then
     mkdir -p "$dest/tests/golden"
     install -m 0644 "$here"/tests/golden/*.yaml "$dest/tests/golden/"
   fi
