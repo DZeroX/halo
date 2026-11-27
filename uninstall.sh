@@ -312,7 +312,11 @@ say "Not removed"
 # Client config that 'halo export --write' changed belongs to those programs:
 # list it so you can take halo out of it, never delete it.
 exported=0
-for f in "$HOME/.config/crush/crush.json" "$HOME/.config/opencode/opencode.json" "$HOME/.aider.conf.yml" \
+pi_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+# A literal ~ (quoted when set) means home, as halo export pi reads it.
+# shellcheck disable=SC2088  # matching a literal ~ is the point
+case "$pi_dir" in "~") pi_dir="$HOME" ;; "~/"*) pi_dir="$HOME/${pi_dir#\~/}" ;; esac
+for f in "$pi_dir/models.json" "$pi_dir/settings.json" "$pi_dir/mcp.json" "$HOME/.config/opencode/opencode.json" "$HOME/.aider.conf.yml" \
          "$HOME/.continue/config.yaml" "$HOME/open-webui.env" "$HOME/.config/litellm/halo.yaml" \
          "$HOME/.codex/config.toml" "$HOME/.qwen/settings.json"; do
   if [ -f "$f" ] && grep -q 'halo' "$f" 2>/dev/null; then
@@ -321,9 +325,15 @@ for f in "$HOME/.config/crush/crush.json" "$HOME/.config/opencode/opencode.json"
     note "  $f"
   fi
 done
-if ls "$HOME"/.config/crush/*.halo-backup-* "$HOME"/.config/opencode/*.halo-backup-* "$HOME"/.*.halo-backup-* \
-     "$HOME"/.continue/*.halo-backup-* "$HOME"/.config/litellm/*.halo-backup-* "$HOME"/.codex/*.halo-backup-* \
-     "$HOME"/.qwen/*.halo-backup-* >/dev/null 2>&1; then
+# One existing backup is enough (a single ls fails as soon as any one
+# pattern matches nothing).
+backups=0
+for f in "$pi_dir"/*.halo-backup-* "$HOME"/.config/opencode/*.halo-backup-* "$HOME"/.*.halo-backup-* \
+         "$HOME"/.continue/*.halo-backup-* "$HOME"/.config/litellm/*.halo-backup-* "$HOME"/.codex/*.halo-backup-* \
+         "$HOME"/.qwen/*.halo-backup-*; do
+  [ -e "$f" ] && { backups=1; break; }
+done
+if [ "$backups" -eq 1 ]; then
   note "  Backups from before halo changed them are beside them (*.halo-backup-<date>)."
 fi
 if command -v claude >/dev/null 2>&1 && claude mcp get halo >/dev/null 2>&1; then

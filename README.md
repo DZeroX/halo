@@ -20,7 +20,7 @@ What it does:
   model never breaks a client's config.
 - **Tunes them**: speculative decoding (MTP, n-gram, draft models), per-model
   server flags, a memory planner, benchmarks with history.
-- **Connects clients**: config for Crush, OpenCode, Aider, Continue, Open
+- **Connects clients**: config for Pi, OpenCode, Aider, Continue, Open
   WebUI, LiteLLM, Codex CLI, Qwen Code, Claude Code and your shell, put in
   place on request; an MCP server; API keys and access from your network or
   Tailscale; images to vision models (`HALO_VISION`).
@@ -108,7 +108,7 @@ packages, does not write to `/etc`, and does not rebuild your initramfs.
 | `~/.local/share/applications/halo.desktop`, `~/.local/share/icons/.../halo.svg` | only after `halo gui --install-desktop` |
 | `~/.config/autostart/halo.desktop` | only after `halo gui --autostart on` |
 | `~/.config/fish/completions/halo.fish` | only if fish is installed: tab completion, from `install.sh` |
-| other programs' config: `~/.config/crush/crush.json`, `~/.config/opencode/opencode.json`, `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish`, `~/.codex/config.toml`, `~/.qwen/settings.json`, `~/.config/halo/claude-code.env` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
+| other programs' config: `~/.pi/agent/models.json` and `settings.json`, `~/.config/opencode/opencode.json`, `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish`, `~/.codex/config.toml`, `~/.qwen/settings.json`, `~/.config/halo/claude-code.env` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
 
 To remove it:
 
@@ -568,7 +568,7 @@ halo export fish --write          # OPENAI_* variables for every new fish shell
 
 | Client | Goes in | `--write` |
 |---|---|---|
-| `crush` | `~/.config/crush/crush.json` | merges the `halo` provider into your file and makes halo Crush's large and small model; everything else is kept |
+| `pi` | `~/.pi/agent/models.json` (or `$PI_CODING_AGENT_DIR`) | merges the `halo` provider, keeping your other providers; makes halo's first chat slot Pi's default model in `settings.json` only if you have none |
 | `opencode` | `~/.config/opencode/opencode.json` | merges the `halo` provider; your default model is kept if you have one |
 | `aider` | `~/.aider.conf.yml` | creates it; an existing one is never rewritten, add the printed lines yourself |
 | `continue` | `~/.continue/config.yaml` | creates it; an existing one is never rewritten |
@@ -585,8 +585,12 @@ Anything `--write` changes is copied to `<file>.halo-backup-<date>` first, and
 a file holding an API key is made readable only by you. The app's
 Integrations page shows the same destination, steps and an Apply button for
 every target.
-`halo crush-config` still prints Crush's block on its own; don't redirect it
-over an existing `crush.json`, which would replace your other settings.
+`halo pi-config` still prints Pi's provider block on its own; don't redirect
+it over an existing `models.json`, which would replace your other providers.
+In Pi, each slot keeps the thinking its sampling profile gives it (`coder`
+and `reason` think, `fast` does not), and that wins over Pi's `/thinking`
+level: switch thinking by switching slot with `/model`. With
+`HALO_SLOT_PARAMS=0` the profiles are off and Pi's `/thinking` decides.
 
 halo is also an MCP server, so Claude Code (or any MCP client) can check the
 stack and ask the local models:
@@ -594,6 +598,7 @@ stack and ask the local models:
 ```bash
 claude mcp add --scope user halo -- halo mcp                     # read-only tools, plus ask_slot
 claude mcp add --scope user halo -- halo mcp --allow-mutations   # also start/stop, switch, load/unload
+pi mcp add halo -- halo mcp                                      # the same for Pi
 halo mcp --print-config                             # print the line above, and the JSON for other clients
 ```
 
@@ -810,7 +815,7 @@ halo config --set HALO_CTX_HEAVY=65536 --set HALO_IDLE_TTL=3600
 halo config --unset HALO_UBATCH
 halo models clean --yes
 halo models rm reason --dry-run          # then --yes
-halo export crush --write --yes
+halo export pi --write --yes
 ```
 
 `config --set` checks every value against the setting's type before writing

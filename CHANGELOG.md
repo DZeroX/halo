@@ -10,6 +10,18 @@ by both implementations, across sandboxes and on a real setup, and their
 output and the files they left behind compared byte for byte
 (`tests/test_diff.sh` keeps those recordings).
 
+**Pi replaces Crush.** `halo export pi` and `halo pi-config` write a `halo`
+provider into Pi's `~/.pi/agent/models.json` (or `$PI_CODING_AGENT_DIR`):
+your chat slots with their real context sizes (a reply capped at half of
+it), models with a thinking switch marked as reasoning models unless the
+slot's profile pins thinking off (Qwen Coder has no switch), and image input
+for slots with a vision projector (`HALO_VISION=1`). `--write` merges it,
+keeping your other providers, and makes the first chat slot Pi's default
+model only when `settings.json` names none; an unreadable `settings.json`
+gets a note instead of a crash. The `crush` target and `halo crush-config`
+are gone; the app's Integrations page, the help, the uninstaller's report
+and `halo mcp`'s steps name Pi instead.
+
 **Faster.** `halo --json state`, which the desktop app polls, takes about
 55 ms instead of 190; `halo plan` about 30 ms instead of 490 (GGUF header
 facts are cached). The desktop app reads state in-process on a worker
@@ -77,6 +89,9 @@ llama-swap must accept the config - otherwise the working binaries stay.
 - Tab completion covers every subcommand's options.
 - Documentation brought in line with 3.0 throughout (help, README, the app,
   the MCP server's descriptions).
+- The uninstaller's report said nothing about the `.halo-backup-*` copies
+  beside client config unless every client had one: a single `ls` over all
+  the patterns failed as soon as one matched nothing.
 
 **Tooling.** ruff and shellcheck clean; a CI workflow runs the hermetic
 suites; new suites for every command's output (`test_commands.sh`), the

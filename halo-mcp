@@ -2,7 +2,7 @@
 """
 halo-mcp - a Model Context Protocol server for halo, over stdio.
 
-Lets an MCP client (Claude Code, Crush, ...) see the local stack and ask the
+Lets an MCP client (Claude Code, Pi, ...) see the local stack and ask the
 local models questions. Every tool runs the `halo` CLI with --json, so the
 same checks and locks apply as on the command line.
 

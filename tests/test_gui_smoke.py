@@ -330,17 +330,17 @@ try:
     fish = os.path.join(sb, "home", ".config", "fish", "conf.d", "halo.fish")
     t("apply writes the file", os.path.isfile(fish) and "OPENAI_BASE_URL" in open(fish).read())
     t("and the page now says it exists", wait_for(lambda: integ.doc.get("exists") is True, 8000))
-    crush_dir = os.path.join(sb, "home", ".config", "crush")
-    os.makedirs(crush_dir)
-    with open(os.path.join(crush_dir, "crush.json"), "w") as fh:
-        json.dump({"options": {"debug": True}}, fh)
-    integ.target.setCurrentIndex([t for _l, t in integ.TARGETS].index("crush"))
-    wait_for(lambda: integ.doc.get("target") == "crush", 8000)
+    pi_dir = os.path.join(sb, "home", ".pi", "agent")
+    os.makedirs(pi_dir)
+    with open(os.path.join(pi_dir, "models.json"), "w") as fh:
+        json.dump({"providers": {"other": {"baseUrl": "http://x/v1", "api": "openai-completions", "models": []}}}, fh)
+    integ.target.setCurrentIndex([t for _l, t in integ.TARGETS].index("pi"))
+    wait_for(lambda: integ.doc.get("target") == "pi", 8000)
     t("an existing JSON config is merged", integ.apply_btn.text().startswith("Add halo to"), integ.apply_btn.text())
     integ.apply()
     idle(ctx)
-    merged = json.load(open(os.path.join(crush_dir, "crush.json")))
-    t("merge keeps your settings and adds halo", merged.get("options", {}).get("debug") is True
+    merged = json.load(open(os.path.join(pi_dir, "models.json")))
+    t("merge keeps your providers and adds halo", "other" in merged.get("providers", {})
       and "halo" in merged.get("providers", {}), merged)
     with open(os.path.join(sb, "home", ".aider.conf.yml"), "w") as fh:
         fh.write("model: mine\n")

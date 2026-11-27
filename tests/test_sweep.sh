@@ -85,7 +85,7 @@ step "version" 0 h version; expect "version says $version" has "halo $version"
 step "version --json" 0 h version --json; expect "  with the version" jqe ".version == \"$version\""
 step "help" 0 h help
 topics="setup doctor tune update config start stop restart status state logs enable disable load unload bench bench-ctx
-        telemetry top monitor history guard gui crush-config ask apikey expose export mcp slots profile plan version help
+        telemetry top monitor history guard gui pi-config ask apikey expose export mcp slots profile plan version help
         uninstall json usage completions"
 for t in $topics; do step "help $t" 0 h help "$t"; done
 for m in list options select search info readme add forget refresh quants upgrades discover pull spec flags rm disk clean; do
@@ -170,8 +170,8 @@ step "profile load (identical)" 0 h profile load sweep
 step "profile export" 0 h profile export sweep "$root/sweep.tgz"
 step "profile import" 0 h profile import "$root/sweep.tgz" sweep2
 step "profile rm" 0 h profile rm sweep2 --yes
-step "crush-config" 0 h crush-config
-for t in crush opencode aider continue openwebui litellm env fish mcp codex qwen-code claude-code; do
+step "pi-config" 0 h pi-config
+for t in pi opencode aider continue openwebui litellm env fish mcp codex qwen-code claude-code; do
   step "export $t" 0 h export "$t" --json
 done
 step "export codex --write" 0 h export codex --write --yes

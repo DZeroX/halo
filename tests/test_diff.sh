@@ -333,13 +333,13 @@ resolve qwen3.6-35b q.gguf
 resolve nomic-embed-1.5 e.gguf
 printf '%s\n' '{"models":[],"slots":{"embed":{"purpose":"v","default":"nomic-embed-1.5","group":"aux","kind":"embedding"}}}' \
   >"$sb/cfg/halo/models.user.json"
-for t in crush opencode aider continue openwebui litellm env fish mcp; do  # the targets bash had
+for t in pi opencode aider continue openwebui litellm env fish mcp; do  # the targets bash had (pi took the place of one)
   both export "$t"
   both --json export "$t"
 done
 # (the target list in these messages grew with codex, qwen-code, claude-code)
-both crush-config
-both --json crush-config
+both pi-config
+both --json pi-config
 both apikey
 both --json apikey list
 both expose
@@ -347,11 +347,12 @@ both --json expose
 both_mut --yes export aider --write
 both_mut --json --yes export fish --write
 both_mut export env --write
-mkdir -p "$sb/home/.config/crush" "$sb/home/.config/opencode"
-echo '{"providers":{"other":{"name":"x"}},"models":{"large":{"model":"m","provider":"other"}},"theme":"dark"}' \
-  >"$sb/home/.config/crush/crush.json"
+mkdir -p "$sb/home/.pi/agent" "$sb/home/.config/opencode"
+echo '{"providers":{"other":{"baseUrl":"http://x/v1","api":"openai-completions","models":[{"id":"m"}]}},"x":1}' \
+  >"$sb/home/.pi/agent/models.json"
+echo '{"defaultProvider":"other","defaultModel":"m","theme":"dark"}' >"$sb/home/.pi/agent/settings.json"
 echo '{"model":"other/m","provider":{"other":{}}}' >"$sb/home/.config/opencode/opencode.json"
-both_mut --yes export crush --write
+both_mut --yes export pi --write
 both_mut --yes export opencode --write
 echo '// comment' >"$sb/home/.config/opencode/opencode.json"
 rm -f "$sb"/home/.config/*/*.halo-backup-*
@@ -364,11 +365,11 @@ PATH="$sb/claudebin:$PATH" both_mut --yes export mcp --write
 PATH="$sb/claudebin:$PATH" both_mut export mcp --write
 # Intended fix: a second write within the same second kept only one backup
 # (the second overwrote the first, losing the original file).
-echo '{"theme":"light"}' >"$sb/home/.config/crush/crush.json"
-rm -f "$sb"/home/.config/crush/*.halo-backup-*
-run --yes export crush --write >/dev/null; run --yes export crush --write >/dev/null
-expect "back-to-back writes keep both backups" "$(ls "$sb"/home/.config/crush/*.halo-backup-* | wc -l)" "2"
-check "and the first one holds the original" grep -q light "$(ls "$sb"/home/.config/crush/*.halo-backup-* | LC_ALL=C sort | head -n1)"
+echo '{"light":true}' >"$sb/home/.pi/agent/models.json"
+rm -f "$sb"/home/.pi/agent/*.halo-backup-*
+run --yes export pi --write >/dev/null; run --yes export pi --write >/dev/null
+expect "back-to-back writes keep both backups" "$(ls "$sb"/home/.pi/agent/models.json.halo-backup-* | wc -l)" "2"
+check "and the first one holds the original" grep -q light "$(ls "$sb"/home/.pi/agent/models.json.halo-backup-* | LC_ALL=C sort | head -n1)"
 both_mut --json apikey new
 both_mut apikey new my_key
 both_mut apikey new "bad name"
@@ -405,8 +406,8 @@ trap 'kill $hub_pid $rpid 2>/dev/null; rm -rf "$sb"' EXIT
 for _ in $(seq 50); do curl -fs "http://127.0.0.1:$rport/running" >/dev/null 2>&1 && break; sleep 0.1; done
 HALO_TEST_ENV="HALO_PORT=$rport" both ask coder hello there --system "be brief" --max-tokens 9
 HALO_TEST_ENV="HALO_PORT=$rport" both --json ask fast hi
-HALO_TEST_ENV="HALO_PORT=$rport" both crush-config
-HALO_TEST_ENV="HALO_PORT=$rport" both --json export crush
+HALO_TEST_ENV="HALO_PORT=$rport" both pi-config
+HALO_TEST_ENV="HALO_PORT=$rport" both --json export pi
 
 scenario="bench"
 stage "$SHARED" coder/q.gguf

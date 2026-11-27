@@ -244,7 +244,7 @@ COMMANDS: dict[str, Handler] = {
     "expose": _module_cmd("access", "expose"),
     "ask": _module_cmd("access", "ask"),
     "export": _module_cmd("clients", "export"),
-    "crush-config": _module_cmd("clients", "crush_config"),
+    "pi-config": _module_cmd("clients", "pi_config"),
     "mcp": _module_cmd("clients", "mcp"),
     "bench": _module_cmd("bench", "bench"),
     "bench-ctx": _bench_ctx,

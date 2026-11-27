@@ -26,7 +26,7 @@ PARITY = {
     "bench": ("bench", "Run bench, history tab"),
     "bench-ctx": ("bench", "Run bench-ctx with context sizes"),
     "tune": ("tune", "Every item with Copy buttons"),
-    "crush-config": ("integrations", "Crush: destination, steps, Apply, Copy"),
+    "pi-config": ("integrations", "Pi: destination, steps, Apply, Copy"),
     "export": ("integrations", "Every client: where it goes, steps, Apply (--write), Copy, Save as"),
     "mcp": ("integrations", "MCP server target"),
     "ask": ("chat", "Chat and Compare slots"),

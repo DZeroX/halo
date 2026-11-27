@@ -40,8 +40,8 @@
   "command config": [
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*config\\b"
   ],
-  "command crush-config": [
-   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*crush\\-config\\b"
+  "command pi-config": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*pi\\-config\\b"
   ],
   "command disable": [
    "snapshots/disable-again.txt"
@@ -164,8 +164,8 @@
   "export continue": [
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ continue\\b"
   ],
-  "export crush": [
-   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ crush\\b"
+  "export pi": [
+   "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ pi\\b"
   ],
   "export env": [
    "snapshots/export-env.txt",
@@ -214,8 +214,8 @@
   "help config": [
    "snapshots/help-config.txt"
   ],
-  "help crush-config": [
-   "snapshots/help-crush-config.txt"
+  "help pi-config": [
+   "snapshots/help-pi-config.txt"
   ],
   "help disable": [
    "snapshots/help-disable.txt"

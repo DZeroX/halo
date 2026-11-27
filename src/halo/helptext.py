@@ -54,11 +54,11 @@ OVERVIEW = """\
 
   {B}Using it{R}
     ask <slot> [prompt]  Ask a local model; the prompt can come on stdin
-    export <client>      Config for crush, opencode, aider, continue, openwebui,
+    export <client>      Config for pi, opencode, aider, continue, openwebui,
                          litellm, codex, qwen-code, claude-code, env, fish or
                          mcp; --write puts it in place
     completions <shell>  Tab completion for fish, bash or zsh
-    crush-config         The Crush part of 'export crush', printed
+    pi-config            The Pi part of 'export pi', printed
     mcp                  MCP server for Claude Code and other MCP clients
     expose [local|lan|tailscale]   Who can reach the router
     apikey new [name]    API keys, required beyond this machine
@@ -745,34 +745,40 @@ keys); the launcher on your PATH.
   If it finds /etc files from a pre-release build it reports them with revert
   commands and leaves them alone.
 """,
-    'crush-config': """\
-{B}halo crush-config{R}
+    'pi-config': """\
+{B}halo pi-config{R}
 
-Prints a Crush provider block for this endpoint, as JSON on stdout. The same
-as 'halo export crush', which also says where it goes and can merge it into
-your ~/.config/crush/crush.json for you (--write, with a backup).
+Prints a Pi provider block for this endpoint, as JSON on stdout. The same as
+'halo export pi', which also says where it goes and can merge it into your
+~/.pi/agent/models.json for you (--write, with a backup). PI_CODING_AGENT_DIR
+moves that directory, as it does for Pi.
 
 Model ids are your downloaded chat slots (embedding, rerank, speech and image
 slots are left out). Each entry carries that slot's real context size, so the
-numbers cannot drift from HALO_CTX_HEAVY and HALO_CTX_FAST.
+numbers cannot drift from HALO_CTX_HEAVY and HALO_CTX_FAST, and a reply is
+capped at half of it. Models with a thinking switch (their sampling profiles
+set enable_thinking; Qwen Coder has none) are marked as reasoning models. A
+slot's profile pins thinking on or off (coder and reason think, fast does
+not), and it wins over Pi's thinking level, so switch slots with /model to
+switch thinking; a slot pinned off is not a reasoning model to Pi. With
+HALO_SLOT_PARAMS=0, Pi's /thinking turns it on and off itself. With
+HALO_VISION=1, slots with a vision projector accept images.
 
 The id stays the slot name, because that is what llama-swap routes on. The
-display name shows which model is actually behind it, so Crush's picker reads
-"coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)" rather than just "coder". When fast
-is served by the same process as coder, Crush's small model uses fast: no
-extra memory, and background calls skip thinking.
+display name shows which model is actually behind it, so Pi's /model picker
+reads "coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)" rather than just "coder".
 
 {B}Examples{R}
-  halo crush-config | jq .providers.halo.models    {D}# just the model list{R}
-  halo export crush --write                        {D}# merge into your config{R}
+  halo pi-config | jq .providers.halo.models    {D}# just the model list{R}
+  halo export pi --write                        {D}# merge into your config{R}
+  pi --list-models halo                         {D}# what Pi sees{R}
 
 {B}Notes{R}
   Re-run after 'halo models select' or a context change to stay in sync.
-  large and small point at the same model deliberately. Splitting them makes
-  Crush load a second model for background work such as title generation,
-  which can exceed GTT and take llama-server down.
-  Do not redirect it over an existing crush.json: that replaces your other
-  providers and settings. Use 'halo export crush --write', which merges.
+  'export pi --write' also makes the first chat slot Pi's default model in
+  settings.json, but only when no default is set there.
+  Do not redirect it over an existing models.json: that replaces your other
+  providers. Use 'halo export pi --write', which merges.
 """,
     'help': """\
 {B}halo help [command]{R}
@@ -843,7 +849,7 @@ a running router so they apply at once.
 """,
     'export': """\
 {B}halo export <client> [--write]{R}
-  clients: crush opencode aider continue openwebui litellm env fish mcp
+  clients: pi opencode aider continue openwebui litellm env fish mcp
            codex qwen-code claude-code
 
 Configuration for another program, built from your actual slots, contexts
@@ -852,7 +858,7 @@ goes and what to do with it. --json returns {{target, file, path, exists,
 mode, command, steps, content, hint, apply}}.
 
 --write puts it there, after asking (scripts pass --yes):
-  crush, opencode,  merged into your existing JSON file: only halo's
+  pi, opencode,     merged into your existing JSON file: only halo's
   qwen-code         provider is added (your default model is kept)
   aider, continue,  created if missing; an existing file is never
   litellm, codex    rewritten, add the printed lines yourself
@@ -872,7 +878,7 @@ Anything changed is backed up beside it first (<file>.halo-backup-<date>).
 {B}halo mcp [--allow-mutations]{R}
 {B}halo mcp --print-config{R}
 
-A Model Context Protocol server on stdio, so MCP clients (Claude Code, Crush,
+A Model Context Protocol server on stdio, so MCP clients (Claude Code, Pi,
 ...) can see the stack and ask the local models: status, slots, catalog,
 ask_slot, telemetry, memory_plan, bench_history, router_logs. With
 --allow-mutations it can also start and stop the router, switch models, load
@@ -887,6 +893,7 @@ resources: halo://state, halo://catalog, halo://plan, halo://logs.
 
 {B}Examples{R}
   claude mcp add --scope user halo -- halo mcp
+  pi mcp add halo -- halo mcp      {D}# Pi; /reload a running session{R}
   halo mcp --print-config
 """,
     'slots': """\

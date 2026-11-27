@@ -1,4 +1,4 @@
-"""Connecting clients: halo export <target> [--write], crush-config, and the
+"""Connecting clients: halo export <target> [--write], pi-config, and the
 MCP server's entry point."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from . import jsonfmt, router
 from . import slots as S
 from .context import Halo
 
-EXPORT_TARGETS = "crush opencode aider continue openwebui litellm env fish mcp codex qwen-code claude-code"
+EXPORT_TARGETS = "pi opencode aider continue openwebui litellm env fish mcp codex qwen-code claude-code"
 
 
 def model_label(h: Halo, slot: str) -> str:
@@ -49,60 +49,89 @@ def export_rows(h: Halo) -> list[tuple[str, str, str, str]]:
     return rows
 
 
-def crush_doc(h: Halo) -> tuple[dict, str, str, str] | None:
-    """The Crush config, plus (primary, small, live) for the notes; None when
-    no chat model is downloaded."""
+def pi_agent_dir(h: Halo) -> str:
+    """Pi's agent directory: PI_CODING_AGENT_DIR, else ~/.pi/agent."""
+    d = h.environ.get("PI_CODING_AGENT_DIR") or ""
+    if d == "~" or d.startswith("~/"):
+        d = os.path.join(h.home, d[2:])
+    return d or os.path.join(h.home, ".pi/agent")
+
+
+def _has_thinking_switch(h: Halo, model_id: str) -> bool:
+    """Whether the model's chat template takes enable_thinking: its sampling
+    profiles set it, or it is a Qwen model that is not a Qwen Coder (those
+    never think)."""
+    m = h.models_by_id.get(model_id)
+    sampling = m.get("sampling") if m else None
+    if isinstance(sampling, dict):
+        for prof in sampling.values():
+            kw = prof.get("chat_template_kwargs") if isinstance(prof, dict) else None
+            if isinstance(kw, dict) and "enable_thinking" in kw:
+                return True
+    low = model_id.lower()
+    return low.startswith("qwen") and "coder" not in low
+
+
+def pi_doc(h: Halo, url: str | None = None, key: str = "") -> tuple[dict, str, str] | None:
+    """Pi's models.json with a 'halo' provider, plus (first chat slot, live)
+    for the notes; None when no chat model is downloaded."""
+    from .swapconfig import vision_projector
     live = router.get(h, "/v1/models", 3)
     ids = [sl for sl in S.active_slots(h) if S.slot_kind(h, sl) == "chat" and S.slot_model_path(h, sl) is not None]
     if not ids:
         return None
     models = []
     for sid in ids:
+        sel = S.selected_for_slot(h, sid)
         ctx = h.var("HALO_CTX_FAST") if S.slot_group(h, sid) == "fast" else h.var("HALO_CTX_HEAVY")
-        o_ctx = S.model_override(h, S.selected_for_slot(h, sid), "ctx")
+        o_ctx = S.model_override(h, sel, "ctx")
         if o_ctx.isdigit():
             ctx = o_ctx
         label = model_label(h, sid) or sid
-        quant = S.resolved_get(h, S.selected_for_slot(h, sid), "quant") or ""
+        quant = S.resolved_get(h, sel, "quant") or ""
         if quant:
             label = "%s (%s)" % (label, quant)
-        models.append({"id": sid, "name": "%s: %s" % (sid, label), "context_window": jsonfmt.loads(ctx),
-                       "default_max_tokens": 16384, "cost_per_1m_in": 0, "cost_per_1m_out": 0,
-                       "supports_tools": True})
-    primary = small = ids[0]
-    key = S.swap_key(h, primary)
-    for sid in ids:
-        if sid != primary and S.swap_key(h, sid) == key and S.slot_group(h, sid) == "fast":
-            small = sid
-            break
-    doc = {"$schema": "https://charm.land/crush.json",
-           "providers": {"halo": {"name": "halo (local)", "type": "llamacpp", "base_url": router.endpoint_url(h) + "/v1",
-                                  "api_key": "local", "models": models}},
-           "models": {"large": {"model": primary, "provider": "halo"}, "small": {"model": small, "provider": "halo"}}}
-    return doc, primary, small, live
+        window = jsonfmt.loads(ctx)
+        # A reply cannot be longer than the context it has to fit in.
+        max_out = min(16384, window // 2) if isinstance(window, int) and window > 0 else 16384
+        m = {"id": sid, "name": "%s: %s" % (sid, label), "reasoning": False,
+             "input": ["text", "image"] if vision_projector(h, sid, sel) else ["text"],
+             "contextWindow": window, "maxTokens": max_out,
+             "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
+        if _has_thinking_switch(h, sel):
+            # Served under a slot name, the model needs its thinking switch
+            # named: chat_template_kwargs.enable_thinking. A slot profile
+            # that pins it wins (llama-swap sets it last), so a slot pinned
+            # off is not a reasoning model to Pi. Models without the switch
+            # stay non-reasoning: Pi cannot turn their thinking on or off.
+            params = S.slot_profile_params(h, sid) or {}
+            kw = params.get("chat_template_kwargs")
+            m["reasoning"] = not (isinstance(kw, dict) and kw.get("enable_thinking") is False)
+            m["compat"] = {"thinkingFormat": "qwen-chat-template"}
+        models.append(m)
+    doc = {"$schema": "https://pi.dev/schemas/models.schema.json",
+           "providers": {"halo": {"name": "halo (local)", "baseUrl": url or router.endpoint_url(h) + "/v1",
+                                  "api": "openai-completions", "apiKey": key or "local", "models": models}}}
+    return doc, ids[0], live
 
 
-def cmd_crush_config(h: Halo, args: list[str]) -> None:
+def cmd_pi_config(h: Halo, args: list[str]) -> None:
     o = h.out
     h.require_catalog()
-    built = crush_doc(h)
+    built = pi_doc(h)
     if built is None:
         raise o.die("no chat models downloaded. Run: halo models select, then halo models pull all")
-    doc, primary, small, live = built
+    doc, first, live = built
     o.line(jsonfmt.pretty(doc))
     if sys.stdout.isatty():
         sys.stdout.flush()
 
         def notes():
             o.blank()
-            o.note("Merge it into ~/.config/crush/crush.json (with a backup):  halo export crush --write")
+            o.note("Merge it into %s (with a backup):  halo export pi --write" % tilde(h, os.path.join(pi_agent_dir(h), "models.json")))
+            o.note("That also makes halo/%s Pi's default model if you have none set." % first)
             if not live:
                 o.note("Service not running; start it with: halo start")
-            if small == primary:
-                o.note("large and small point at the same model on purpose: splitting them")
-                o.note("makes Crush load two at once, which can exceed GTT.")
-            else:
-                o.note("small uses '%s': same loaded model, so no extra memory." % small)
         _to_stderr(o, notes)
 
 
@@ -155,19 +184,17 @@ def cmd_export(h: Halo, args: list[str]) -> None:
     hint = ("Contains the API key '%s'; keep the file private." % names[0]) if key else ""
     k = key or "local"
     mode, command, steps, content, path = "write", "", [], "", ""
-    if target == "crush":
-        path, mode = os.path.join(h.home, ".config/crush/crush.json"), "merge"
-        built = crush_doc(h)
+    if target == "pi":
+        path, mode = os.path.join(pi_agent_dir(h), "models.json"), "merge"
+        built = pi_doc(h, url, key)
         if built is None:
-            raise o.die("could not build the Crush config")
-        doc = built[0]
-        if key:
-            doc["providers"]["halo"]["api_key"] = key
-        content = jsonfmt.pretty(doc)
-        steps = ["Crush reads its global settings from ~/.config/crush/crush.json (a crush.json in a project overrides it).",
-                 "Apply adds the 'halo (local)' provider to that file, keeping everything else, and makes halo's '%s' "
-                 "Crush's large model and '%s' its small one." % (first, second),
-                 "Start crush; switch between the halo models in its model picker."]
+            raise o.die("could not build the Pi config")
+        content = jsonfmt.pretty(built[0])
+        settings = tilde(h, os.path.join(pi_agent_dir(h), "settings.json"))
+        steps = ["Pi reads custom providers from %s (PI_CODING_AGENT_DIR moves it)." % tilde(h, path),
+                 "Apply adds the 'halo (local)' provider to that file, keeping your other providers, and makes "
+                 "halo/%s the default model in %s only if you have none set." % (first, settings),
+                 "Run pi; switch between halo's slots with /model, or start on one with: pi --model halo/%s" % second]
     elif target == "opencode":
         path, mode = os.path.join(h.home, ".config/opencode/opencode.json"), "merge"
         content = jsonfmt.pretty({
@@ -287,7 +314,8 @@ def cmd_export(h: Halo, args: list[str]) -> None:
         content = jsonfmt.pretty({"mcpServers": {"halo": {"command": h.self_path, "args": ["mcp"]}}})
         hint = "Add --allow-mutations after 'mcp' to let the client start, stop and switch models."
         steps = ["Claude Code: Apply runs '%s' (or run it yourself). Restart Claude Code; /mcp lists halo." % command,
-                 "Other MCP clients (Crush, Cursor, ...): add the JSON below under their MCP servers setting.",
+                 "Pi: run 'pi mcp add halo -- %s mcp', then /reload in a running session." % h.self_path,
+                 "Other MCP clients (Cursor, ...): add the JSON below under their MCP servers setting.",
                  "Read-only by default; %s" % hint]
     exists = bool(path) and os.path.lexists(path) and os.path.exists(path)
     if write:
@@ -354,15 +382,7 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if exists:
-        backup = "%s.halo-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
-        # Two writes in one second must not overwrite the first backup (the
-        # one holding your original file).
-        n = 1
-        while os.path.lexists(backup):
-            backup = "%s.halo-backup-%s-%d" % (path, time.strftime("%Y%m%d-%H%M%S"), n)
-            n += 1
-        shutil.copy2(path, backup)
-        o.note("backup: %s" % tilde(h, backup))
+        _backup(h, path)
     fd, tmp = tempfile.mkstemp(prefix=".halo-export.", dir=os.path.dirname(path))
     try:
         if mode == "merge" and exists:
@@ -375,15 +395,10 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
                 raise o.die("%s is not plain JSON (comments?); add the halo provider yourself" % shown) from None
             new = jsonfmt.loads(content)
             try:
-                if target == "crush":
-                    cur.setdefault("providers", {})
-                    if cur["providers"] is None:
+                if target == "pi":
+                    if cur.get("providers") in (None, False):
                         cur["providers"] = {}
                     cur["providers"]["halo"] = new["providers"]["halo"]
-                    models = cur.get("models") if cur.get("models") not in (None, False) else {}
-                    merged = dict(models)
-                    merged.update(new["models"])
-                    cur["models"] = merged
                     if cur.get("$schema") in (None, False):
                         cur["$schema"] = new["$schema"]
                 elif target == "qwen-code":
@@ -435,6 +450,70 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
             pass
         raise
     o.ok("%s %s" % ("added halo to" if mode == "merge" and exists else "wrote", shown))
+    if target == "pi":
+        _pi_default_model(h, jsonfmt.loads(content)["providers"]["halo"]["models"][0]["id"])
+
+
+def _backup(h: Halo, path: str) -> None:
+    backup = "%s.halo-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+    # Two writes in one second must not overwrite the first backup (the
+    # one holding your original file).
+    n = 1
+    while os.path.lexists(backup):
+        backup = "%s.halo-backup-%s-%d" % (path, time.strftime("%Y%m%d-%H%M%S"), n)
+        n += 1
+    shutil.copy2(path, backup)
+    h.out.note("backup: %s" % tilde(h, backup))
+
+
+def _pi_default_model(h: Halo, model_id: str) -> None:
+    """Make halo/<model_id> Pi's startup model in settings.json, unless one
+    is already set there."""
+    import tempfile
+    o = h.out
+    path = os.path.join(pi_agent_dir(h), "settings.json")
+    shown = tilde(h, path)
+    exists = os.path.isfile(path)
+    cur: dict = {}
+    if exists:
+        try:
+            with open(path) as fh:
+                cur = jsonfmt.load(fh)
+            if not isinstance(cur, dict):
+                raise ValueError
+        except (ValueError, OSError) as e:
+            why = "is not plain JSON" if isinstance(e, ValueError) else "could not be read"
+            o.note("%s %s; pick halo/%s in pi with /model, then Ctrl+S" % (shown, why, model_id))
+            return
+    if cur.get("defaultProvider") or cur.get("defaultModel"):
+        o.note("kept Pi's default model (%s/%s)" % (cur.get("defaultProvider") or "?", cur.get("defaultModel") or "?"))
+        return
+    # models.json is already in place: a failure here is a note, not a crash.
+    try:
+        if exists:
+            _backup(h, path)
+        cur["defaultProvider"] = "halo"
+        cur["defaultModel"] = model_id
+        fd, tmp = tempfile.mkstemp(prefix=".halo-export.", dir=os.path.dirname(path))
+        try:
+            with os.fdopen(fd, "w") as fh:
+                fh.write(jsonfmt.pretty(cur) + "\n")
+            fd = -1
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777 if exists else 0o644)
+            os.replace(tmp, path)
+        except BaseException:
+            if fd >= 0:
+                os.close(fd)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as e:
+        o.note("could not update %s (%s); pick halo/%s in pi with /model, then Ctrl+S"
+               % (shown, e.strerror or e, model_id))
+        return
+    o.ok("made halo/%s Pi's default model in %s" % (model_id, shown))
 
 
 def _written_by_halo(path: str) -> bool:

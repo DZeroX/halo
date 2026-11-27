@@ -4,7 +4,7 @@ rc=0
 halo mcp [--allow-mutations]
 halo mcp --print-config
 
-A Model Context Protocol server on stdio, so MCP clients (Claude Code, Crush,
+A Model Context Protocol server on stdio, so MCP clients (Claude Code, Pi,
 ...) can see the stack and ask the local models: status, slots, catalog,
 ask_slot, telemetry, memory_plan, bench_history, router_logs. With
 --allow-mutations it can also start and stop the router, switch models, load
@@ -19,5 +19,6 @@ resources: halo://state, halo://catalog, halo://plan, halo://logs.
 
 Examples
   claude mcp add --scope user halo -- halo mcp
+  pi mcp add halo -- halo mcp      # Pi; /reload a running session
   halo mcp --print-config
 --- stderr

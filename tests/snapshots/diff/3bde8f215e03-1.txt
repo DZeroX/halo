@@ -1,0 +1,35 @@
+$ halo help pi-config
+rc=0
+halo pi-config
+
+Prints a Pi provider block for this endpoint, as JSON on stdout. The same as
+'halo export pi', which also says where it goes and can merge it into your
+~/.pi/agent/models.json for you (--write, with a backup). PI_CODING_AGENT_DIR
+moves that directory, as it does for Pi.
+
+Model ids are your downloaded chat slots (embedding, rerank, speech and image
+slots are left out). Each entry carries that slot's real context size, so the
+numbers cannot drift from HALO_CTX_HEAVY and HALO_CTX_FAST, and a reply is
+capped at half of it. Models with a thinking switch (their sampling profiles
+set enable_thinking; Qwen Coder has none) are marked as reasoning models. A
+slot's profile pins thinking on or off (coder and reason think, fast does
+not), and it wins over Pi's thinking level, so switch slots with /model to
+switch thinking; a slot pinned off is not a reasoning model to Pi. With
+HALO_SLOT_PARAMS=0, Pi's /thinking turns it on and off itself. With
+HALO_VISION=1, slots with a vision projector accept images.
+
+The id stays the slot name, because that is what llama-swap routes on. The
+display name shows which model is actually behind it, so Pi's /model picker
+reads "coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)" rather than just "coder".
+
+Examples
+  halo pi-config | jq .providers.halo.models    # just the model list
+  halo export pi --write                        # merge into your config
+  pi --list-models halo                         # what Pi sees
+
+Notes
+  Re-run after 'halo models select' or a context change to stay in sync.
+  'export pi --write' also makes the first chat slot Pi's default model in
+  settings.json, but only when no default is set there.
+  Do not redirect it over an existing models.json: that replaces your other
+  providers. Use 'halo export pi --write', which merges.

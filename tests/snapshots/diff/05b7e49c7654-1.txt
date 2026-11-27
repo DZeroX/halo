@@ -9,8 +9,10 @@ cfg/halo/slots.conf 95e39509905bcef2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
 data/halo/models/embed/e.gguf e3b0c44298fc1c14
 home/.aider.conf.yml a5eb6f45afb130d1
-home/.config/crush/crush.json cb02b3d862184244
 home/.config/fish/conf.d/halo.fish 9afdb5235b1628a4
 home/.config/opencode/opencode.json d41b8371fd182a88
 home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
+home/.pi/agent/models.json 8743e0ec32bb992d
+home/.pi/agent/models.json.halo-backup-TS 652e4605e3741a44
+home/.pi/agent/settings.json 5e43a6271d7d5144
 home/claude.calls 5f3b21761a26c11e

@@ -16,10 +16,11 @@ cfg/systemd/user/halo-swap.service 494cf95dc444efc2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
 data/halo/models/embed/e.gguf e3b0c44298fc1c14
 home/.aider.conf.yml a5eb6f45afb130d1
-home/.config/crush/crush.json a3dfa49e9e0b7633
-home/.config/crush/crush.json.halo-backup-TS 476e05ec043009a3
-home/.config/crush/crush.json.halo-backup-TS a3dfa49e9e0b7633
 home/.config/fish/conf.d/halo.fish 9afdb5235b1628a4
 home/.config/opencode/opencode.json d41b8371fd182a88
 home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
+home/.pi/agent/models.json e2d4f9ae03aa04ed
+home/.pi/agent/models.json.halo-backup-TS 60a68e8c8562d4af
+home/.pi/agent/models.json.halo-backup-TS e2d4f9ae03aa04ed
+home/.pi/agent/settings.json 5e43a6271d7d5144
 home/claude.calls 5f3b21761a26c11e

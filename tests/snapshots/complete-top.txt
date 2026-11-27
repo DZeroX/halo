@@ -24,7 +24,7 @@ apikey
 expose
 ask
 export
-crush-config
+pi-config
 mcp
 bench
 bench-ctx

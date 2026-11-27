@@ -9,7 +9,7 @@ TOPICS = [
     ("config", ["config"]), ("start / stop / restart", ["start"]), ("status", ["status"]), ("state", ["state"]),
     ("logs", ["logs"]), ("enable / disable", ["enable"]), ("load / unload", ["load"]), ("bench", ["bench"]),
     ("bench-ctx", ["bench-ctx"]), ("telemetry", ["telemetry"]), ("top", ["top"]), ("monitor", ["monitor"]),
-    ("history", ["history"]), ("guard", ["guard"]), ("gui", ["gui"]), ("crush-config", ["crush-config"]),
+    ("history", ["history"]), ("guard", ["guard"]), ("gui", ["gui"]), ("pi-config", ["pi-config"]),
     ("ask", ["ask"]), ("apikey / expose", ["apikey"]), ("export", ["export"]), ("mcp", ["mcp"]),
     ("slots", ["slots"]), ("profile", ["profile"]), ("plan", ["plan"]), ("usage", ["usage"]),
     ("completions", ["completions"]), ("version", ["version"]),

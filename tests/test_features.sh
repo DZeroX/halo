@@ -252,8 +252,8 @@ check "doctor flags it" jqe 'select(.ev == "bad") | .msg | test("sd-server is no
 mkdir -p "$sb/data/halo/bin" && printf '#!/bin/sh\n' >"$sb/data/halo/bin/sd-server" && chmod +x "$sb/data/halo/bin/sd-server"
 expect "built: nothing missing" "$(run models list --json | jq -r '.slots[] | select(.slot == "paint") | .server_missing')" "null"
 rm -f "$sb/data/halo/bin/sd-server"
-out=$(run export crush --json | jq -r .content)
-expect "crush skips image slots" "$(jq -r '[.providers.halo.models[].id] | join(",")' <<<"$out")" "coder,fast,reason"
+out=$(run export pi --json | jq -r .content)
+expect "pi skips image slots" "$(jq -r '[.providers.halo.models[].id] | join(",")' <<<"$out")" "coder,fast,reason"
 out=$(run export continue --json | jq -r .content)
 check "continue skips image slots" bash -c "! grep -q 'model: paint' <<<'$out'"
 jq '(.models[] | select(.id == "sd-turbo") | .args) = "--steps 4; rm -rf /"' "$sb/cfg/halo/models.json" >"$sb/m" && mv "$sb/m" "$sb/cfg/halo/models.json"
@@ -358,6 +358,16 @@ expect "the last key cannot go while exposed" "$rc" "1"
 run apikey new second >/dev/null
 run apikey revoke test --yes >/dev/null
 expect "revoked" "$(run apikey list --json | jq -r '.keys | join(",")')" "second"
+resolve qwen3.6-35b q.gguf
+key2=$(run apikey show second)
+host=$(python3 -c 'import socket; print(socket.gethostname().split(".")[0] or "localhost")')
+c=$(run export pi --json | jq -r .content)
+check "pi gets the API key" jqe ".providers.halo.apiKey == \"$key2\"" "$c"
+check "and the machine's name when the router serves the network" \
+  jqe ".providers.halo.baseUrl == \"http://$host:18999/v1\"" "$c"
+run export pi --write --yes >/dev/null
+expect "a Pi config holding the key is private" "$(stat -c %a "$sb/home/.pi/agent/models.json")" "600"
+expect "pi-config itself never prints the key" "$(run pi-config | jq -r .providers.halo.apiKey)" "local"
 run expose local >/dev/null
 check "back to loopback" grep -q -- "--listen 127.0.0.1:18999" "$sb/cfg/systemd/user/halo-swap.service"
 check "unit ExecStart paths are quoted" grep -qF "ExecStart=\"$sb/data/halo/bin/llama-swap\" --config \"$sb/cfg/halo/llama-swap.yaml\"" "$sb/cfg/systemd/user/halo-swap.service"
@@ -368,7 +378,7 @@ check "tailscale needs tailscale0" bash -c "[ $rc -ne 0 ] || ip -4 addr show tai
 echo "Export"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
-for t in crush opencode mcp; do
+for t in pi opencode mcp; do
   out=$(run export "$t" --json | jq -r .content)
   check "export $t is valid JSON" jqe . "$out"
 done
@@ -392,31 +402,71 @@ echo "Export: where it goes, and --write"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
 H="$sb/home"
-out=$(run export crush --json)
+out=$(run export pi --json)
 # shellcheck disable=SC2088  # the literal ~ is what halo prints
-expect "crush goes in ~/.config/crush/crush.json" "$(jq -r .file <<<"$out")" "~/.config/crush/crush.json"
-expect "with the absolute path" "$(jq -r .path <<<"$out")" "$H/.config/crush/crush.json"
+expect "pi goes in ~/.pi/agent/models.json" "$(jq -r .file <<<"$out")" "~/.pi/agent/models.json"
+expect "with the absolute path" "$(jq -r .path <<<"$out")" "$H/.pi/agent/models.json"
 expect "not there yet" "$(jq -r .exists <<<"$out")" "false"
 check "steps explain it" jqe '.steps | length >= 2' "$out"
-expect "apply says what it does" "$(jq -r .apply <<<"$out")" "Create ~/.config/crush/crush.json"
-for t in crush opencode aider continue openwebui litellm env fish mcp; do
+expect "apply says what it does" "$(jq -r .apply <<<"$out")" "Create ~/.pi/agent/models.json"
+c=$(jq -r .content <<<"$out")
+check "pi talks OpenAI chat completions to halo" jqe '.providers.halo.api == "openai-completions" and .providers.halo.baseUrl == "http://127.0.0.1:18999/v1"' "$c"
+check "a Qwen slot is a reasoning model with its thinking switch named" \
+  jqe '.providers.halo.models[0] | .reasoning == true and .compat.thinkingFormat == "qwen-chat-template"' "$c"
+check "a slot whose profile pins thinking off is not" \
+  jqe '[.providers.halo.models[] | select(.id == "fast")][0].reasoning == false' "$c"
+check "costs are zero and text-only without HALO_VISION" \
+  jqe '.providers.halo.models[0] | .cost.input == 0 and .cost.cacheWrite == 0 and .input == ["text"]' "$c"
+stage "$SHARED" coder/q.gguf coder/mmproj-F16.gguf
+resolve qwen3.6-35b q.gguf mmproj-F16.gguf
+check "a slot with its vision projector takes images under HALO_VISION=1" \
+  jqe '.providers.halo.models[0].input == ["text","image"]' "$(HALO_TEST_ENV="HALO_VISION=1" run export pi --json | jq -r .content)"
+check "and text only without it" jqe '.providers.halo.models[0].input == ["text"]' "$(run export pi --json | jq -r .content)"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+expect "PI_CODING_AGENT_DIR moves it" "$(HALO_TEST_ENV="PI_CODING_AGENT_DIR=$sb/pidir" run export pi --json | jq -r .path)" "$sb/pidir/models.json"
+expect "a ~ in it means home" "$(HALO_TEST_ENV="PI_CODING_AGENT_DIR=~/pidir" run export pi --json | jq -r .path)" "$H/pidir/models.json"
+c=$(HALO_TEST_ENV="HALO_CTX_FAST=8192" run export pi --json | jq -r .content)
+check "a reply never outgrows a small context" \
+  jqe '[.providers.halo.models[] | select(.id == "fast")][0] | .contextWindow == 8192 and .maxTokens == 4096' "$c"
+check "and a large one keeps 16384" jqe '.providers.halo.models[0].maxTokens == 16384' "$c"
+stage "$CODER_ONLY" coder/q.gguf
+resolve qwen3-coder-next q.gguf
+check "a model without a thinking switch (Qwen Coder) is not a reasoning model" \
+  jqe '.providers.halo.models[0] | .reasoning == false and (has("compat") | not)' "$(run export pi --json | jq -r .content)"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+for t in pi opencode aider continue openwebui litellm env fish mcp; do
   out=$(run export "$t" --json)
   check "export $t has steps and a destination" jqe '(.steps | length > 0) and (.file != null or .command != null)' "$out"
 done
-run export crush --write >/dev/null; rc=$?
+run export pi --write >/dev/null; rc=$?
 expect "--write needs --yes without a terminal" "$rc" "3"
-check "and writes nothing" test ! -e "$H/.config/crush/crush.json"
-mkdir -p "$H/.config/crush"
-printf '{"options":{"debug":true},"providers":{"other":{"name":"Other"}},"models":{"large":{"model":"x","provider":"other"}}}\n' \
-  >"$H/.config/crush/crush.json"
-expect "apply now merges" "$(run export crush --json | jq -r .apply)" "Add halo to ~/.config/crush/crush.json (backed up first)"
-run export crush --write --yes >/dev/null; rc=$?
-expect "crush merge" "$rc" "0"
-f="$H/.config/crush/crush.json"
-check "your settings are kept" jqe '.options.debug == true and .providers.other.name == "Other"' "$(cat "$f")"
-check "halo is added" jqe '.providers.halo.base_url == "http://127.0.0.1:18999/v1"' "$(cat "$f")"
-check "and is the large model" jqe '.models.large.provider == "halo"' "$(cat "$f")"
-check "a backup was kept" bash -c "ls '$H/.config/crush/' | grep -q 'crush.json.halo-backup-'"
+check "and writes nothing" test ! -e "$H/.pi/agent/models.json"
+run export pi --write --yes >/dev/null; rc=$?
+expect "pi create" "$rc" "0"
+check "a fresh Pi gets halo as its default model" \
+  jqe '.defaultProvider == "halo" and .defaultModel == "coder"' "$(cat "$H/.pi/agent/settings.json")"
+printf '{"providers":{"other":{"baseUrl":"http://x/v1","api":"openai-completions","models":[{"id":"m"}]}},"x":1}\n' \
+  >"$H/.pi/agent/models.json"
+printf '{"defaultProvider":"other","defaultModel":"m","theme":"dark"}\n' >"$H/.pi/agent/settings.json"
+rm -f "$H"/.pi/agent/*.halo-backup-*
+expect "apply now merges" "$(run export pi --json | jq -r .apply)" "Add halo to ~/.pi/agent/models.json (backed up first)"
+run export pi --write --yes >/dev/null; rc=$?
+expect "pi merge" "$rc" "0"
+f="$H/.pi/agent/models.json"
+check "your providers are kept" jqe '.x == 1 and .providers.other.models[0].id == "m"' "$(cat "$f")"
+check "halo is added" jqe '.providers.halo.baseUrl == "http://127.0.0.1:18999/v1"' "$(cat "$f")"
+check "your default model is kept" \
+  jqe '.defaultProvider == "other" and .defaultModel == "m" and .theme == "dark"' "$(cat "$H/.pi/agent/settings.json")"
+check "a backup was kept" bash -c "ls '$H/.pi/agent/' | grep -q 'models.json.halo-backup-'"
+check "and settings.json, untouched, has none" bash -c "! ls '$H/.pi/agent/' | grep -q 'settings.json.halo-backup-'"
+printf '{}\n' >"$H/.pi/agent/settings.json"
+chmod 000 "$H/.pi/agent/settings.json"
+out=$(run export pi --write --yes); rc=$?
+chmod 644 "$H/.pi/agent/settings.json"
+expect "an unreadable settings.json is a note, not a crash" "$rc" "0"
+check "and says what to do instead" grep -q "could not be read; pick halo/coder in pi with /model" <<<"$out"
 mkdir -p "$H/.config/opencode"
 printf '{"model":"anthropic/claude","theme":"dark"}\n' >"$H/.config/opencode/opencode.json"
 run export opencode --write --yes >/dev/null
@@ -652,14 +702,14 @@ run apikey new >/dev/null; rc=$?
 expect "a new default key name after a revoke" "$rc" "0"
 expect "keys" "$(run apikey list --json | jq -r '.keys | join(",")')" "key2,key3"
 
-# Crush gets chat models only.
+# Pi gets chat models only.
 stage "$SHARED" coder/q.gguf embed/e.gguf
 resolve qwen3.6-35b q.gguf
 resolve nomic-embed-1.5 e.gguf
 run slots add embed --kind embedding >/dev/null
 run models select embed nomic-embed-1.5 >/dev/null
-out=$(run export crush --json | jq -r .content)
-expect "crush lists no embedding slot" "$(jq -r '[.providers.halo.models[].id] | join(",")' <<<"$out")" "coder,fast,reason"
+out=$(run export pi --json | jq -r .content)
+expect "pi lists no embedding slot" "$(jq -r '[.providers.halo.models[].id] | join(",")' <<<"$out")" "coder,fast,reason"
 
 # Profiles may only set halo settings.
 stage "$SHARED"
@@ -752,11 +802,11 @@ check "that config validates" validate
 # export continue works when the last slot is not a chat slot.
 run export continue --json >/dev/null; rc=$?
 expect "export continue with an embedding slot last" "$rc" "0"
-# Crush follows a per-model context.
+# Pi follows a per-model context.
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
 run models flags qwen3.6-35b --set ctx=32768 >/dev/null
-expect "crush uses the per-model context" "$(run crush-config | jq '.providers.halo.models[0].context_window')" "32768"
+expect "pi uses the per-model context" "$(run pi-config | jq '.providers.halo.models[0].contextWindow')" "32768"
 # models spec lists what a shared process really runs, and warns.
 out=$(run models spec fast ngram-mod --json)
 check "setting one shared slot warns about the others" jqe 'select(.ev == "warn") | .msg | test("shares one process")' "$out"

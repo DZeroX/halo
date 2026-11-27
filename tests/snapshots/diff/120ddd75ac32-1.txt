@@ -9,7 +9,8 @@ rc=0
   "command": "claude mcp add --scope user halo -- REPO/halo mcp",
   "steps": [
     "Claude Code: Apply runs 'claude mcp add --scope user halo -- REPO/halo mcp' (or run it yourself). Restart Claude Code; /mcp lists halo.",
-    "Other MCP clients (Crush, Cursor, ...): add the JSON below under their MCP servers setting.",
+    "Pi: run 'pi mcp add halo -- REPO/halo mcp', then /reload in a running session.",
+    "Other MCP clients (Cursor, ...): add the JSON below under their MCP servers setting.",
     "Read-only by default; Add --allow-mutations after 'mcp' to let the client start, stop and switch models."
   ],
   "content": "{\n  \"mcpServers\": {\n    \"halo\": {\n      \"command\": \"REPO/halo\",\n      \"args\": [\n        \"mcp\"\n      ]\n    }\n  }\n}",
