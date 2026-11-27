@@ -316,7 +316,7 @@ pi_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 # A literal ~ (quoted when set) means home, as halo export pi reads it.
 # shellcheck disable=SC2088  # matching a literal ~ is the point
 case "$pi_dir" in "~") pi_dir="$HOME" ;; "~/"*) pi_dir="$HOME/${pi_dir#\~/}" ;; esac
-for f in "$pi_dir/models.json" "$pi_dir/settings.json" "$pi_dir/mcp.json" "$HOME/.config/opencode/opencode.json" "$HOME/.aider.conf.yml" \
+for f in "$pi_dir/models.json" "$pi_dir/settings.json" "$HOME/.config/opencode/opencode.json" "$HOME/.aider.conf.yml" \
          "$HOME/.continue/config.yaml" "$HOME/open-webui.env" "$HOME/.config/litellm/halo.yaml" \
          "$HOME/.codex/config.toml" "$HOME/.qwen/settings.json"; do
   if [ -f "$f" ] && grep -q 'halo' "$f" 2>/dev/null; then
