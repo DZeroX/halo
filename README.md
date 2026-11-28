@@ -1019,7 +1019,7 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 |---|---|
 | `test_config.sh` | the generated router config against golden files; `models clean` and `rm` safety |
 | `test_json.sh` | the `--json` contract, non-interactive forms, exit codes, locking, download progress |
-| `test_features.sh` | speculative decoding, server flags, slot kinds, the memory plan, API keys and exposure, export and `--write`, profiles, MCP, update and rollback |
+| `test_features.sh` | speculative decoding, server flags, slot kinds, the memory plan, API keys and exposure, export and `--write`, profiles, MCP, update and rollback (as root, as in CI, the unreadable-file check is skipped: `chmod 000` doesn't stop root) |
 | `test_commands.sh` | every command whose output does not depend on the machine, against recorded output: exit code, stdout, stderr and the systemctl, journalctl, router and Hub calls it made (stubs, a fake router and a fake Hub); a `sudo` that refuses is on the PATH throughout |
 | `test_diff.sh` | 558 recorded cases from the port to Python, each checked against the bash implementation at the time: output, exit code and every file a change left behind |
 | `test_inventory.py` | every command, `models` subcommand, export target, help topic, setting and MCP tool has a test that covers it |

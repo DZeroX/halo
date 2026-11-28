@@ -462,11 +462,16 @@ check "your default model is kept" \
 check "a backup was kept" bash -c "ls '$H/.pi/agent/' | grep -q 'models.json.halo-backup-'"
 check "and settings.json, untouched, has none" bash -c "! ls '$H/.pi/agent/' | grep -q 'settings.json.halo-backup-'"
 printf '{}\n' >"$H/.pi/agent/settings.json"
-chmod 000 "$H/.pi/agent/settings.json"
-out=$(run export pi --write --yes); rc=$?
-chmod 644 "$H/.pi/agent/settings.json"
-expect "an unreadable settings.json is a note, not a crash" "$rc" "0"
-check "and says what to do instead" grep -q "could not be read; pick halo/coder in pi with /model" <<<"$out"
+# chmod 000 doesn't stop root (CI jobs run as root), so there's no unreadable file to test with.
+if [ "$(id -u)" -eq 0 ]; then
+  echo "  skip  an unreadable settings.json (running as root)"
+else
+  chmod 000 "$H/.pi/agent/settings.json"
+  out=$(run export pi --write --yes); rc=$?
+  chmod 644 "$H/.pi/agent/settings.json"
+  expect "an unreadable settings.json is a note, not a crash" "$rc" "0"
+  check "and says what to do instead" grep -q "could not be read; pick halo/coder in pi with /model" <<<"$out"
+fi
 mkdir -p "$H/.config/opencode"
 printf '{"model":"anthropic/claude","theme":"dark"}\n' >"$H/.config/opencode/opencode.json"
 run export opencode --write --yes >/dev/null
