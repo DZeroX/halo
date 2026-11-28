@@ -526,26 +526,39 @@ def hf_venv_python(h: Halo) -> str:
     return p if os.access(p, os.X_OK) else ""
 
 
-def version_key(v: str) -> tuple[int, ...]:
-    """The release part of a version, padded: '2.5' and '2.5.0' -> (2, 5, 0, 0).
-    A suffix (2.5.0rc1, 2.5.0.dev3) is not part of it; see version_final."""
-    m = re.match(r"\d+(?:\.\d+)*", v.strip())
-    parts = [int(x) for x in m.group(0).split(".")] if m else []
-    return tuple((parts + [0, 0, 0, 0])[:4])
+VERSION_PHASES = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "c": 3, "rc": 3, "pre": 3, "preview": 3, "post": 5,
+                  "rev": 5, "r": 5}
 
 
-def version_final(v: str) -> bool:
-    """A plain release, not a pre-release or dev build."""
-    return bool(re.fullmatch(r"\d+(?:\.\d+)*", v.strip()))
+def version_key(v: str) -> tuple:
+    """PEP 440 order for the versions pip installs: the release padded ('2.5' is
+    '2.5.0'), then dev < a < b < rc < the release < post. Local labels (+x) are
+    ignored."""
+    v = v.strip().lower().split("+")[0]
+    m = re.match(r"v?(\d+(?:\.\d+)*)(.*)", v)
+    if not m:
+        return ((0, 0, 0, 0), 4, 0)
+    release = [int(x) for x in m.group(1).split(".")]
+    release = tuple((release + [0, 0, 0, 0])[:4]) if len(release) <= 4 else tuple(release)
+    rest = m.group(2)
+    phase, num = 4, 0
+    for label, n in re.findall(r"[._-]?([a-z]+)[._-]?(\d*)", rest):
+        if label in VERSION_PHASES:
+            # A dev build of a pre- or post-release sorts just before it.
+            if label == "dev" and phase != 4:
+                num -= 0.5
+                continue
+            phase, num = VERSION_PHASES[label], int(n or 0)
+    return (release, phase, num)
 
 
 def version_newer(local: str, pin: str) -> bool:
-    """local is past pin: a later release, or a pre-release of a later one."""
+    """local is past pin: a later release, or a post-release of it."""
     return bool(local and pin) and version_key(local) > version_key(pin)
 
 
 def version_same(local: str, pin: str) -> bool:
-    return bool(local and pin) and version_key(local) == version_key(pin) and version_final(local)
+    return bool(local and pin) and version_key(local) == version_key(pin)
 
 
 def hf_venv_version(h: Halo) -> str:
@@ -571,7 +584,7 @@ def hf_venv_version(h: Halo) -> str:
         if found:
             break
     # A leftover dist-info beside the live one: the highest version is the live one.
-    return max(found, key=lambda v: (version_key(v), version_final(v))) if found else ""
+    return max(found, key=version_key) if found else ""
 
 
 def same_repo(a: str, b: str) -> bool:
@@ -599,7 +612,7 @@ def update_all(h: Halo) -> None:
         local, pin = hf_venv_version(h), upstream.pin(h, "huggingface_hub").get("version") or ""
         if version_newer(local, pin):
             o.note("huggingface_hub %s is newer than the tested %s; kept" % (local, pin))
-            if not os.access(os.path.join(h.data_dir, "venv", "bin", "hf"), os.X_OK):
+            if not any(os.access(os.path.join(h.data_dir, "venv", "bin", n), os.X_OK) for n in ("hf", "huggingface-cli")):
                 # Keep the version, but put its CLI back.
                 pip = os.path.join(h.data_dir, "venv", "bin", "pip")
                 if run([pip, "install", "--quiet", "--force-reinstall", "--no-deps",
@@ -883,6 +896,18 @@ def cmd_doctor(h: Halo, args: list[str]) -> None:
         miss = S.slot_server_missing(h, s)
         if miss:
             o.bad("%s: %s is not built; requests to '%s' fail until you run: %s" % (s, miss, s, S.server_build_hint(miss)))
+    warned: set[tuple[str, str]] = set()
+    for s in S.active_slots(h):
+        d = S.slot_draft(h, s)
+        if not d or S.slot_model_path(h, s) is None or (S.draft_dir(h, s), d) in warned:
+            continue
+        warned.add((S.draft_dir(h, s), d))
+        if S.draft_path(h, s, d) is None:
+            others = sorted(f for f in os.listdir(S.draft_dir(h, s)) if f.endswith(".gguf")) \
+                if os.path.isdir(S.draft_dir(h, s)) else []
+            extra = " (draft/ holds %s, which is not its file)" % ", ".join(others) if others else ""
+            o.warn("%s: draft model %s is not on disk%s; served without drafting until: halo models pull %s"
+                   % (s, d, extra, s))
     o.note("Selected models total %s of weights." % S.human_gib(total))
     if total > g * 1073741824:
         o.note("That exceeds GTT, which is fine: llama-swap loads them on demand.")

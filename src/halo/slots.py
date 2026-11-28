@@ -429,11 +429,24 @@ def slot_drafts_own(h: Halo, slot: str) -> bool:
     measured with ('auto' unless HALO_MTP=0, or 'mtp')."""
     slots = process_slots(h, slot)
     spec = process_spec(h, slots)
-    sel = selected_for_slot(h, slots[0])
+    first = slots[0]
+    sel = selected_for_slot(h, first)
+
+    def mtp_ready() -> bool:
+        # Embedded MTP layers are always there; a sidecar head must be on disk.
+        return model_has_mtp(h, sel) and (not model_mtp_sidecar(h, sel) or mtp_head_path(h, first) is not None)
+
+    def drafter_ready(d: str) -> bool:
+        return bool(d) and draft_path(h, first, d) is not None
+
+    own = model_drafter(h, sel)
     if spec == "mtp":
-        return model_has_mtp(h, sel)
+        return mtp_ready()
     if spec == "auto" and h.var("HALO_MTP") != "0":
-        return model_has_mtp(h, sel) or bool(model_drafter(h, sel))
+        return mtp_ready() if model_has_mtp(h, sel) else drafter_ready(own)
+    if spec.startswith("draft:"):
+        # Naming the model's own catalog drafter runs the measured setup.
+        return spec[len("draft:"):] == own and drafter_ready(own)
     return False
 
 

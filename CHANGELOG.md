@@ -35,11 +35,11 @@ pull, clean and the router all take the first explicit choice among them.
 **Thinking by reasoning_effort.** Inkling 2 sets thinking with
 `reasoning_effort` (0 to 0.99), not `enable_thinking`. Think budgets, Pi's
 reasoning flag and the app's thinking toggle understand both. Pi gets the
-Qwen thinking format only for `enable_thinking` models; it cannot send
-`reasoning_effort`, so an Inkling slot thinks (and is a reasoning model to
-Pi) unless its profile pins thinking off, and Pi's /thinking does not change
-it. The app's Custom sampling sends only the switch the slot's model reads,
-at its profile's own effort.
+Qwen thinking format only for `enable_thinking` models. An Inkling slot
+thinks (and is a reasoning model to Pi) unless its profile pins thinking
+off; Pi's /thinking low, medium and high set its effort over the profile,
+and /thinking off leaves the profile's. The app's Custom sampling sends only
+the switch the slot's model reads, at its profile's own effort.
 
 **Both chat models preload.** With the fast group and the heavy group on
 different models, halo preloaded nothing and the first request to each
@@ -63,6 +63,8 @@ downgraded.
 **Fixed.**
 - A draft model whose files are resolved is looked up by name only: a stray
   `.gguf` left in a slot's `draft/` folder was served as its drafter.
+  `halo doctor` says when a slot's drafter is not on disk, and what is in
+  `draft/` instead.
 - `halo start` and `halo restart` clear systemd's start limit first: the
   unit allows 3 starts in 300 s against crash loops, and a few deliberate
   restarts while changing settings left the service failed with

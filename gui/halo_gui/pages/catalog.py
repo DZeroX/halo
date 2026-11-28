@@ -72,8 +72,8 @@ class CatalogPage(Page):
                 W.cell("%dK" % (m["context"] // 1024) if m.get("context") else "–", align="right"),
                 # Served speeds (through the router, with the slot's sampling) are only
                 # shown beside each other, never beside llama-bench's raw figure.
-                W.cell((m.get("served_ts") if m.get("served_spec_ts") else m.get("measured_ts")) or "–",
-                       align="right", tip="served through the router" if m.get("served_spec_ts") else "llama-bench"),
+                W.cell(m.get("served_ts") or m.get("measured_ts") or "–", align="right",
+                       tip="served through the router" if m.get("served_ts") else "raw, llama-bench"),
                 W.cell(m.get("served_spec_ts") or m.get("measured_mtp_ts") or "–", align="right"),
                 W.cell(m.get("swebench") or "–", align="right"),
                 W.cell(res.get("quant") or "–"),

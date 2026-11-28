@@ -308,9 +308,17 @@ try:
       sp.thinking_kwargs())
     sp.load_profile(None)
     t("no profile: enable_thinking again", "enable_thinking" in sp.thinking_kwargs(), sp.thinking_kwargs())
+    levels = {"sampling": {"thinking": {"chat_template_kwargs": {"reasoning_effort": "high"}}}}
+    sp.load_profile(None, levels)
+    t("a level-name effort is kept as given", sp.thinking_kwargs() == {"reasoning_effort": "high"}, sp.thinking_kwargs())
+    sp.thinking.setChecked(False)
+    t("and turns off as the level none", sp.thinking_kwargs() == {"reasoning_effort": "none"}, sp.thinking_kwargs())
     inkling = {"sampling": {"thinking": {"chat_template_kwargs": {"reasoning_effort": 0.9}},
                             "instruct": {"chat_template_kwargs": {"reasoning_effort": 0.0}}}}
+    sp.thinking.setChecked(False)
     sp.load_profile(None, inkling)
+    t("no profile resets the box to the template default (thinking)", sp.thinking.isChecked())
+    t("at the model's own effort", sp.thinking_kwargs() == {"reasoning_effort": 0.9}, sp.thinking_kwargs())
     sp.thinking.setChecked(False)
     t("a slot without a profile on an Inkling model still sends reasoning_effort",
       sp.thinking_kwargs() == {"reasoning_effort": 0.0}, sp.thinking_kwargs())

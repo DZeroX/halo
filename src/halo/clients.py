@@ -111,8 +111,10 @@ def pi_doc(h: Halo, url: str | None = None, key: str = "") -> tuple[dict, str, s
             # Models without a switch stay non-reasoning: Pi cannot turn
             # their thinking on or off. Pi drives enable_thinking itself
             # (qwen-chat-template). A reasoning_effort model (Inkling 2) thinks
-            # at its template's default unless a profile pins it off, and Pi
-            # cannot send that switch, so its /thinking level does not apply.
+            # unless a profile pins it off. Pi sends its /thinking level as the
+            # OpenAI reasoning_effort field (low, medium, high), which
+            # llama-server hands to the template over the profile's value;
+            # /thinking off sends nothing, so the profile's effort applies.
             params = S.slot_profile_params(h, sid) or {}
             m["reasoning"] = not S.thinking_off(params)
             if switch == "enable_thinking":

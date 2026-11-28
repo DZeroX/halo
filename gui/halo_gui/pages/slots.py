@@ -20,8 +20,12 @@ def model_summary(m):
     else:
         size = "%sB-A%sB" % (total, active)
     bits = [size]
-    if m.get("served_spec_ts"):
-        bits.append("served ~%s t/s, ~%s with drafting" % (m.get("served_ts") or "?", m["served_spec_ts"]))
+    if m.get("served_spec_ts") and m.get("served_ts"):
+        bits.append("served ~%s t/s, ~%s with drafting" % (m["served_ts"], m["served_spec_ts"]))
+    elif m.get("served_spec_ts"):
+        if m.get("measured_ts"):
+            bits.append("~%s t/s raw" % m["measured_ts"])
+        bits.append("~%s served with drafting" % m["served_spec_ts"])
     elif m.get("measured_ts"):
         bits.append("~%s t/s" % m["measured_ts"])
     if m.get("swebench"):

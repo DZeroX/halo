@@ -241,6 +241,14 @@ printf x >"$sb/data/halo/models/reason/draft/stray.gguf"
 rm "$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf"
 run _regen
 check "a stray .gguf in draft/ is not served as the drafter" bash -c "! grep -q -- '--spec-draft-model' '$sb/cfg/halo/llama-swap.yaml'"
+expect "without its drafter on disk the slot shows the plain served speed" "$(speed)" "25.5"
+check "doctor says the drafter is missing, and what is there instead" \
+  grep -q "draft model inkling2-mini-dspark is not on disk (draft/ holds stray.gguf" <<<"$(run doctor)"
+rm "$sb/data/halo/models/reason/draft/stray.gguf"; printf x >"$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf"
+run models spec reason draft:inkling2-mini-dspark >/dev/null
+expect "naming its own drafter shows the served drafting speed" "$(speed)" "31.9"
+run models spec reason auto >/dev/null
+rm "$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf"
 jq '."inkling2-mini-unbound".bytes = 3000' "$sb/cfg/halo/resolved.json" >"$sb/r.json" && mv "$sb/r.json" "$sb/cfg/halo/resolved.json"
 w=$(run --json plan | jq '.keys[] | select(.model=="inkling2-mini-unbound") | .weights')
 expect "a drafter not on disk is not counted for a downloaded model" "$w" "3000"
@@ -1153,6 +1161,8 @@ hfv "${pinv}rc1" python3.99
 expect "a pre-release of the tested version is an update" "$(upd update --check --json | jq -r '.huggingface_hub.update')" "true"
 hfv "${pinv%.0}" python3.99
 [ "${pinv%.0}" != "$pinv" ] && expect "a.b is a.b.0: no update" "$(upd update --check --json | jq -r '.huggingface_hub.update')" "false"
+hfv "${pinv}.post1" python3.99
+expect "a post-release of the tested version is newer, no update" "$(upd update --check --json | jq -r '.huggingface_hub.update')" "false"
 hfv "$pinv" python3.99t
 expect "a suffixed python dir (3.99t) is found" "$(upd update --check --json | jq -r '.huggingface_hub.local')" "$pinv"
 mkdir -p "$sb/data/halo/venv/lib/python3.99t/site-packages/huggingface_hub-1.0.0.dist-info"
@@ -1176,6 +1186,10 @@ upd update >/dev/null; rc=$?
 expect "update with the hf command missing succeeds" "$rc" "0"
 check "it reinstalls the installed version" grep -q -- "--force-reinstall --no-deps huggingface_hub==99.0.0" "$sb/data/halo/venv/bin/pip.args"
 check "and the command is back" test -x "$sb/data/halo/venv/bin/hf"
+rm -f "$sb/data/halo/venv/bin/hf" "$sb/data/halo/venv/bin/pip.args"
+printf '#!/bin/sh\n' >"$sb/data/halo/venv/bin/huggingface-cli"; chmod +x "$sb/data/halo/venv/bin/huggingface-cli"
+upd update >/dev/null
+check "huggingface-cli counts as the command: no reinstall" test ! -e "$sb/data/halo/venv/bin/pip.args"
 rm -rf "$sb/data/halo/venv"
 rm -rf "$sb/data/halo/whisper.cpp" "$sb/data/halo/bin/whisper-server"
 

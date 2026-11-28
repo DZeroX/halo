@@ -203,6 +203,8 @@ class Sampling(QGroupBox):
         Inkling 2 model still sends reasoning_effort."""
         self.switch, self.effort = model_thinking(model)
         if not profile:
+            # No profile: the model's template default, which thinks.
+            self.thinking.setChecked(True)
             return
         for key, w in (("temperature", self.temp), ("top_p", self.top_p), ("min_p", self.min_p),
                        ("presence_penalty", self.presence), ("repeat_penalty", self.repeat)):
@@ -215,8 +217,8 @@ class Sampling(QGroupBox):
         if think is None and "reasoning_effort" in kw:
             self.switch = "reasoning_effort"
             effort = kw["reasoning_effort"]
-            think = effort not in (0, 0.0, "none")
-            if think and _effort_number(effort):
+            think = _effort_on(effort)
+            if think:
                 self.effort = effort
         if think is not None:
             self.thinking.setChecked(bool(think))
@@ -226,7 +228,8 @@ class Sampling(QGroupBox):
         does not expect."""
         on = self.thinking.isChecked()
         if self.switch == "reasoning_effort":
-            return {"reasoning_effort": self.effort if on else 0.0}
+            off = "none" if isinstance(self.effort, str) else 0.0
+            return {"reasoning_effort": self.effort if on else off}
         return {"enable_thinking": on}
 
     def body(self, model, messages):
@@ -244,22 +247,31 @@ def _effort_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
 
 
+def _effort_on(v):
+    """A reasoning_effort that thinks: a positive number or a level other than none."""
+    return _effort_number(v) or (isinstance(v, str) and v.strip() not in ("", "none", "0"))
+
+
 def model_thinking(model):
     """(switch, effort when on) for a catalog model: reasoning_effort when its
-    profiles set that and none sets enable_thinking (Inkling 2), at the highest
-    effort they use; else enable_thinking, as Qwen templates read."""
+    profiles set that and none sets enable_thinking (Inkling 2), at the effort
+    its thinking profiles use (a number or a level name, as they give it); else
+    enable_thinking, as Qwen templates read."""
     switch, effort = "enable_thinking", 0.9
     sampling = (model or {}).get("sampling") or {}
-    efforts = []
+    efforts, levels = [], []
     for prof in sampling.values() if isinstance(sampling, dict) else []:
         kw = (prof.get("chat_template_kwargs") or {}) if isinstance(prof, dict) else {}
         if "enable_thinking" in kw:
             return "enable_thinking", 0.9
         if "reasoning_effort" in kw:
             switch = "reasoning_effort"
-            if _effort_number(kw["reasoning_effort"]):
-                efforts.append(kw["reasoning_effort"])
-    return switch, (max(efforts) if efforts else effort)
+            v = kw["reasoning_effort"]
+            if _effort_number(v):
+                efforts.append(v)
+            elif _effort_on(v):
+                levels.append(v)
+    return switch, (max(efforts) if efforts else levels[0] if levels else effort)
 
 
 def target_for(store, slot, custom):
