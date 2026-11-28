@@ -312,6 +312,40 @@ jq -n '{"nemotron-3.5-lightning": {quant: "Q4_K_M", bytes: 1, files: ["n.gguf"]}
 run _regen
 expect "a slot-keyed fast process is preloaded too" "$(preloads)" "fast inkling2-mini-unbound"
 
+echo "Memory plan: sliding windows, looped layers, drafter contexts"
+# Headers shaped like Inkling 2 Mini and its DSpark head; the expected KV is
+# what llama-server allocates for them (4352 + 170 MiB, and 1024 MiB).
+stage "$INK" reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf
+ink_resolved
+python3 - "$sb/data/halo/models/reason" <<'PY'
+import struct, sys
+def gguf(path, arch, kv):
+    def s(x):
+        b = x.encode(); return struct.pack("<Q", len(b)) + b
+    out = b"GGUF" + struct.pack("<IQQ", 3, 0, len(kv) + 1) + s("general.architecture") + struct.pack("<I", 8) + s(arch)
+    for k, t, v in kv:
+        out += s(arch + "." + k) + struct.pack("<I", t) + v
+    open(path, "wb").write(out)
+u32 = lambda n: (4, struct.pack("<I", n))
+d = sys.argv[1]
+gguf(d + "/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf", "inkling2_loop", [
+    ("block_count",) + u32(24), ("attention.head_count",) + u32(24), ("attention.head_count_kv",) + u32(8),
+    ("attention.key_length",) + u32(128), ("attention.value_length",) + u32(128),
+    ("attention.sliding_window",) + u32(1024),
+    ("attention.sliding_window_pattern", 9, struct.pack("<IQ", 7, 24) + bytes(int(i % 6 != 5) for i in range(24))),
+    ("loop.start",) + u32(6), ("loop.end",) + u32(18), ("loop.count",) + u32(3)])
+gguf(d + "/draft/dspark-Inkling-2-Mini-Q8_0.gguf", "dspark", [
+    ("block_count",) + u32(1), ("attention.head_count",) + u32(8), ("attention.head_count_kv",) + u32(8),
+    ("attention.key_length",) + u32(128), ("attention.value_length",) + u32(128)])
+PY
+out=$(HALO_TEST_ENV="HALO_UBATCH=1024" run --json plan --ctx 262144)
+row() { jq ".keys[] | select(.model==\"inkling2-mini-unbound\") | .$1" <<<"$out"; }
+expect "KV: 8 full layers at 256K, 40 sliding at window+batch, plus the drafter's" "$(row kv)" "$(( 4741660672 + 1073741824 ))"
+expect "compute grows with the batch, and the drafter has its own" "$(row compute)" "$(( 6 * 1073741824 ))"
+out=$(run --json plan --ctx 262144)
+expect "at llama.cpp's default batch the sliding cells shrink (1024+512 -> 1536)" "$(row kv)" \
+  "$(( 2176 * (8 * 262144 + 40 * 1536) + 1073741824 ))"
+
 echo "Clean keeps draft models"
 stage "$CODER_ONLY" coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf
 for f in coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf; do printf x >"$sb/data/halo/models/$f"; done

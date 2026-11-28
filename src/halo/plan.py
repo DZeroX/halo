@@ -46,6 +46,9 @@ def du_bytes(path: str) -> int:
     return total
 
 
+GGUFINFO_VERSION = "2"
+
+
 def gguf_info(h: Halo, path: str) -> dict[str, Any]:
     """The GGUF header facts the planner needs. Reading a header means walking
     the tokenizer's ~250k entries (about 150 ms), and a file's header never
@@ -55,7 +58,9 @@ def gguf_info(h: Halo, path: str) -> dict[str, Any]:
     except OSError:
         return {}
     cache_file = os.path.join(h.data_dir, "cache", "ggufinfo.json")
-    ident = "%s|%d|%d" % (path, st.st_size, st.st_mtime_ns)
+    # The suffix is the reader's version: entries from an older reader (no
+    # sliding-window or loop counts) are read again.
+    ident = "%s|%d|%d|%s" % (path, st.st_size, st.st_mtime_ns, GGUFINFO_VERSION)
     cache: dict[str, Any] = {}
     try:
         with open(cache_file) as fh:
@@ -81,7 +86,8 @@ def gguf_info(h: Halo, path: str) -> dict[str, Any]:
     # Keep entries for files that still exist; add this one.
     if not isinstance(cache, dict):
         cache = {}
-    cache = {k: v for k, v in cache.items() if os.path.exists(k.split("|", 1)[0])}
+    cache = {k: v for k, v in cache.items()
+             if k.endswith("|" + GGUFINFO_VERSION) and os.path.exists(k.split("|", 1)[0])}
     cache[ident] = info
     try:
         os.makedirs(os.path.dirname(cache_file), exist_ok=True)
@@ -92,6 +98,39 @@ def gguf_info(h: Halo, path: str) -> dict[str, Any]:
     except OSError:
         pass
     return info
+
+
+def kv_bytes(info: dict[str, Any], ctx: int, ck: str, cv: str, ub: int) -> float | None:
+    """KV cache bytes from GGUF header facts: full-attention layers hold ctx
+    tokens; sliding-window layers the window plus one batch, as llama.cpp
+    sizes them (padded to 256 cells), never more than ctx. None when the
+    header does not say."""
+    layers = info.get("kv_layers") or 0
+    heads = info.get("kv_heads") or 0
+    if layers <= 0 or heads <= 0:
+        return None
+    per_token = heads * ((info.get("key_length") or 128) * TB.get(ck, 2)
+                         + (info.get("value_length") or 128) * TB.get(cv, 2))
+    swa_cells = 0
+    swa, swa_layers = info.get("sliding_window") or 0, info.get("swa_layers") or 0
+    if swa > 0 and swa_layers > 0:
+        swa_cells = min(ctx, -(-(swa + ub) // 256) * 256)
+    return per_token * (layers * ctx + swa_layers * swa_cells)
+
+
+def compute_guess(ub: int) -> float:
+    """llama.cpp's compute buffers grow with the physical batch: about 1.5 GiB
+    at its default of 512, measured 3.3 GiB for Inkling 2 at 1024."""
+    return COMPUTE_GUESS * max(1.0, ub / 512)
+
+
+def served_ubatch(h: Halo, model_id: str) -> int:
+    """The --ubatch-size the model is served with: its override, HALO_UBATCH,
+    else llama.cpp's default of 512."""
+    for v in (S.model_override(h, model_id, "ubatch"), h.var("HALO_UBATCH")):
+        if v and v.isdigit() and int(v) > 0:
+            return int(v)
+    return 512
 
 
 def draft_bytes(h: Halo, slot: str, downloaded: bool) -> tuple[int, str]:
@@ -178,15 +217,23 @@ def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> d
                 and dpath.startswith(os.path.join(os.path.dirname(path), ""))):
             nbytes += dbytes
         layers = info.get("kv_layers") or 0
-        heads = info.get("kv_heads") or 0
-        kv = None
-        if layers > 0 and heads > 0:
-            kv = jsonfmt.num(layers * heads * ctx * ((info.get("key_length") or 128) * TB.get(ck, 2)
-                                                       + (info.get("value_length") or 128) * TB.get(cv, 2)))
+        # --ubatch-size is a llama-server setting; whisper and sd servers keep the base guess.
+        ub = served_ubatch(h, sel) if kind not in ("stt", "image") else 512
+        kv = kv_bytes(info, ctx, ck, cv, ub)
+        compute = compute_guess(ub)
+        # A drafter runs a context of its own: its KV cache (f16, llama.cpp's
+        # default for the draft) at the same size, and its compute buffers.
+        if dpath:
+            dinfo = gguf_info(h, dpath)
+            dkv = kv_bytes(dinfo, ctx, "f16", "f16", ub)
+            if dkv is not None:
+                kv = (kv or 0) + dkv
+            compute += compute_guess(ub)
         row = {"key": key, "model": sel, "group": group, "ctx": ctx, "weights": nbytes,
-               "downloaded": path is not None, "kv": kv, "compute": jsonfmt.num(COMPUTE_GUESS),
+               "downloaded": path is not None, "kv": jsonfmt.num(kv) if kv is not None else None,
+               "compute": jsonfmt.num(compute),
                "arch": info.get("arch") or None, "kv_layers": layers, "layers": info.get("layers") or 0}
-        row["total"] = jsonfmt.num(nbytes + (kv or 0) + COMPUTE_GUESS)
+        row["total"] = jsonfmt.num(nbytes + (kv or 0) + compute)
         keys.append(row)
     gtt = h.gtt_gib * 1073741824
     heavy = max([k["total"] for k in keys if k["group"] == "heavy"], default=0)

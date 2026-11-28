@@ -241,6 +241,36 @@ with _tf.TemporaryDirectory() as _d:
     _out = _json.loads(_sp.run(["./halo-resolve", "ggufinfo", _p], capture_output=True, text=True).stdout)
     t("ggufinfo: only layers with KV heads keep a cache", _out["kv_layers"], 1)
     t("ggufinfo: per-layer KV heads", _out["kv_heads"], 8)
+    # Inkling 2: sliding-window layers (a bool per block) and a looped core
+    # (blocks 6..17 three times): 8 full-attention layer instances, 40 sliding.
+    _pattern = [i % 6 != 5 for i in range(24)]
+    _p2 = _d + "/loop.gguf"
+    _gguf(_p2, [("general.architecture", 8, _struct.pack("<Q", 4) + b"loop"),
+                ("loop.block_count", 4, _struct.pack("<I", 24)),
+                ("loop.attention.head_count", 4, _struct.pack("<I", 24)),
+                ("loop.attention.head_count_kv", 9, _struct.pack("<IQ", 4, 24) + _struct.pack("<24I", *[8] * 24)),
+                ("loop.attention.key_length", 4, _struct.pack("<I", 128)),
+                ("loop.attention.sliding_window", 4, _struct.pack("<I", 1024)),
+                ("loop.attention.sliding_window_pattern", 9,
+                 _struct.pack("<IQ", 7, 24) + bytes(int(b) for b in _pattern)),
+                ("loop.loop.start", 4, _struct.pack("<I", 6)),
+                ("loop.loop.end", 4, _struct.pack("<I", 18)),
+                ("loop.loop.count", 4, _struct.pack("<I", 3))])
+    _out = _json.loads(_sp.run(["./halo-resolve", "ggufinfo", _p2], capture_output=True, text=True).stdout)
+    t("ggufinfo: full-attention layer instances, loop passes counted", _out["kv_layers"], 8)
+    t("ggufinfo: sliding-window layer instances", _out["swa_layers"], 40)
+    t("ggufinfo: layer instances", _out["layer_passes"], 48)
+    t("ggufinfo: the window", _out["sliding_window"], 1024)
+    # A pattern given as one number: every 4th block is full attention.
+    _p3 = _d + "/every4.gguf"
+    _gguf(_p3, [("general.architecture", 8, _struct.pack("<Q", 2) + b"g4"),
+                ("g4.block_count", 4, _struct.pack("<I", 8)),
+                ("g4.attention.head_count", 4, _struct.pack("<I", 8)),
+                ("g4.attention.sliding_window", 4, _struct.pack("<I", 512)),
+                ("g4.attention.sliding_window_pattern", 4, _struct.pack("<I", 4))])
+    _out = _json.loads(_sp.run(["./halo-resolve", "ggufinfo", _p3], capture_output=True, text=True).stdout)
+    t("ggufinfo: numeric pattern, full layers", _out["kv_layers"], 2)
+    t("ggufinfo: numeric pattern, sliding layers", _out["swa_layers"], 6)
 
 # --- one quant group must be one file set, never two copies summed ---
 # Xing4.0's repo ships IQ4_NL twice, the names differing only in case. Summed,

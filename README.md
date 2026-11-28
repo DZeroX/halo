@@ -675,7 +675,12 @@ halo update --check          # anything new? 'halo update --rollback' undoes a b
 
 - **The memory plan** reads each model's GGUF header for its layers and KV
   heads, so the KV cache estimate is right for hybrid models (Qwen3.6 keeps a
-  cache on only 10 of its 40 layers). Heavy models swap with each other, so
+  cache on only 10 of its 40 layers), for sliding-window layers (which keep
+  only their window plus one batch) and for looped cores (Inkling 2 runs 12
+  of its 24 blocks three times, each pass with its own cache: 8 full and 40
+  sliding layer instances, 4.4 GiB at 256K). A drafter adds its weights and
+  its own context, and compute buffers grow with `HALO_UBATCH`; measured on
+  this machine the plan lands within a few percent, on the high side. Heavy models swap with each other, so
   the worst case is one heavy, one fast and every aux model at once.
 - **Speculative decoding** guesses a few tokens cheaply and has the model
   check them in one pass. `auto` uses MTP layers when a model ships them,

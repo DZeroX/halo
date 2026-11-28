@@ -61,6 +61,11 @@ repository; a huggingface_hub newer than the tested one is kept, not
 downgraded.
 
 **Fixed.**
+- `halo plan` reads sliding-window and looped layers from the GGUF header:
+  it had counted all of Inkling's layers as full attention (12.8 GiB of KV
+  at 256K; llama-server allocates 4.4). It also counts a drafter's own
+  context and grows the compute guess with `HALO_UBATCH`. With Qwen, Inkling
+  and the image model loaded it now says 78.4 GB against 75 GiB measured.
 - A draft model whose files are resolved is looked up by name only: a stray
   `.gguf` left in a slot's `draft/` folder was served as its drafter.
   `halo doctor` says when a slot's drafter is not on disk, and what is in

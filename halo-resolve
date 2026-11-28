@@ -643,14 +643,15 @@ def read_gguf_metadata(path, wanted_suffixes=None):
             n = struct.unpack("<Q", take(8))[0]
             return take(n).decode("utf-8", "replace")
 
-        def value(t, keep=True, want_list=False):
+        def value(t, keep=True, want_list=False, want_bools=False):
             if t == 8:
                 return string() if keep else (fh.seek(struct.unpack("<Q", take(8))[0], 1) and None)
             if t == 9:
                 inner = struct.unpack("<I", take(4))[0]
                 count = struct.unpack("<Q", take(8))[0]
-                if want_list and inner in GGUF_SCALARS and inner != 7 and count <= 4096:
-                    # Small per-layer lists (head counts on hybrid models) are kept.
+                if want_list and inner in GGUF_SCALARS and (inner != 7 or want_bools) and count <= 4096:
+                    # Small per-layer lists are kept: head counts on hybrid models,
+                    # and which layers use a sliding window (a list of bools).
                     return [scalar(inner) for _ in range(count)]
                 if inner in GGUF_SCALARS:
                     fh.seek(count * struct.calcsize(GGUF_SCALARS[inner]), 1)
@@ -672,7 +673,9 @@ def read_gguf_metadata(path, wanted_suffixes=None):
         for _ in range(kv_count):
             key = string()
             t = struct.unpack("<I", take(4))[0]
-            val = value(t, want_list=key.endswith((".head_count", ".head_count_kv")))
+            swa_pattern = key.endswith(".sliding_window_pattern")
+            val = value(t, want_list=swa_pattern or key.endswith((".head_count", ".head_count_kv")),
+                        want_bools=swa_pattern)
             if val is not None:
                 meta[key] = val
         return meta
@@ -717,10 +720,36 @@ def gguf_info(path):
     key_len = int(g("attention.key_length", 0) or (embd // heads if heads else 0))
     val_len = int(g("attention.value_length", 0) or key_len)
     interval = int(g("full_attention_interval", 0) or 0)
-    if per_layer_kv:
-        kv_layers = len(kv_counts)
+    # Looped cores (Inkling 2) run blocks [loop.start, loop.end) loop.count
+    # times, and every pass keeps its own cache.
+    loop_start = int(g("loop.start", 0) or 0)
+    loop_end = int(g("loop.end", 0) or 0)
+    loop_count = int(g("loop.count", 1) or 1)
+
+    def passes(i):
+        return loop_count if loop_count > 1 and loop_start <= i < loop_end else 1
+
+    # Sliding-window layers keep only the last sliding_window tokens. The
+    # pattern is one flag per block (true: sliding) or one number n (every
+    # n-th block is full attention, the others slide).
+    swa = int(g("attention.sliding_window", 0) or 0)
+    pattern = g("attention.sliding_window_pattern")
+    if isinstance(pattern, int) and not isinstance(pattern, bool) and pattern > 1 and layers:
+        pattern = [(i % pattern) < pattern - 1 for i in range(layers)]
+    per_layer = g("attention.head_count_kv") if per_layer_kv else None
+
+    def keeps_kv(i):
+        # Per-layer KV heads: layers with 0 keep no cache at all.
+        return per_layer[i] > 0 if per_layer is not None and i < len(per_layer) else True
+
+    swa_layers = 0
+    if swa > 0 and isinstance(pattern, list) and len(pattern) == layers:
+        kv_layers = sum(passes(i) for i in range(layers) if keeps_kv(i) and not pattern[i])
+        swa_layers = sum(passes(i) for i in range(layers) if keeps_kv(i) and pattern[i])
+    elif per_layer_kv:
+        kv_layers = sum(passes(i) for i in range(len(per_layer)) if keeps_kv(i))
     else:
-        kv_layers = layers // interval if interval > 1 else layers
+        kv_layers = layers // interval if interval > 1 else sum(passes(i) for i in range(layers))
     return {
         "arch": arch,
         "name": meta.get("general.name"),
@@ -734,7 +763,9 @@ def gguf_info(path):
         "context_length": int(g("context_length", 0) or 0),
         "experts": int(g("expert_count", 0) or 0),
         "experts_used": int(g("expert_used_count", 0) or 0),
-        "sliding_window": int(g("attention.sliding_window", 0) or 0),
+        "sliding_window": swa,
+        "swa_layers": swa_layers,
+        "layer_passes": sum(passes(i) for i in range(layers)),
     }
 
 
