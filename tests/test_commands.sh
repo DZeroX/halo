@@ -443,7 +443,18 @@ check "and recorded in the history" grep -q '"kind":"sweep"' "$sb/data/halo/benc
 
 echo "Review fixes"
 ready
+: >"$calls"
 h restart >/dev/null
+# A deliberate restart clears systemd's start limit first: otherwise a few
+# restarts within 300 s leave the unit failed with start-limit-hit.
+expect "restart clears the start limit, then restarts" \
+  "$(grep -o -E 'systemctl --user (reset-failed|restart) halo-swap.service' "$calls" | cut -d' ' -f3 | paste -sd' ')" \
+  "reset-failed restart"
+h stop >/dev/null; : >"$calls"
+h start >/dev/null
+expect "start clears it too" \
+  "$(grep -o -E 'systemctl --user (reset-failed|start) halo-swap.service' "$calls" | cut -d' ' -f3 | paste -sd' ')" \
+  "reset-failed start"
 HALO_TEST_ENV="SYSTEMCTL_FAIL=1" h stop >/dev/null; rc=$?
 expect "a failing systemctl stop fails halo stop" "$rc" "4"
 HALO_TEST_ENV="SYSTEMCTL_FAIL=1" h disable >/dev/null

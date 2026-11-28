@@ -7,4 +7,5 @@ isError=false
 ]
 --- calls
 systemctl --user is-active --quiet halo-swap.service
+systemctl --user reset-failed halo-swap.service
 systemctl --user start halo-swap.service

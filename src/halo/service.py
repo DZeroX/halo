@@ -24,6 +24,14 @@ def systemctl(*args: str, quiet: bool = True) -> int:
         return 127
 
 
+def clear_start_limit(h: Halo) -> None:
+    """Forget earlier starts before one you asked for. The unit's start limit
+    (3 in 300 s) is there to stop a crash loop under Restart=on-failure, but
+    systemd counts deliberate restarts too, so a few 'halo restart's while
+    changing settings left the service failed with start-limit-hit."""
+    systemctl("reset-failed", h.service)
+
+
 def is_active(h: Halo) -> bool:
     return systemctl("is-active", "--quiet", h.service) == 0
 
@@ -99,6 +107,7 @@ def cmd_start(h: Halo, args: list[str]) -> None:
     import shutil
     if shutil.which("ss") and port_in_use(h.var("HALO_PORT")):
         raise o.die("port %s is already in use. Stop the other process or change HALO_PORT." % h.var("HALO_PORT"))
+    clear_start_limit(h)
     if systemctl("start", h.service, quiet=False) != 0:
         raise o.die("failed to start. Check: halo logs")
     o.ok("started on %s/v1" % router.endpoint_url(h))
@@ -121,6 +130,7 @@ def cmd_restart(h: Halo, args: list[str]) -> None:
     o = h.out
     write_swap_config(h)
     setup_service(h, quiet=True)
+    clear_start_limit(h)
     if systemctl("restart", h.service, quiet=False) != 0:
         raise o.die("failed to restart. Check: halo logs")
     o.ok("restarted")

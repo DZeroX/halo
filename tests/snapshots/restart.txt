@@ -6,4 +6,5 @@ rc=0
 
 --- calls
 systemctl --user daemon-reload
+systemctl --user reset-failed halo-swap.service
 systemctl --user restart halo-swap.service
