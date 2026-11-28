@@ -223,6 +223,24 @@ HALO_TEST_ENV="HALO_THINK_fast=512" run _regen
 expect "reasoning_effort 0 takes no budget" "$(params fast | jq .reasoning_budget_tokens)" "null"
 expect "and is not reasoning to Pi" "$(run pi-config | jq '.providers.halo.models[] | select(.id=="fast") | .reasoning')" "false"
 
+echo "Two chat models preload together"
+# fast+coder on one model, reason on another: one process per swap group,
+# both resident, so both load at boot when the memory plan says they fit.
+stage $'SLOT_coder="qwen3.6-35b-opus-abliterated"\nSLOT_fast="qwen3.6-35b-opus-abliterated"\nSLOT_reason="inkling2-mini-unbound"' \
+  coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+jq -n '{"qwen3.6-35b-opus-abliterated": {quant: "Q5_K", bytes: 1, files: ["q.gguf"]},
+  "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]}}' >"$sb/cfg/halo/resolved.json"
+preloads() { sed -n '/^    preload:/,$p' "$sb/cfg/halo/llama-swap.yaml" | sed -n 's/^      - "\(.*\)"$/\1/p' | paste -sd' '; }
+run _regen
+expect "fast first, then heavy" "$(preloads)" "qwen3.6-35b-opus-abliterated inkling2-mini-unbound"
+check "two-model config validates" validate
+HALO_TEST_ENV="HALO_GTT_GIB=1" run _regen
+expect "not enough memory for both: the fast one only" "$(preloads)" "qwen3.6-35b-opus-abliterated"
+stage $'SLOT_coder="qwen3.6-35b-opus-abliterated"\nSLOT_fast="none-fast"\nSLOT_reason="inkling2-mini-unbound"' \
+  coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+run _regen
+expect "two heavy processes: only the first loads (they swap)" "$(preloads)" "qwen3.6-35b-opus-abliterated"
+
 echo "Clean keeps draft models"
 stage "$CODER_ONLY" coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf
 for f in coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf; do printf x >"$sb/data/halo/models/$f"; done

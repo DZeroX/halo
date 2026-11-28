@@ -55,3 +55,8 @@ groups:
     exclusive: false
     members:
       - "qwen3.6-35b"
+
+hooks:
+  on_startup:
+    preload:
+      - "qwen3.6-35b"

@@ -268,15 +268,38 @@ def render(h: Halo) -> str:
         for k in aux:
             w('      - "%s"\n' % k)
 
-    # When one process serves every chat slot, load it at boot.
-    chat_keys = [k for k in keys if any(S.slot_kind(h, s) == "chat" for s in key_slots[k])]
-    if len(chat_keys) == 1 and chat_keys[0] != key_slot0[chat_keys[0]]:
+    preload = preload_keys(h, keys, key_slots, key_group, key_slot0)
+    if preload:
         w("\n")
         w("hooks:\n")
         w("  on_startup:\n")
         w("    preload:\n")
-        w('      - "%s"\n' % chat_keys[0])
+        for k in preload:
+            w('      - "%s"\n' % k)
     return "".join(out)
+
+
+def preload_keys(h: Halo, keys: list[str], key_slots: dict[str, list[str]], key_group: dict[str, str],
+                 key_slot0: dict[str, str]) -> list[str]:
+    """Chat processes to load at boot: the first model-keyed one of the fast
+    group, then of the heavy group. Those two groups stay resident together
+    (two heavy processes would only swap each other out), so both load when
+    the memory plan says the worst case fits; otherwise just the first."""
+    chat = [k for k in keys if k != key_slot0[k] and any(S.slot_kind(h, s) == "chat" for s in key_slots[k])]
+    picks = []
+    for group in ("fast", "heavy"):
+        first = next((k for k in chat if key_group[k] == group), None)
+        if first:
+            picks.append(first)
+    if len(picks) > 1:
+        from .plan import plan_doc
+        try:
+            fits = plan_doc(h, "")["fits"]
+        except (OSError, ValueError):
+            fits = False
+        if not fits:
+            picks = picks[:1]
+    return picks
 
 
 def vision_projector(h: Halo, slot: str, sel: str) -> str | None:

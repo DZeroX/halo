@@ -3,10 +3,12 @@ rc=0
 --- stdout
 halo start | stop | restart
 
-Controls the llama-swap service. When every chat slot shares one model (the
-default), it is preloaded at start so the first request does not wait;
-embedding, speech and image slots do not change that and load on demand. In
-other layouts models load on demand: the first request for each loads it.
+Controls the llama-swap service. At start it preloads the chat models so the
+first request does not wait: the one serving the fast group and the first one
+serving the heavy group (by default the shared Qwen model and reason's
+Inkling), both when the memory plan says they fit together, else the first.
+Embedding, speech and image slots load on demand, as do further heavy models,
+which swap with each other.
 'halo start' uses the router config as it is; 'halo restart' regenerates it
 first, so run restart after changing settings or upgrading.
 
