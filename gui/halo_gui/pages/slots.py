@@ -20,10 +20,10 @@ def model_summary(m):
     else:
         size = "%sB-A%sB" % (total, active)
     bits = [size]
-    if m.get("measured_ts"):
-        bits.append("~%s t/s" % m["measured_ts"])
     if m.get("served_spec_ts"):
-        bits.append("~%s t/s served with drafting" % m["served_spec_ts"])
+        bits.append("served ~%s t/s, ~%s with drafting" % (m.get("served_ts") or "?", m["served_spec_ts"]))
+    elif m.get("measured_ts"):
+        bits.append("~%s t/s" % m["measured_ts"])
     if m.get("swebench"):
         bits.append("SWE-bench %s*" % m["swebench"])
     if m.get("needs_fork"):
@@ -38,7 +38,7 @@ def model_card_html(m, extra=""):
         ("Repository", m.get("repo") or "–"),
         ("Parameters", model_summary(m)),
         ("Context", "%s tokens" % "{:,}".format(m.get("context") or 0) if m.get("context") else "–"),
-        ("Measured speed", "%s t/s" % m["measured_ts"] if m.get("measured_ts") else "not measured"),
+        ("Measured speed", "%s t/s raw (llama-bench)" % m["measured_ts"] if m.get("measured_ts") else "not measured"),
         ("Served", "%s t/s, %s t/s with drafting" % (m.get("served_ts") or "–", m["served_spec_ts"])
          if m.get("served_spec_ts") else "–"),
         ("With MTP", "%s t/s" % m["measured_mtp_ts"] if m.get("measured_mtp_ts") else "–"),

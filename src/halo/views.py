@@ -24,14 +24,15 @@ def _num(text: str | None) -> Any:
         return None
 
 
-def slot_speed(h: Halo, sel: str) -> str | None:
-    """The speed a slot is shown with: served through the router when measured
-    (with its speculative decoding unless HALO_MTP=0), else the MTP or raw one."""
-    if h.var("HALO_MTP") != "0":
+def slot_speed(h: Halo, slot: str, sel: str) -> str | None:
+    """The speed a slot is shown with, for what its process actually runs: with
+    the model's own drafting (MTP or its drafter) the served or MTP speed,
+    otherwise the plain served speed, else the raw one."""
+    if S.slot_drafts_own(h, slot):
         speed = S.model_field(h, sel, "served_spec_ts") or S.model_field(h, sel, "measured_mtp_ts")
-    else:
-        speed = S.model_field(h, sel, "served_ts")
-    return speed or S.model_field(h, sel, "measured_ts")
+        if speed:
+            return speed
+    return S.model_field(h, sel, "served_ts") or S.model_field(h, sel, "measured_ts")
 
 
 def slot_rows(h: Halo) -> list[list[str]]:
@@ -45,7 +46,7 @@ def slot_rows(h: Halo) -> list[list[str]]:
         nbytes = S.resolved_get(h, sel, "bytes") or ""
         path = S.slot_model_path(h, slot)
         status = "downloaded" if path is not None else "not pulled"
-        rows.append([slot, sel, quant, nbytes, status, path or "", slot_speed(h, sel) or "", S.swap_key(h, slot),
+        rows.append([slot, sel, quant, nbytes, status, path or "", slot_speed(h, slot, sel) or "", S.swap_key(h, slot),
                      S.owner_slot(h, slot), S.slot_server_missing(h, slot)])
     return rows
 
@@ -102,7 +103,7 @@ def models_list(h: Halo) -> None:
         miss = S.slot_server_missing(h, slot)
         if miss:
             status = "needs " + miss
-        speed = slot_speed(h, sel)
+        speed = slot_speed(h, slot, sel)
         o.line(fmt % (slot, sel, quant, size, status, ("~%s t/s" % speed) if speed else "-"))
     o.blank()
     if not os.path.isfile(h.resolved_file):

@@ -94,22 +94,26 @@ def gguf_info(h: Halo, path: str) -> dict[str, Any]:
     return info
 
 
-def draft_bytes(h: Halo, slot: str) -> int:
+def draft_bytes(h: Halo, slot: str, downloaded: bool) -> tuple[int, str]:
     """Weights of the draft model the slot's process loads (a DSpark head or a
-    draft:<id> model), from disk when there, else from its resolved size."""
+    draft:<id> model) and its path. For a downloaded model only a drafter on
+    disk counts: without it the router serves the model without drafting. For
+    a model still to download, its drafter's resolved or catalog size."""
     d = S.slot_draft(h, slot)
     if not d:
-        return 0
+        return 0, ""
     p = S.draft_path(h, slot, d)
     if p:
         try:
-            return os.path.getsize(p)
+            return os.path.getsize(p), p
         except OSError:
-            pass
+            return 0, ""
+    if downloaded:
+        return 0, ""
     for v in (S.resolved_get(h, d, "bytes"), S.model_field(h, d, "bytes")):
         if v and v.isdigit():
-            return int(v)
-    return 0
+            return int(v), ""
+    return 0, ""
 
 
 def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> dict[str, Any]:
@@ -149,12 +153,15 @@ def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> d
         cv = S.model_cache_type(h, sel, "v")
         info: dict[str, Any] = {}
         path = S.slot_model_path(h, slot)
+        from_du = False
         if path is not None:
             nbytes: Any = du_bytes(os.path.dirname(path))
+            from_du = True
             rb = S.resolved_get(h, sel, "bytes")
             try:
                 if rb and int(rb) > 0:
                     nbytes = int(rb)
+                    from_du = False
             except ValueError:
                 pass
             if kind != "stt":
@@ -164,7 +171,12 @@ def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> d
             nbytes = jsonfmt.loads(rb) if rb else 0
         if not isinstance(nbytes, (int, float)) or isinstance(nbytes, bool):
             nbytes = 0
-        nbytes += draft_bytes(h, slot)
+        dbytes, dpath = draft_bytes(h, slot, path is not None)
+        # Sized from the model's folder (no resolved size), that folder's draft/
+        # is already counted.
+        if not (from_du and dpath and path is not None
+                and dpath.startswith(os.path.join(os.path.dirname(path), ""))):
+            nbytes += dbytes
         layers = info.get("kv_layers") or 0
         heads = info.get("kv_heads") or 0
         kv = None

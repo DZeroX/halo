@@ -767,9 +767,9 @@ slot's profile pins thinking on or off (coder and reason think, fast does
 not), and it wins over Pi's thinking level, so switch slots with /model to
 switch thinking; a slot pinned off is not a reasoning model to Pi. With
 HALO_SLOT_PARAMS=0, Pi's /thinking turns it on and off itself. Inkling 2 sets
-thinking with reasoning_effort instead, which Pi cannot send: its slots are
-reasoning models only while a profile pins thinking on, and /thinking does
-not change them. With
+thinking with reasoning_effort instead, which Pi cannot send: its slots think
+(and are reasoning models) unless a profile pins thinking off, and /thinking
+does not change them. With
 HALO_VISION=1, slots with a vision projector accept images.
 
 The id stays the slot name, because that is what llama-swap routes on. The

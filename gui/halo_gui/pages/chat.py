@@ -197,8 +197,11 @@ class Sampling(QGroupBox):
         for w in (self.temp, self.top_p, self.top_k, self.min_p, self.presence, self.repeat, self.thinking):
             w.setEnabled(custom)
 
-    def load_profile(self, profile):
-        self.switch, self.effort = "enable_thinking", 0.9
+    def load_profile(self, profile, model=None):
+        """Sampling defaults from the slot's profile. The thinking switch comes
+        from the model (any of its profiles), so a slot without a profile on an
+        Inkling 2 model still sends reasoning_effort."""
+        self.switch, self.effort = model_thinking(model)
         if not profile:
             return
         for key, w in (("temperature", self.temp), ("top_p", self.top_p), ("min_p", self.min_p),
@@ -213,7 +216,7 @@ class Sampling(QGroupBox):
             self.switch = "reasoning_effort"
             effort = kw["reasoning_effort"]
             think = effort not in (0, 0.0, "none")
-            if think and isinstance(effort, (int, float)) and not isinstance(effort, bool):
+            if think and _effort_number(effort):
                 self.effort = effort
         if think is not None:
             self.thinking.setChecked(bool(think))
@@ -235,6 +238,28 @@ class Sampling(QGroupBox):
                          "presence_penalty": self.presence.value(), "repeat_penalty": self.repeat.value(),
                          "chat_template_kwargs": self.thinking_kwargs()})
         return body
+
+
+def _effort_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+
+def model_thinking(model):
+    """(switch, effort when on) for a catalog model: reasoning_effort when its
+    profiles set that and none sets enable_thinking (Inkling 2), at the highest
+    effort they use; else enable_thinking, as Qwen templates read."""
+    switch, effort = "enable_thinking", 0.9
+    sampling = (model or {}).get("sampling") or {}
+    efforts = []
+    for prof in sampling.values() if isinstance(sampling, dict) else []:
+        kw = (prof.get("chat_template_kwargs") or {}) if isinstance(prof, dict) else {}
+        if "enable_thinking" in kw:
+            return "enable_thinking", 0.9
+        if "reasoning_effort" in kw:
+            switch = "reasoning_effort"
+            if _effort_number(kw["reasoning_effort"]):
+                efforts.append(kw["reasoning_effort"])
+    return switch, (max(efforts) if efforts else effort)
 
 
 def target_for(store, slot, custom):
@@ -359,7 +384,7 @@ class ChatTab(QWidget):
         s = next((x for x in self.ctx.store.slots() if x["slot"] == slot), {})
         m = self.ctx.store.model(s.get("selected")) or {}
         profile_name = ((self.ctx.store.options or {}).get("slots", {}).get(slot) or {}).get("profile")
-        self.sampling.load_profile((m.get("sampling") or {}).get(profile_name))
+        self.sampling.load_profile((m.get("sampling") or {}).get(profile_name), m)
 
     # -- conversations -----------------------------------------------------------
     def load_list(self):

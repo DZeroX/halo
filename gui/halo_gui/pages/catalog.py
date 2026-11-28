@@ -70,8 +70,10 @@ class CatalogPage(Page):
                 W.cell(", ".join([m.get("slot") or ""] + (m.get("also") or []))),
                 W.cell(params),
                 W.cell("%dK" % (m["context"] // 1024) if m.get("context") else "–", align="right"),
-                W.cell(m.get("measured_ts") or "–", align="right"),
-                # Served with its speculative decoding (MTP or a drafter) when measured.
+                # Served speeds (through the router, with the slot's sampling) are only
+                # shown beside each other, never beside llama-bench's raw figure.
+                W.cell((m.get("served_ts") if m.get("served_spec_ts") else m.get("measured_ts")) or "–",
+                       align="right", tip="served through the router" if m.get("served_spec_ts") else "llama-bench"),
                 W.cell(m.get("served_spec_ts") or m.get("measured_mtp_ts") or "–", align="right"),
                 W.cell(m.get("swebench") or "–", align="right"),
                 W.cell(res.get("quant") or "–"),

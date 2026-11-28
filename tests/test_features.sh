@@ -216,8 +216,34 @@ out=$(run pi-config)
 expect "Pi sees reason as reasoning" "$(jq '.providers.halo.models[] | select(.id=="reason") | .reasoning' <<<"$out")" "true"
 expect "with no qwen thinking format" "$(jq '.providers.halo.models[] | select(.id=="reason") | .compat' <<<"$out")" "null"
 out=$(HALO_TEST_ENV="HALO_SLOT_PARAMS=0" run pi-config)
-expect "without profiles nothing turns its thinking on or off: not reasoning to Pi" \
-  "$(jq '.providers.halo.models[] | select(.id=="reason") | .reasoning' <<<"$out")" "false"
+expect "without profiles it thinks at its template's default: still reasoning to Pi" \
+  "$(jq '.providers.halo.models[] | select(.id=="reason") | .reasoning' <<<"$out")" "true"
+# A slot's speed follows what its process runs: served with DSpark under auto,
+# served plain when drafting is off.
+speed() { run --json models list | jq -r '.slots[] | select(.slot=="reason") | .speed_ts'; }
+expect "auto shows the served DSpark speed" "$(speed)" "31.9"
+run models spec reason none >/dev/null
+expect "spec none shows the served plain speed" "$(speed)" "25.5"
+run models spec reason auto >/dev/null
+expect "HALO_MTP=0 shows the plain speed too" "$(HALO_TEST_ENV="HALO_MTP=0" speed)" "25.5"
+# The memory plan counts the drafter once, and only one the router will load.
+jq '."inkling2-mini-unbound".bytes = 0' "$sb/cfg/halo/resolved.json" >"$sb/r.json" && mv "$sb/r.json" "$sb/cfg/halo/resolved.json"
+head -c 3000 /dev/zero >"$sb/data/halo/models/reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"
+head -c 500 /dev/zero >"$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf"
+rm -f "$sb/data/halo/models/reason/draft/old-draft.gguf"
+w1=$(run --json plan | jq '.keys[] | select(.model=="inkling2-mini-unbound") | .weights')
+mv "$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf" "$sb/dspark.keep"
+w0=$(run --json plan | jq '.keys[] | select(.model=="inkling2-mini-unbound") | .weights')
+# 500 bytes of drafter (plus its directory entry), not twice that.
+check "sized from its folder, the drafter in draft/ is counted once" test "$(( w1 - w0 ))" -ge 500 -a "$(( w1 - w0 ))" -lt 1000
+mv "$sb/dspark.keep" "$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf"
+printf x >"$sb/data/halo/models/reason/draft/stray.gguf"
+rm "$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf"
+run _regen
+check "a stray .gguf in draft/ is not served as the drafter" bash -c "! grep -q -- '--spec-draft-model' '$sb/cfg/halo/llama-swap.yaml'"
+jq '."inkling2-mini-unbound".bytes = 3000' "$sb/cfg/halo/resolved.json" >"$sb/r.json" && mv "$sb/r.json" "$sb/cfg/halo/resolved.json"
+w=$(run --json plan | jq '.keys[] | select(.model=="inkling2-mini-unbound") | .weights')
+expect "a drafter not on disk is not counted for a downloaded model" "$w" "3000"
 # Slots sharing one process share its drafter: the first explicit choice
 # among them decides for pull and clean, as it does for the router.
 stage $'SLOT_coder="inkling2-mini-unbound"\nSLOT_fast="none-fast"\nSLOT_reason="inkling2-mini-unbound"' \
@@ -1115,6 +1141,23 @@ expect "the working whisper-server stays" "$("$sb/data/halo/bin/whisper-server")
 out=$(upd update --check --json)
 expect "check still offers the whisper.cpp update" "$(jq -r '.whisper_cpp.update' <<<"$out")" "true"
 expect "from the commit that is installed" "$(jq -r '.whisper_cpp.local' <<<"$out")" "$shaW2"
+# Versions: a pre-release of the tested one is older; 2.5 is 2.5.0.
+pinv=$(jq -r '.huggingface_hub.version' "$repo/upstream.lock.json")
+hfv() {
+  rm -rf "$sb/data/halo/venv"
+  mkdir -p "$sb/data/halo/venv/bin" "$sb/data/halo/venv/lib/$2/site-packages/huggingface_hub-$1.dist-info"
+  printf 'home = /usr/bin\nversion = 3.99.1\n' >"$sb/data/halo/venv/pyvenv.cfg"
+  printf '#!/bin/sh\nexit 9\n' >"$sb/data/halo/venv/bin/python"; chmod +x "$sb/data/halo/venv/bin/python"
+}
+hfv "${pinv}rc1" python3.99
+expect "a pre-release of the tested version is an update" "$(upd update --check --json | jq -r '.huggingface_hub.update')" "true"
+hfv "${pinv%.0}" python3.99
+[ "${pinv%.0}" != "$pinv" ] && expect "a.b is a.b.0: no update" "$(upd update --check --json | jq -r '.huggingface_hub.update')" "false"
+hfv "$pinv" python3.99t
+expect "a suffixed python dir (3.99t) is found" "$(upd update --check --json | jq -r '.huggingface_hub.local')" "$pinv"
+mkdir -p "$sb/data/halo/venv/lib/python3.99t/site-packages/huggingface_hub-1.0.0.dist-info"
+expect "a leftover older dist-info does not win" "$(upd update --check --json | jq -r '.huggingface_hub.local')" "$pinv"
+rm -rf "$sb/data/halo/venv"
 # A huggingface_hub newer than the tested one is kept, not downgraded.
 mkdir -p "$sb/data/halo/venv/bin" "$sb/data/halo/venv/lib/python3.99/site-packages/huggingface_hub-99.0.0.dist-info"
 printf 'home = /usr/bin\nversion = 3.99.1\n' >"$sb/data/halo/venv/pyvenv.cfg"
@@ -1126,6 +1169,13 @@ check "the text says it is newer" grep -q "newer than the tested" <<<"$(upd upda
 out=$(upd update); rc=$?
 expect "update keeps it" "$rc" "0"
 check "and says so" grep -q "huggingface_hub 99.0.0 is newer than the tested" <<<"$out"
+# Its hf command missing: put it back at the same version, never the tested one.
+printf '#!/bin/sh\necho "$*" >>"$(dirname "$0")/pip.args"\nprintf "#!/bin/sh\\n" >"$(dirname "$0")/hf"; chmod +x "$(dirname "$0")/hf"\n' \
+  >"$sb/data/halo/venv/bin/pip"; chmod +x "$sb/data/halo/venv/bin/pip"
+upd update >/dev/null; rc=$?
+expect "update with the hf command missing succeeds" "$rc" "0"
+check "it reinstalls the installed version" grep -q -- "--force-reinstall --no-deps huggingface_hub==99.0.0" "$sb/data/halo/venv/bin/pip.args"
+check "and the command is back" test -x "$sb/data/halo/venv/bin/hf"
 rm -rf "$sb/data/halo/venv"
 rm -rf "$sb/data/halo/whisper.cpp" "$sb/data/halo/bin/whisper-server"
 

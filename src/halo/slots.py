@@ -355,8 +355,14 @@ def draft_dir(h: Halo, slot: str) -> str:
 
 
 def draft_path(h: Halo, slot: str, model_id: str) -> str | None:
+    """The draft model's file in the slot's draft/ folder. Any .gguf there will
+    do only while the draft has no resolved files (as for a main model): once
+    its files are known, a stray file is not served as its drafter."""
     d = draft_dir(h, slot)
-    return model_path_in(h, d, model_id, False) or model_path_in(h, d, model_id, True)
+    found = model_path_in(h, d, model_id, False)
+    if found or resolved_files(h, model_id):
+        return found
+    return model_path_in(h, d, model_id, True)
 
 
 def model_has_mtp(h: Halo, model_id: str) -> bool:
@@ -415,6 +421,20 @@ def speed_note(h: Halo, model_id: str) -> str:
         return " (served: %s)" % ", ".join(parts)
     mtp = model_field(h, model_id, "measured_mtp_ts")
     return " (%s with %s)" % (mtp, label) if mtp else ""
+
+
+def slot_drafts_own(h: Halo, slot: str) -> bool:
+    """Whether the process serving `slot` drafts with its model's own MTP layers
+    or catalog drafter, the setup its served_spec_ts and measured_mtp_ts were
+    measured with ('auto' unless HALO_MTP=0, or 'mtp')."""
+    slots = process_slots(h, slot)
+    spec = process_spec(h, slots)
+    sel = selected_for_slot(h, slots[0])
+    if spec == "mtp":
+        return model_has_mtp(h, sel)
+    if spec == "auto" and h.var("HALO_MTP") != "0":
+        return model_has_mtp(h, sel) or bool(model_drafter(h, sel))
+    return False
 
 
 def slot_draft(h: Halo, slot: str) -> str:

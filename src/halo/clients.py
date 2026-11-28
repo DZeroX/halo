@@ -110,16 +110,13 @@ def pi_doc(h: Halo, url: str | None = None, key: str = "") -> tuple[dict, str, s
             # last), so a slot pinned off is not a reasoning model to Pi.
             # Models without a switch stay non-reasoning: Pi cannot turn
             # their thinking on or off. Pi drives enable_thinking itself
-            # (qwen-chat-template); a reasoning_effort model (Inkling 2)
-            # thinks only as its slot profile says, since Pi cannot send
-            # that switch: it is a reasoning model only while a profile pins
-            # thinking on (not with HALO_SLOT_PARAMS=0).
+            # (qwen-chat-template). A reasoning_effort model (Inkling 2) thinks
+            # at its template's default unless a profile pins it off, and Pi
+            # cannot send that switch, so its /thinking level does not apply.
             params = S.slot_profile_params(h, sid) or {}
+            m["reasoning"] = not S.thinking_off(params)
             if switch == "enable_thinking":
-                m["reasoning"] = not S.thinking_off(params)
                 m["compat"] = {"thinkingFormat": "qwen-chat-template"}
-            else:
-                m["reasoning"] = S.thinking_switch(params) == "reasoning_effort" and not S.thinking_off(params)
         models.append(m)
     doc = {"$schema": "https://pi.dev/schemas/models.schema.json",
            "providers": {"halo": {"name": "halo (local)", "baseUrl": url or router.endpoint_url(h) + "/v1",

@@ -290,7 +290,7 @@ def checkout_pin(h: Halo, name: str, d: str, repo: str) -> None:
     o = h.out
     p = upstream.pin(h, name)
     commit = p.get("commit") or ""
-    if not commit or p.get("repo") != repo:
+    if not commit or not same_repo(p.get("repo") or "", repo):
         return
     if git("-C", d, "fetch", "--depth", "1", "origin", commit) != 0 or git("-C", d, "reset", "--hard", commit) != 0:
         o.warn("could not check out the tested %s commit %s; building the newest instead" % (name, commit[:12]))
@@ -396,7 +396,7 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
         if git("clone", "--depth", "1", *extra, repo, d) != 0:
             raise BuildFailed("could not clone %s. Network issue?" % name)
         checkout_pin(h, name, d, repo)
-        if submodules and upstream.pin(h, name).get("repo") == repo:
+        if submodules and same_repo(upstream.pin(h, name).get("repo") or "", repo):
             git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive")
     b = os.path.join(d, "build-vulkan")
     if run(["cmake", "-S", d, "-B", b, "-DCMAKE_BUILD_TYPE=Release", *cmake_flags,
@@ -527,8 +527,25 @@ def hf_venv_python(h: Halo) -> str:
 
 
 def version_key(v: str) -> tuple[int, ...]:
-    """'2.5.0' -> (2, 5, 0); suffixes such as rc1 are ignored."""
-    return tuple(int(x) for x in re.findall(r"\d+", v.split("+")[0])[:4])
+    """The release part of a version, padded: '2.5' and '2.5.0' -> (2, 5, 0, 0).
+    A suffix (2.5.0rc1, 2.5.0.dev3) is not part of it; see version_final."""
+    m = re.match(r"\d+(?:\.\d+)*", v.strip())
+    parts = [int(x) for x in m.group(0).split(".")] if m else []
+    return tuple((parts + [0, 0, 0, 0])[:4])
+
+
+def version_final(v: str) -> bool:
+    """A plain release, not a pre-release or dev build."""
+    return bool(re.fullmatch(r"\d+(?:\.\d+)*", v.strip()))
+
+
+def version_newer(local: str, pin: str) -> bool:
+    """local is past pin: a later release, or a pre-release of a later one."""
+    return bool(local and pin) and version_key(local) > version_key(pin)
+
+
+def version_same(local: str, pin: str) -> bool:
+    return bool(local and pin) and version_key(local) == version_key(pin) and version_final(local)
 
 
 def hf_venv_version(h: Halo) -> str:
@@ -544,12 +561,17 @@ def hf_venv_version(h: Halo) -> str:
                     pyver = ".".join(v.strip().split(".")[:2])
     except OSError:
         pass
-    pattern = "python%s" % pyver if pyver else "python*"
-    for d in sorted(glob.glob(os.path.join(venv, "lib", pattern, "site-packages", "huggingface_hub-*.dist-info"))):
-        m = re.fullmatch(r"huggingface_hub-(.+)\.dist-info", os.path.basename(d))
-        if m:
-            return m.group(1)
-    return ""
+    found: list[str] = []
+    # The venv's own python first (3.13t-style suffixes included), then any.
+    for pattern in (["python%s*" % pyver] if pyver else []) + ["python*"]:
+        for d in glob.glob(os.path.join(venv, "lib", pattern, "site-packages", "huggingface_hub-*.dist-info")):
+            m = re.fullmatch(r"huggingface_hub-(.+)\.dist-info", os.path.basename(d))
+            if m:
+                found.append(m.group(1))
+        if found:
+            break
+    # A leftover dist-info beside the live one: the highest version is the live one.
+    return max(found, key=lambda v: (version_key(v), version_final(v))) if found else ""
 
 
 def same_repo(a: str, b: str) -> bool:
@@ -575,8 +597,14 @@ def update_all(h: Halo) -> None:
                 o.warn("%s was not updated (%s); the installed %s stays" % (name, e, target))
     if hf_venv_python(h):
         local, pin = hf_venv_version(h), upstream.pin(h, "huggingface_hub").get("version") or ""
-        if local and pin and version_key(local) > version_key(pin):
+        if version_newer(local, pin):
             o.note("huggingface_hub %s is newer than the tested %s; kept" % (local, pin))
+            if not os.access(os.path.join(h.data_dir, "venv", "bin", "hf"), os.X_OK):
+                # Keep the version, but put its CLI back.
+                pip = os.path.join(h.data_dir, "venv", "bin", "pip")
+                if run([pip, "install", "--quiet", "--force-reinstall", "--no-deps",
+                        "huggingface_hub==%s" % local]) != 0 or not hf_cli(h):
+                    o.warn("the hf command is missing from halo's venv; reinstall with: halo setup --with-hf")
         else:
             try:
                 install_hf_venv(h)
@@ -630,7 +658,8 @@ def update_check(h: Halo) -> None:
         aux[name] = (a_local, a_remote, a_pin)
     hf_local = hf_venv_version(h) if hf_venv_python(h) else ""
     pin_hf = upstream.pin(h, "huggingface_hub").get("version") or ""
-    hf_newer = bool(hf_local and pin_hf and version_key(hf_local) > version_key(pin_hf))
+    hf_newer = version_newer(hf_local, pin_hf)
+    hf_update = bool(hf_local and pin_hf) and not hf_newer and not version_same(hf_local, pin_hf)
     if h.json:
         def n(v: str):
             return v or None
@@ -645,7 +674,7 @@ def update_check(h: Halo) -> None:
                 "local": n(a_local), "remote": n(a_remote), "update": bool(a_local and a_remote and a_local != a_remote),
                 "tested": n(a_pin)}
         report["huggingface_hub"] = {"local": n(hf_local),
-                                     "update": bool(hf_local and pin_hf and hf_local != pin_hf and not hf_newer),
+                                     "update": hf_update,
                                      "tested": n(pin_hf)}
         o.line(jsonfmt.pretty(report))
         return
@@ -690,7 +719,7 @@ def update_check(h: Halo) -> None:
         o.say("huggingface_hub")
         if hf_newer:
             o.ok("%s, newer than the tested %s; update keeps it" % (hf_local, pin_hf))
-        elif pin_hf and hf_local != pin_hf:
+        elif hf_update:
             o.ok("update available: %s -> %s (the tested version)" % (hf_local, pin_hf))
         else:
             o.ok("at the tested version (%s)" % hf_local)

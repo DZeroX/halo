@@ -308,6 +308,12 @@ try:
       sp.thinking_kwargs())
     sp.load_profile(None)
     t("no profile: enable_thinking again", "enable_thinking" in sp.thinking_kwargs(), sp.thinking_kwargs())
+    inkling = {"sampling": {"thinking": {"chat_template_kwargs": {"reasoning_effort": 0.9}},
+                            "instruct": {"chat_template_kwargs": {"reasoning_effort": 0.0}}}}
+    sp.load_profile(None, inkling)
+    sp.thinking.setChecked(False)
+    t("a slot without a profile on an Inkling model still sends reasoning_effort",
+      sp.thinking_kwargs() == {"reasoning_effort": 0.0}, sp.thinking_kwargs())
     sp.load_profile({"chat_template_kwargs": {"enable_thinking": True}})  # back to the Qwen slot's switch
     chats = os.path.join(data, "chats")
     t("chat saved privately", os.path.isdir(chats) and oct(os.stat(chats).st_mode)[-3:] == "700")
