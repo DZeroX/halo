@@ -3,16 +3,19 @@ rc=0
 halo update [--check|--rollback]
 
 Rebuilds llama.cpp from the latest upstream commit, downloads the latest
-llama-swap release, then regenerates the router config and restarts the
+llama-swap release, rebuilds whisper.cpp and stable-diffusion.cpp from their
+latest commits when setup installed them, moves the --with-hf venv to the
+tested huggingface_hub, then regenerates the router config and restarts the
 service if it was running. Nothing working is replaced until the new one is
 checked: the new llama-server must accept every flag your router config uses,
 the llama-swap download must match the sha256 GitHub publishes for it, and the
 new llama-swap must accept your config. If a check fails, the installed
-binaries stay and halo says why.
+binaries stay and halo says why. A whisper.cpp or stable-diffusion.cpp that
+does not build keeps its installed binary and does not fail the update.
 
-  --check      say whether llama.cpp or llama-swap have updates, whether a
-               rollback target exists, and the tested versions pinned in
-               upstream.lock.json; changes nothing
+  --check      say whether llama.cpp, llama-swap and the installed optional
+               parts have updates, whether a rollback target exists, and the
+               tested versions pinned in upstream.lock.json; changes nothing
   --rollback   rebuild the last commit that built (last-known-good). The
                commit being left becomes the new target, so a second
                rollback returns. Asks first; scripts pass --yes.

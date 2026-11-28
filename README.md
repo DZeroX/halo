@@ -200,8 +200,10 @@ whisper.cpp commits, the llama-swap release and the huggingface_hub version
 on this hardware. Re-running setup on an existing install moves llama.cpp to
 the newest commit, as `update` does, and a repository you point halo at with
 `HALO_*_REPO` is followed as it is, not pinned. `halo update`
-moves to the newest llama.cpp and llama-swap, but checks them before they
-replace anything that works:
+moves to the newest llama.cpp and llama-swap, rebuilds whisper.cpp and
+stable-diffusion.cpp from their newest commits when they are installed, and
+moves the `--with-hf` venv to the tested huggingface_hub. It checks llama.cpp
+and llama-swap before they replace anything that works:
 
 - the new llama-server must accept every flag your router config uses;
 - the llama-swap download must match the sha256 GitHub publishes for it
@@ -209,8 +211,10 @@ replace anything that works:
 - the new llama-swap must accept your router config (`-validate`, when that
   llama-swap supports it).
 
-If a check fails, the installed binaries stay and halo says why. `halo update
---check` shows what is available against the tested pins, `halo update
+If a check fails, the installed binaries stay and halo says why; a
+whisper.cpp or stable-diffusion.cpp that does not build keeps its installed
+binary without failing the update. `halo update
+--check` shows what is available for every installed part against the tested pins, `halo update
 --rollback` returns to the llama.cpp commit you had before, and `halo doctor`
 checks the installed binaries against your config at any time. What is
 installed is recorded in `~/.local/share/halo/upstream.installed.json`.

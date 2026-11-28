@@ -22,6 +22,7 @@ import urllib.request
 from . import jsonfmt, upstream
 from . import slots as S
 from .context import Halo
+from .output import HaloExit
 from .swapconfig import write_swap_config
 from .views import hf_cli
 
@@ -485,10 +486,48 @@ def cmd_update(h: Halo, args: list[str]) -> None:
     with_lock(h, update_all, h)
 
 
+# Optional components that `halo update` rebuilds when `halo setup` installed them.
+AUX_BUILDS = (("whisper.cpp", "whisper-server"), ("stable-diffusion.cpp", "sd-server"))
+
+
+def aux_installed(h: Halo, name: str, target: str) -> bool:
+    return (os.path.isdir(os.path.join(h.data_dir, name, ".git"))
+            and os.access(os.path.join(h.bin_dir, target), os.X_OK))
+
+
+def hf_venv_python(h: Halo) -> str:
+    p = os.path.join(h.data_dir, "venv", "bin", "python")
+    return p if os.access(p, os.X_OK) else ""
+
+
+def hf_venv_version(h: Halo) -> str:
+    """The huggingface_hub version in halo's private venv, from its dist-info (no subprocess)."""
+    for d in glob.glob(os.path.join(h.data_dir, "venv", "lib", "python*", "site-packages", "huggingface_hub-*.dist-info")):
+        m = re.fullmatch(r"huggingface_hub-(.+)\.dist-info", os.path.basename(d))
+        if m:
+            return m.group(1)
+    return ""
+
+
 def update_all(h: Halo) -> None:
+    """llama.cpp and llama-swap move to the newest; whisper.cpp and stable-diffusion.cpp
+    are rebuilt from their newest commit when installed, and halo's hf venv moves to the
+    tested huggingface_hub. A failure in those optional parts keeps what was installed."""
     from .service import cmd_restart, is_active
+    o = h.out
     setup_llama_cpp(h)
     setup_llama_swap(h, True)
+    for name, target in AUX_BUILDS:
+        if aux_installed(h, name, target):
+            try:
+                (setup_whisper if name == "whisper.cpp" else setup_sd)(h)
+            except HaloExit:
+                o.warn("%s was not updated; the installed %s stays" % (name, target))
+    if hf_venv_python(h):
+        try:
+            setup_hf_venv(h)
+        except HaloExit:
+            o.warn("the Hugging Face CLI was not updated; the installed one stays")
     write_swap_config(h)
     if is_active(h):
         cmd_restart(h, [])
@@ -514,15 +553,36 @@ def update_check(h: Halo) -> None:
         pass
     pin_cpp = upstream.pin(h, "llama.cpp").get("commit") or ""
     pin_swap = upstream.pin(h, "llama-swap").get("tag") or ""
+    aux = {}
+    for name, target in AUX_BUILDS:
+        d = os.path.join(h.data_dir, name)
+        a_local = head_sha(d) if aux_installed(h, name, target) else ""
+        a_remote = ""
+        if a_local:
+            # The clone's own origin: what `halo update` would fetch from.
+            rc, url = capture(["git", "-C", d, "remote", "get-url", "origin"])
+            if rc == 0 and url.strip():
+                _rc, out = capture(["git", "ls-remote", url.strip(), "refs/heads/master"])
+                a_remote = out.split("\t", 1)[0].strip() if out else ""
+        aux[name] = (a_local, a_remote, upstream.pin(h, name).get("commit") or "")
+    hf_local = hf_venv_version(h) if hf_venv_python(h) else ""
+    pin_hf = upstream.pin(h, "huggingface_hub").get("version") or ""
     if h.json:
         def n(v: str):
             return v or None
-        o.line(jsonfmt.pretty({
+        report = {
             "llama_cpp": {"local": n(local), "remote": n(remote), "update": bool(local and remote and local != remote),
                           "last_known_good": n(lkg), "can_rollback": bool(lkg and lkg != local), "tested": n(pin_cpp)},
             "llama_swap": {"local": n(swap_local), "remote": n(swap_remote),
                            "update": bool(swap_local and swap_remote and swap_local != swap_remote),
-                           "tested": n(pin_swap)}}))
+                           "tested": n(pin_swap)}}
+        for name, (a_local, a_remote, a_pin) in aux.items():
+            report[name.replace(".", "_").replace("-", "_")] = {
+                "local": n(a_local), "remote": n(a_remote), "update": bool(a_local and a_remote and a_local != a_remote),
+                "tested": n(a_pin)}
+        report["huggingface_hub"] = {"local": n(hf_local), "update": bool(hf_local and pin_hf and hf_local != pin_hf),
+                                     "tested": n(pin_hf)}
+        o.line(jsonfmt.pretty(report))
         return
     o.say("llama.cpp")
     if not local:
@@ -548,6 +608,25 @@ def update_check(h: Halo) -> None:
         o.ok("update available: %s -> %s" % (swap_local, swap_remote))
     if pin_swap and swap_local and pin_swap != swap_local:
         o.note("tested pin: %s (upstream.lock.json)" % pin_swap)
+    # Optional parts: shown only when installed, so a plain install reads as before.
+    for name, (a_local, a_remote, a_pin) in aux.items():
+        if not a_local:
+            continue
+        o.say(name)
+        if not a_remote:
+            o.warn("could not reach its repository")
+        elif a_local == a_remote:
+            o.ok("up to date (%s)" % a_local[:12])
+        else:
+            o.ok("update available: %s -> %s" % (a_local[:12], a_remote[:12]))
+        if a_pin and a_pin != a_local:
+            o.note("tested pin: %s (upstream.lock.json)" % a_pin[:12])
+    if hf_local:
+        o.say("huggingface_hub")
+        if pin_hf and hf_local != pin_hf:
+            o.ok("update available: %s -> %s (the tested version)" % (hf_local, pin_hf))
+        else:
+            o.ok("at the tested version (%s)" % hf_local)
 
 
 def update_rollback(h: Halo) -> None:

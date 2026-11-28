@@ -951,6 +951,48 @@ expect "a missing build output fails the update" "$rc" "1"
 expect "and the stream still ends" "$(tail -n1 <<<"$out")" '{"ev":"done","rc":1}'
 check "with no traceback" bash -c "! grep -q Traceback '$sb/stderr'"
 
+echo "update rebuilds the optional parts it finds installed"
+# whisper.cpp as setup leaves it (a clone plus its binary): update fetches its
+# newest commit and rebuilds it; one that does not build keeps the old binary
+# and does not fail the update.
+wsrc="$sb/wsrc"; rm -rf "$wsrc" "$sb/data/halo/whisper.cpp"; mkdir -p "$wsrc"
+git -C "$wsrc" init -q -b master && git -C "$wsrc" config user.email t@t && git -C "$wsrc" config user.name t
+git -C "$wsrc" config uploadpack.allowAnySHA1InWant true
+echo w1 >"$wsrc/f" && git -C "$wsrc" add f && git -C "$wsrc" commit -qm W1
+git clone -q "$wsrc" "$sb/data/halo/whisper.cpp"
+printf '#!/bin/sh\necho old\n' >"$sb/data/halo/bin/whisper-server"; chmod +x "$sb/data/halo/bin/whisper-server"
+cat >"$sb/fakebin/cmake" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = "--build" ]; then
+  [ "$(cat "$(dirname "$2")/f")" = wbad ] && exit 1
+  sha=$(git -C "$(dirname "$2")" rev-parse HEAD)
+  mkdir -p "$2/bin"
+  for b in llama-server llama-bench whisper-server; do printf '#!/bin/sh\necho %s\n' "$sha" >"$2/bin/$b"; chmod +x "$2/bin/$b"; done
+fi
+exit 0
+STUB
+echo w2 >"$wsrc/f" && git -C "$wsrc" commit -qam W2
+shaW2=$(git -C "$wsrc" rev-parse HEAD)
+echo u2 >"$src/f" && git -C "$src" commit -qam U2
+out=$(upd update --check --json)
+expect "check sees the whisper.cpp update" "$(jq -r '.whisper_cpp.update' <<<"$out")" "true"
+expect "and reports its tested pin" "$(jq -r '.whisper_cpp.tested' <<<"$out")" "$(jq -r '."whisper.cpp".commit' "$repo/upstream.lock.json")"
+expect "stable-diffusion.cpp, not installed, has no local build" "$(jq -r '.stable_diffusion_cpp.local' <<<"$out")" "null"
+expect "no hf venv, nothing to update" "$(jq -r '.huggingface_hub.update' <<<"$out")" "false"
+check "text check lists whisper.cpp" grep -q "whisper.cpp" <<<"$(upd update --check)"
+upd update >/dev/null; rc=$?
+expect "update with whisper.cpp installed succeeds" "$rc" "0"
+expect "whisper-server rebuilt from its newest commit" "$("$sb/data/halo/bin/whisper-server")" "$shaW2"
+expect "and recorded" "$(jq -r '."whisper.cpp".commit' "$sb/data/halo/upstream.installed.json")" "$shaW2"
+echo wbad >"$wsrc/f" && git -C "$wsrc" commit -qam W3
+echo u3 >"$src/f" && git -C "$src" commit -qam U3
+out=$(upd update); rc=$?
+expect "a whisper.cpp that does not build does not fail the update" "$rc" "0"
+check "and says it was kept" grep -q "whisper.cpp was not updated" <<<"$out"
+expect "llama.cpp still moved on" "$("$sb/data/halo/bin/llama-server")" "$(git -C "$src" rev-parse HEAD)"
+expect "the working whisper-server stays" "$("$sb/data/halo/bin/whisper-server")" "$shaW2"
+rm -rf "$sb/data/halo/whisper.cpp" "$sb/data/halo/bin/whisper-server"
+
 echo "profile import checks the catalog's shape"
 mkdir -p "$sb/pi/odd" && echo '{"models":[{"id":"ok","files":".."}]}' >"$sb/pi/odd/models.user.json"
 tar -czf "$sb/odd.tgz" -C "$sb/pi" odd
