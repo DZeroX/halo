@@ -78,8 +78,9 @@ check shared-all "$(render HALO_UBATCH=1024 HALO_CACHE_RAM=32768)"
 stage "$SHARED" coder/q.gguf
 check shared-no-profiles "$(render HALO_SLOT_PARAMS=0 HALO_MTP=0)"
 
-# Two slots share, one stands alone: the shared entry (fast group) is
-# preloaded, and the lone slot keeps the classic block and is not.
+# Two slots share, one stands alone: the lone slot keeps the classic block,
+# and both are preloaded (the shared one in the fast group, the lone one in
+# the heavy group).
 stage $'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="gpt-oss-120b"' \
   coder/q.gguf reason/r.gguf
 check shared-mixed "$(render)"

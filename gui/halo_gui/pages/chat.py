@@ -168,6 +168,10 @@ class Sampling(QGroupBox):
         self.max_tokens.setValue(4096)
         self.thinking = QCheckBox("Let the model think first")
         self.thinking.setChecked(True)
+        # The chat-template switch the slot's model thinks with, and the
+        # effort its profile thinks at (Inkling 2 uses reasoning_effort).
+        self.switch = "enable_thinking"
+        self.effort = 0.9
         self.system = QPlainTextEdit()
         self.system.setPlaceholderText("System prompt (optional)")
         self.system.setFixedHeight(70)
@@ -194,6 +198,7 @@ class Sampling(QGroupBox):
             w.setEnabled(custom)
 
     def load_profile(self, profile):
+        self.switch, self.effort = "enable_thinking", 0.9
         if not profile:
             return
         for key, w in (("temperature", self.temp), ("top_p", self.top_p), ("min_p", self.min_p),
@@ -205,9 +210,21 @@ class Sampling(QGroupBox):
         kw = profile.get("chat_template_kwargs") or {}
         think = kw.get("enable_thinking")
         if think is None and "reasoning_effort" in kw:
-            think = kw["reasoning_effort"] not in (0, 0.0, "none")
+            self.switch = "reasoning_effort"
+            effort = kw["reasoning_effort"]
+            think = effort not in (0, 0.0, "none")
+            if think and isinstance(effort, (int, float)) and not isinstance(effort, bool):
+                self.effort = effort
         if think is not None:
             self.thinking.setChecked(bool(think))
+
+    def thinking_kwargs(self):
+        """Only the switch the slot's model reads, so no template gets a value it
+        does not expect."""
+        on = self.thinking.isChecked()
+        if self.switch == "reasoning_effort":
+            return {"reasoning_effort": self.effort if on else 0.0}
+        return {"enable_thinking": on}
 
     def body(self, model, messages):
         body = {"model": model, "messages": messages, "stream": True, "max_tokens": self.max_tokens.value(),
@@ -216,10 +233,7 @@ class Sampling(QGroupBox):
             body.update({"temperature": self.temp.value(), "top_p": self.top_p.value(),
                          "top_k": self.top_k.value(), "min_p": self.min_p.value(),
                          "presence_penalty": self.presence.value(), "repeat_penalty": self.repeat.value(),
-                         # Qwen templates read enable_thinking, Inkling 2 reads reasoning_effort;
-                         # each ignores the other.
-                         "chat_template_kwargs": {"enable_thinking": self.thinking.isChecked(),
-                                                  "reasoning_effort": 0.9 if self.thinking.isChecked() else 0.0}})
+                         "chat_template_kwargs": self.thinking_kwargs()})
         return body
 
 

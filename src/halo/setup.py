@@ -22,7 +22,6 @@ import urllib.request
 from . import jsonfmt, upstream
 from . import slots as S
 from .context import Halo
-from .output import HaloExit
 from .swapconfig import write_swap_config
 from .views import hf_cli
 
@@ -126,26 +125,39 @@ def install_catalog(h: Halo) -> None:
         o.ok("installed catalog to %s" % h.catalog_file)
 
 
+class BuildFailed(Exception):
+    """An optional part (whisper.cpp, stable-diffusion.cpp, the hf venv) did not
+    install. Nothing is printed yet: setup reports it as an error, update as a
+    warning that keeps what was installed."""
+
+
 def setup_hf_venv(h: Halo) -> None:
+    try:
+        install_hf_venv(h)
+    except BuildFailed as e:
+        raise h.out.die(str(e)) from None
+
+
+def install_hf_venv(h: Halo) -> None:
     o = h.out
     o.say("Installing the Hugging Face CLI into a private venv")
     os.makedirs(h.data_dir, exist_ok=True)
     venv = os.path.join(h.data_dir, "venv")
     if not os.access(os.path.join(venv, "bin", "python"), os.X_OK):
         if run(["python3", "-m", "venv", venv]) != 0:
-            raise o.die("could not create a venv; check that python3 -m venv works")
+            raise BuildFailed("could not create a venv; check that python3 -m venv works")
     pip = os.path.join(venv, "bin", "pip")
     if run([pip, "install", "--quiet", "--upgrade", "pip"]) != 0:
         o.warn("could not upgrade pip; continuing")
     version = upstream.pin(h, "huggingface_hub").get("version")
     spec = "huggingface_hub==%s" % version if version else "huggingface_hub"
     if run([pip, "install", "--quiet", spec]) != 0:
-        raise o.die("could not install %s" % spec)
+        raise BuildFailed("could not install %s" % spec)
     cli = hf_cli(h)
     if cli:
         o.ok("installed at %s" % cli)
     else:
-        raise o.die("venv created but no hf binary found in it")
+        raise BuildFailed("venv created but no hf binary found in it")
 
 
 def llama_installed_sha(h: Halo) -> str:
@@ -373,16 +385,16 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
     os.makedirs(h.bin_dir, exist_ok=True)
     if os.path.isdir(os.path.join(d, ".git")):
         if git("-C", d, "fetch", "--depth", "1", "origin", "master") != 0:
-            raise o.die("could not fetch %s. Network issue?" % name)
+            raise BuildFailed("could not fetch %s. Network issue?" % name)
         if git("-C", d, "reset", "--hard", "origin/master") != 0:
-            raise o.die("could not update %s" % name)
+            raise BuildFailed("could not update %s" % name)
         if submodules and git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive") != 0:
-            raise o.die("could not update its submodules")
+            raise BuildFailed("could not update its submodules")
     else:
         extra = ["--recurse-submodules", "--shallow-submodules"] if submodules else []
         repo = h.var(repo_var, default_repo)
         if git("clone", "--depth", "1", *extra, repo, d) != 0:
-            raise o.die("could not clone %s. Network issue?" % name)
+            raise BuildFailed("could not clone %s. Network issue?" % name)
         checkout_pin(h, name, d, repo)
         if submodules and upstream.pin(h, name).get("repo") == repo:
             git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive")
@@ -391,9 +403,9 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
             "-DGGML_CCACHE=%s" % ccache_flag(h), *(["-DBUILD_SHARED_LIBS=OFF", "-DWHISPER_BUILD_EXAMPLES=ON",
                                                     "-DWHISPER_BUILD_TESTS=OFF"] if name == "whisper.cpp" else []),
             "-GNinja"]) != 0:
-        raise o.die("%s cmake configure failed" % name)
+        raise BuildFailed("%s cmake configure failed" % name)
     if run(["cmake", "--build", b, "-j", h.var("HALO_THREADS"), "--target", target]) != 0:
-        raise o.die("%s did not build" % name)
+        raise BuildFailed("%s did not build" % name)
     install_bin(os.path.join(b, "bin", target), os.path.join(h.bin_dir, target))
     sha = head_sha(d)
     if sha:
@@ -401,16 +413,30 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
     o.ok("%s installed into %s" % (target, h.bin_dir))
 
 
-def setup_whisper(h: Halo) -> None:
+def build_whisper(h: Halo) -> None:
     h.out.say("Building whisper.cpp with the Vulkan backend (for speech-to-text slots)")
     build_aux(h, "whisper.cpp", "HALO_WHISPER_REPO", "https://github.com/ggml-org/whisper.cpp", "whisper-server",
               ["-DGGML_VULKAN=ON"], False)
 
 
-def setup_sd(h: Halo) -> None:
+def build_sd(h: Halo) -> None:
     h.out.say("Building stable-diffusion.cpp with the Vulkan backend (for image slots)")
     build_aux(h, "stable-diffusion.cpp", "HALO_SD_REPO", "https://github.com/leejet/stable-diffusion.cpp", "sd-server",
               ["-DSD_VULKAN=ON"], True)
+
+
+def setup_whisper(h: Halo) -> None:
+    try:
+        build_whisper(h)
+    except BuildFailed as e:
+        raise h.out.die(str(e)) from None
+
+
+def setup_sd(h: Halo) -> None:
+    try:
+        build_sd(h)
+    except BuildFailed as e:
+        raise h.out.die(str(e)) from None
 
 
 def cmd_setup(h: Halo, args: list[str]) -> None:
@@ -500,13 +526,37 @@ def hf_venv_python(h: Halo) -> str:
     return p if os.access(p, os.X_OK) else ""
 
 
+def version_key(v: str) -> tuple[int, ...]:
+    """'2.5.0' -> (2, 5, 0); suffixes such as rc1 are ignored."""
+    return tuple(int(x) for x in re.findall(r"\d+", v.split("+")[0])[:4])
+
+
 def hf_venv_version(h: Halo) -> str:
-    """The huggingface_hub version in halo's private venv, from its dist-info (no subprocess)."""
-    for d in glob.glob(os.path.join(h.data_dir, "venv", "lib", "python*", "site-packages", "huggingface_hub-*.dist-info")):
+    """The huggingface_hub version in halo's private venv, from its dist-info
+    (no subprocess), under the python version the venv was made with."""
+    venv = os.path.join(h.data_dir, "venv")
+    pyver = ""
+    try:
+        with open(os.path.join(venv, "pyvenv.cfg")) as fh:
+            for line in fh:
+                k, _, v = line.partition("=")
+                if k.strip() in ("version", "version_info"):
+                    pyver = ".".join(v.strip().split(".")[:2])
+    except OSError:
+        pass
+    pattern = "python%s" % pyver if pyver else "python*"
+    for d in sorted(glob.glob(os.path.join(venv, "lib", pattern, "site-packages", "huggingface_hub-*.dist-info"))):
         m = re.fullmatch(r"huggingface_hub-(.+)\.dist-info", os.path.basename(d))
         if m:
             return m.group(1)
     return ""
+
+
+def same_repo(a: str, b: str) -> bool:
+    def norm(u: str) -> str:
+        u = u.strip().rstrip("/")
+        return u[:-4] if u.endswith(".git") else u
+    return bool(a) and norm(a) == norm(b)
 
 
 def update_all(h: Halo) -> None:
@@ -520,14 +570,18 @@ def update_all(h: Halo) -> None:
     for name, target in AUX_BUILDS:
         if aux_installed(h, name, target):
             try:
-                (setup_whisper if name == "whisper.cpp" else setup_sd)(h)
-            except HaloExit:
-                o.warn("%s was not updated; the installed %s stays" % (name, target))
+                (build_whisper if name == "whisper.cpp" else build_sd)(h)
+            except BuildFailed as e:
+                o.warn("%s was not updated (%s); the installed %s stays" % (name, e, target))
     if hf_venv_python(h):
-        try:
-            setup_hf_venv(h)
-        except HaloExit:
-            o.warn("the Hugging Face CLI was not updated; the installed one stays")
+        local, pin = hf_venv_version(h), upstream.pin(h, "huggingface_hub").get("version") or ""
+        if local and pin and version_key(local) > version_key(pin):
+            o.note("huggingface_hub %s is newer than the tested %s; kept" % (local, pin))
+        else:
+            try:
+                install_hf_venv(h)
+            except BuildFailed as e:
+                o.warn("the Hugging Face CLI was not updated (%s); the installed one stays" % e)
     write_swap_config(h)
     if is_active(h):
         cmd_restart(h, [])
@@ -554,19 +608,29 @@ def update_check(h: Halo) -> None:
     pin_cpp = upstream.pin(h, "llama.cpp").get("commit") or ""
     pin_swap = upstream.pin(h, "llama-swap").get("tag") or ""
     aux = {}
+    recorded = upstream.installed(h)
     for name, target in AUX_BUILDS:
         d = os.path.join(h.data_dir, name)
-        a_local = head_sha(d) if aux_installed(h, name, target) else ""
-        a_remote = ""
-        if a_local:
+        a_local = a_remote = a_pin = ""
+        if aux_installed(h, name, target):
+            # The commit the installed binary was built from: after a failed
+            # build the clone already sits at the newer commit.
+            rec = recorded.get(name)
+            a_local = (rec.get("commit") if isinstance(rec, dict) else "") or head_sha(d)
             # The clone's own origin: what `halo update` would fetch from.
             rc, url = capture(["git", "-C", d, "remote", "get-url", "origin"])
-            if rc == 0 and url.strip():
-                _rc, out = capture(["git", "ls-remote", url.strip(), "refs/heads/master"])
+            url = url.strip() if rc == 0 else ""
+            if url:
+                _rc, out = capture(["git", "ls-remote", url, "refs/heads/master"])
                 a_remote = out.split("\t", 1)[0].strip() if out else ""
-        aux[name] = (a_local, a_remote, upstream.pin(h, name).get("commit") or "")
+            p = upstream.pin(h, name)
+            # The pin covers the repository it names, not a fork set with HALO_*_REPO.
+            if same_repo(p.get("repo") or "", url):
+                a_pin = p.get("commit") or ""
+        aux[name] = (a_local, a_remote, a_pin)
     hf_local = hf_venv_version(h) if hf_venv_python(h) else ""
     pin_hf = upstream.pin(h, "huggingface_hub").get("version") or ""
+    hf_newer = bool(hf_local and pin_hf and version_key(hf_local) > version_key(pin_hf))
     if h.json:
         def n(v: str):
             return v or None
@@ -580,7 +644,8 @@ def update_check(h: Halo) -> None:
             report[name.replace(".", "_").replace("-", "_")] = {
                 "local": n(a_local), "remote": n(a_remote), "update": bool(a_local and a_remote and a_local != a_remote),
                 "tested": n(a_pin)}
-        report["huggingface_hub"] = {"local": n(hf_local), "update": bool(hf_local and pin_hf and hf_local != pin_hf),
+        report["huggingface_hub"] = {"local": n(hf_local),
+                                     "update": bool(hf_local and pin_hf and hf_local != pin_hf and not hf_newer),
                                      "tested": n(pin_hf)}
         o.line(jsonfmt.pretty(report))
         return
@@ -623,7 +688,9 @@ def update_check(h: Halo) -> None:
             o.note("tested pin: %s (upstream.lock.json)" % a_pin[:12])
     if hf_local:
         o.say("huggingface_hub")
-        if pin_hf and hf_local != pin_hf:
+        if hf_newer:
+            o.ok("%s, newer than the tested %s; update keeps it" % (hf_local, pin_hf))
+        elif pin_hf and hf_local != pin_hf:
             o.ok("update available: %s -> %s (the tested version)" % (hf_local, pin_hf))
         else:
             o.ok("at the tested version (%s)" % hf_local)

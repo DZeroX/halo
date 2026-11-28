@@ -215,6 +215,24 @@ check "clean keeps the auto drafter" bash -c "! jq -r '.doomed[].path' <<<'$out'
 out=$(run pi-config)
 expect "Pi sees reason as reasoning" "$(jq '.providers.halo.models[] | select(.id=="reason") | .reasoning' <<<"$out")" "true"
 expect "with no qwen thinking format" "$(jq '.providers.halo.models[] | select(.id=="reason") | .compat' <<<"$out")" "null"
+out=$(HALO_TEST_ENV="HALO_SLOT_PARAMS=0" run pi-config)
+expect "without profiles nothing turns its thinking on or off: not reasoning to Pi" \
+  "$(jq '.providers.halo.models[] | select(.id=="reason") | .reasoning' <<<"$out")" "false"
+# Slots sharing one process share its drafter: the first explicit choice
+# among them decides for pull and clean, as it does for the router.
+stage $'SLOT_coder="inkling2-mini-unbound"\nSLOT_fast="none-fast"\nSLOT_reason="inkling2-mini-unbound"' \
+  coder/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+jq -n '{"inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]},
+  "qwen3-0.6b-draft": {quant: "Q8_0", bytes: 1, files: ["Qwen3-0.6B-Q8_0.gguf"]}}' >"$sb/cfg/halo/resolved.json"
+printf 'SPEC_coder="ngram-mod"\n' >>"$sb/cfg/halo/slots.conf"
+: >"$sb/home/hf-calls"
+HALO_TEST_ENV="PATH=$sb/hfbin:$PATH" run models pull reason >/dev/null
+check "a shared process on ngram-mod fetches no drafter" bash -c "! grep -q dspark '$sb/home/hf-calls'"
+sed -i 's/^SPEC_coder=.*/SPEC_coder="draft:qwen3-0.6b-draft"/' "$sb/cfg/halo/slots.conf"
+HALO_TEST_ENV="PATH=$sb/hfbin:$PATH" run models pull reason >/dev/null
+check "on draft:<id> it fetches that draft" grep -qx "unsloth/Qwen3-0.6B-GGUF Qwen3-0.6B-Q8_0.gguf" "$sb/home/hf-calls"
+check "and not the auto drafter" bash -c "! grep -q dspark '$sb/home/hf-calls'"
+check "the router serves the same draft" has "--spec-draft-model '$sb/data/halo/models/coder/draft/Qwen3-0.6B-Q8_0.gguf'"
 # fast on Inkling: reasoning_effort 0 is thinking off, so no budget and not reasoning to Pi.
 stage $'SLOT_coder="none-coder"\nSLOT_fast="inkling2-mini-unbound"\nSLOT_reason="none"' \
   fast/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
@@ -240,6 +258,25 @@ stage $'SLOT_coder="qwen3.6-35b-opus-abliterated"\nSLOT_fast="none-fast"\nSLOT_r
   coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 run _regen
 expect "two heavy processes: only the first loads (they swap)" "$(preloads)" "qwen3.6-35b-opus-abliterated"
+# A selected model that is not downloaded is not in the config, so it does not
+# count against the memory check: a huge one must not block the preload.
+run slots add bigchat --kind chat >/dev/null
+stage $'SLOT_coder="qwen3.6-35b-opus-abliterated"\nSLOT_fast="qwen3.6-35b-opus-abliterated"\nSLOT_reason="inkling2-mini-unbound"\nSLOT_bigchat="qwen3.8-flash-next"' \
+  coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+jq -n '{"qwen3.6-35b-opus-abliterated": {quant: "Q5_K", bytes: 1, files: ["q.gguf"]},
+  "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]},
+  "qwen3.8-flash-next": {quant: "UD-IQ1_M", bytes: 200000000000, files: ["big.gguf"]}}' >"$sb/cfg/halo/resolved.json"
+run _regen
+expect "an undownloaded heavy model does not block the preload" "$(preloads)" "qwen3.6-35b-opus-abliterated inkling2-mini-unbound"
+run slots rm bigchat --yes >/dev/null
+# A model only one slot uses, without profiles, runs under the slot's name;
+# it is preloaded like any other chat process.
+stage $'SLOT_coder="none-coder"\nSLOT_fast="nemotron-3.5-lightning"\nSLOT_reason="inkling2-mini-unbound"' \
+  fast/n.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+jq -n '{"nemotron-3.5-lightning": {quant: "Q4_K_M", bytes: 1, files: ["n.gguf"]},
+  "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]}}' >"$sb/cfg/halo/resolved.json"
+run _regen
+expect "a slot-keyed fast process is preloaded too" "$(preloads)" "fast inkling2-mini-unbound"
 
 echo "Clean keeps draft models"
 stage "$CODER_ONLY" coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf
@@ -1059,7 +1096,7 @@ shaW2=$(git -C "$wsrc" rev-parse HEAD)
 echo u2 >"$src/f" && git -C "$src" commit -qam U2
 out=$(upd update --check --json)
 expect "check sees the whisper.cpp update" "$(jq -r '.whisper_cpp.update' <<<"$out")" "true"
-expect "and reports its tested pin" "$(jq -r '.whisper_cpp.tested' <<<"$out")" "$(jq -r '."whisper.cpp".commit' "$repo/upstream.lock.json")"
+expect "a clone of another repository gets no tested pin (it covers ggml-org's)" "$(jq -r '.whisper_cpp.tested' <<<"$out")" "null"
 expect "stable-diffusion.cpp, not installed, has no local build" "$(jq -r '.stable_diffusion_cpp.local' <<<"$out")" "null"
 expect "no hf venv, nothing to update" "$(jq -r '.huggingface_hub.update' <<<"$out")" "false"
 check "text check lists whisper.cpp" grep -q "whisper.cpp" <<<"$(upd update --check)"
@@ -1069,11 +1106,27 @@ expect "whisper-server rebuilt from its newest commit" "$("$sb/data/halo/bin/whi
 expect "and recorded" "$(jq -r '."whisper.cpp".commit' "$sb/data/halo/upstream.installed.json")" "$shaW2"
 echo wbad >"$wsrc/f" && git -C "$wsrc" commit -qam W3
 echo u3 >"$src/f" && git -C "$src" commit -qam U3
-out=$(upd update); rc=$?
+out=$(upd update --json); rc=$?
 expect "a whisper.cpp that does not build does not fail the update" "$rc" "0"
-check "and says it was kept" grep -q "whisper.cpp was not updated" <<<"$out"
+check "and warns that it was kept" grep -q '"ev":"warn","msg":"whisper.cpp was not updated' <<<"$out"
+check "with no error event in the stream" bash -c "! grep -q '\"ev\":\"error\"' <<<'$out'"
 expect "llama.cpp still moved on" "$("$sb/data/halo/bin/llama-server")" "$(git -C "$src" rev-parse HEAD)"
 expect "the working whisper-server stays" "$("$sb/data/halo/bin/whisper-server")" "$shaW2"
+out=$(upd update --check --json)
+expect "check still offers the whisper.cpp update" "$(jq -r '.whisper_cpp.update' <<<"$out")" "true"
+expect "from the commit that is installed" "$(jq -r '.whisper_cpp.local' <<<"$out")" "$shaW2"
+# A huggingface_hub newer than the tested one is kept, not downgraded.
+mkdir -p "$sb/data/halo/venv/bin" "$sb/data/halo/venv/lib/python3.99/site-packages/huggingface_hub-99.0.0.dist-info"
+printf 'home = /usr/bin\nversion = 3.99.1\n' >"$sb/data/halo/venv/pyvenv.cfg"
+printf '#!/bin/sh\nexit 9\n' >"$sb/data/halo/venv/bin/python"; chmod +x "$sb/data/halo/venv/bin/python"
+out=$(upd update --check --json)
+expect "a newer huggingface_hub is no update" "$(jq -r '.huggingface_hub.update' <<<"$out")" "false"
+expect "and is reported as installed" "$(jq -r '.huggingface_hub.local' <<<"$out")" "99.0.0"
+check "the text says it is newer" grep -q "newer than the tested" <<<"$(upd update --check)"
+out=$(upd update); rc=$?
+expect "update keeps it" "$rc" "0"
+check "and says so" grep -q "huggingface_hub 99.0.0 is newer than the tested" <<<"$out"
+rm -rf "$sb/data/halo/venv"
 rm -rf "$sb/data/halo/whisper.cpp" "$sb/data/halo/bin/whisper-server"
 
 echo "profile import checks the catalog's shape"

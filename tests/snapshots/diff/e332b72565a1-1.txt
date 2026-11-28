@@ -5,7 +5,7 @@ rc=0
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 82a7e89df2ac9025
-cfg/halo/models.json 3e2994fb387967e9
+cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/profiles/Two/config.env 7ef70bfa8efed59a
 cfg/halo/profiles/Two/meta.json c6deb775c0c422fb
 cfg/halo/profiles/Two/slots.conf 86acbf694891bc4b

@@ -15,7 +15,9 @@ with a test loop. Measured on llama.cpp b12826:
 | qwen3.6-35b-opus-abliterated | 72.0 t/s | 62.6 t/s | 85.7 t/s (MTP 2, +37%) |
 | inkling2-mini-unbound | 34.3 t/s | 25.5 t/s | 31.9 t/s (DSpark 2, +26%) |
 
-"Served" is through the router with each slot's own sampling. Both models
+"Served" is through the router with each slot's own sampling; the catalog
+keeps those as `served_ts` and `served_spec_ts`, which the speed column and
+summaries prefer ("~34.3 t/s (served: 25.5, 31.9 with DSpark)"). Both models
 stay resident (fast group and heavy group): 75 GiB of GTT with the image
 model loaded too. Selections you made with `halo models select` are kept;
 `halo models select --set reason=inkling2-mini-unbound` switches yours.
@@ -27,17 +29,23 @@ repository. Under `auto`, `models refresh` records the drafter, `models
 pull` downloads it into the slot's `draft/` folder, `models clean` keeps it,
 and the router serves it with `--spec-type draft-dspark`. `HALO_MTP=0` and
 `halo models spec <slot> none` turn it off; without the file on disk the
-model is served without it.
+model is served without it. Slots sharing one process share its drafter:
+pull, clean and the router all take the first explicit choice among them.
 
 **Thinking by reasoning_effort.** Inkling 2 sets thinking with
 `reasoning_effort` (0 to 0.99), not `enable_thinking`. Think budgets, Pi's
-reasoning flag and the app's thinking toggle understand both; Pi gets the
-Qwen thinking format only for `enable_thinking` models.
+reasoning flag and the app's thinking toggle understand both. Pi gets the
+Qwen thinking format only for `enable_thinking` models; it cannot send
+`reasoning_effort`, so an Inkling slot is a reasoning model to Pi only while
+its profile pins thinking on. The app's Custom sampling sends only the switch
+the slot's model reads, at its profile's own effort.
 
 **Both chat models preload.** With the fast group and the heavy group on
 different models, halo preloaded nothing and the first request to each
-waited for a load. Now the first chat process of each group loads at start
-when the memory plan's worst case fits, else only the fast one.
+waited for a load. Now the first chat process of the fast and of the heavy
+group, and any chat slot in the aux group, load at start when the memory
+plan's worst case for the processes in the router config (drafters
+included) fits; else only the first.
 
 **Newest upstream, all of it.** `upstream.lock.json` pins llama.cpp
 8e23278 (b12826: Inkling 2, its Vulkan flash-attention bias and DSpark),
@@ -45,8 +53,11 @@ llama-swap v277, stable-diffusion.cpp 3b0426f, whisper.cpp 79b1191 (built
 and transcribing here now) and huggingface_hub 2.5.0. `halo update` also
 rebuilds whisper.cpp and stable-diffusion.cpp when they are installed and
 moves the `--with-hf` venv to the tested huggingface_hub; a failure in those
-keeps the installed binary without failing the update. `update --check`
-reports every installed part against its pin.
+keeps the installed binary without failing the update (a warning, not an
+error event). `update --check` reports every installed part by the commit
+its binary was built from, against its pin when it comes from the pinned
+repository; a huggingface_hub newer than the tested one is kept, not
+downgraded.
 
 **Fixed.**
 - `halo start` and `halo restart` clear systemd's start limit first: the

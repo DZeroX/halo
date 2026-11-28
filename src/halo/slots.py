@@ -389,14 +389,44 @@ def spec_label(h: Halo, model_id: str) -> str:
     return DRAFT_LABELS.get(t, "its draft model")
 
 
+def process_slots(h: Halo, slot: str) -> list[str]:
+    """The active slots served by the same llama-server process as `slot`."""
+    key = swap_key(h, slot)
+    return [a for a in active_slots(h) if swap_key(h, a) == key] or [slot]
+
+
+def process_spec(h: Halo, slots: list[str]) -> str:
+    """A shared process takes the first explicit choice among its slots."""
+    for s in slots:
+        if slot_spec(h, s) != "auto":
+            return slot_spec(h, s)
+    return "auto"
+
+
+def speed_note(h: Halo, model_id: str) -> str:
+    """What follows a model's raw speed in summaries: its speeds served through
+    the router (plain, and with its speculative decoding) when measured, else
+    its MTP speed; "" when neither is known."""
+    plain = model_field(h, model_id, "served_ts")
+    spec = model_field(h, model_id, "served_spec_ts")
+    label = spec_label(h, model_id)
+    if plain or spec:
+        parts = [p for p in (plain, "%s with %s" % (spec, label) if spec else "") if p]
+        return " (served: %s)" % ", ".join(parts)
+    mtp = model_field(h, model_id, "measured_mtp_ts")
+    return " (%s with %s)" % (mtp, label) if mtp else ""
+
+
 def slot_draft(h: Halo, slot: str) -> str:
-    """The draft model a slot's speculative decoding loads: the one named by
-    draft:<id>, or under 'auto' the catalog drafter of a model without MTP."""
-    spec = slot_spec(h, slot)
+    """The draft model the process serving `slot` loads: the one named by
+    draft:<id>, or under 'auto' the catalog drafter of a model without MTP.
+    Decided per process, exactly as spec_flags_for decides the flags."""
+    slots = process_slots(h, slot)
+    spec = process_spec(h, slots)
     if spec.startswith("draft:"):
         return spec[len("draft:"):]
     if spec == "auto" and h.var("HALO_MTP") != "0":
-        sel = selected_for_slot(h, slot)
+        sel = selected_for_slot(h, slots[0])
         if not model_has_mtp(h, sel):
             return model_drafter(h, sel)
     return ""
@@ -424,11 +454,7 @@ def spec_flags_for(h: Halo, slots: list[str]) -> str:
     if not slots:
         return ""
     first = slots[0]
-    spec = "auto"
-    for s in slots:
-        if slot_spec(h, s) != "auto":
-            spec = slot_spec(h, s)
-            break
+    spec = process_spec(h, slots)
     sel = selected_for_slot(h, first)
     if spec in ("auto", "mtp"):
         if spec == "auto" and h.var("HALO_MTP") == "0":

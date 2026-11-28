@@ -311,11 +311,11 @@ limit on how much context is useful.
 {B}halo start | stop | restart{R}
 
 Controls the llama-swap service. At start it preloads the chat models so the
-first request does not wait: the one serving the fast group and the first one
+first request does not wait: the one serving the fast group, the first one
 serving the heavy group (by default the shared Qwen model and reason's
-Inkling), both when the memory plan says they fit together, else the first.
-Embedding, speech and image slots load on demand, as do further heavy models,
-which swap with each other.
+Inkling) and any chat slot in the aux group, all of them when the memory plan
+says they fit together, else the first. Embedding, speech and image slots
+load on demand, as do further heavy models, which swap with each other.
 'halo start' uses the router config as it is; 'halo restart' regenerates it
 first, so run restart after changing settings or upgrading.
 
@@ -766,7 +766,10 @@ set enable_thinking; Qwen Coder has none) are marked as reasoning models. A
 slot's profile pins thinking on or off (coder and reason think, fast does
 not), and it wins over Pi's thinking level, so switch slots with /model to
 switch thinking; a slot pinned off is not a reasoning model to Pi. With
-HALO_SLOT_PARAMS=0, Pi's /thinking turns it on and off itself. With
+HALO_SLOT_PARAMS=0, Pi's /thinking turns it on and off itself. Inkling 2 sets
+thinking with reasoning_effort instead, which Pi cannot send: its slots are
+reasoning models only while a profile pins thinking on, and /thinking does
+not change them. With
 HALO_VISION=1, slots with a vision projector accept images.
 
 The id stays the slot name, because that is what llama-swap routes on. The

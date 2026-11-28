@@ -48,7 +48,7 @@ rc=0
       "bytes": null,
       "status": "not pulled",
       "path": null,
-      "speed_ts": 34.3,
+      "speed_ts": 31.9,
       "swap_key": "inkling2-mini-unbound",
       "owner": "reason",
       "server_missing": null

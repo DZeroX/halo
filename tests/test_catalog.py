@@ -40,7 +40,7 @@ TYPES = {
     "sampling": dict, "bytes": int, "quant": str, "args": str,
     "cache_type_k": str, "cache_type_v": str, "include": str,
     "mtp_sidecar": bool, "mtp_quant": str, "parts": dict,
-    "drafter": str, "draft_type": str,
+    "drafter": str, "draft_type": str, "served_ts": OPT_NUM, "served_spec_ts": OPT_NUM,
 }
 DRAFT_TYPES = {"dspark"}  # llama-server --spec-type draft-<type>; absent means draft-simple
 PART_ROLES = {"llm", "vae", "clip_l", "t5xxl"}
@@ -104,6 +104,12 @@ for m in models:
         t(f"{mid}.sampling.{prof} is an object", isinstance(s, dict))
     if isinstance(m.get("measured_ts"), NUM) and isinstance(m.get("measured_mtp_ts"), NUM):
         t(f"{mid} MTP speed is a speedup", m["measured_mtp_ts"] >= m["measured_ts"])
+    # Served speeds go through the router with the slot's sampling, so they are
+    # compared with each other, never with llama-bench's raw measured_ts.
+    if isinstance(m.get("served_ts"), NUM) and isinstance(m.get("served_spec_ts"), NUM):
+        t(f"{mid} served drafting is a speedup", m["served_spec_ts"] >= m["served_ts"])
+    if "served_spec_ts" in m and m["served_spec_ts"] is not None:
+        t(f"{mid} served drafting speed comes with the plain one", isinstance(m.get("served_ts"), NUM))
 
 for name, s in cat["slots"].items():
     for k in ("purpose", "default", "group", "profile"):

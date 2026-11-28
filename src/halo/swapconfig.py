@@ -268,7 +268,7 @@ def render(h: Halo) -> str:
         for k in aux:
             w('      - "%s"\n' % k)
 
-    preload = preload_keys(h, keys, key_slots, key_group, key_slot0)
+    preload = preload_keys(h, keys, key_slots, key_group)
     if preload:
         w("\n")
         w("hooks:\n")
@@ -279,22 +279,23 @@ def render(h: Halo) -> str:
     return "".join(out)
 
 
-def preload_keys(h: Halo, keys: list[str], key_slots: dict[str, list[str]], key_group: dict[str, str],
-                 key_slot0: dict[str, str]) -> list[str]:
-    """Chat processes to load at boot: the first model-keyed one of the fast
-    group, then of the heavy group. Those two groups stay resident together
-    (two heavy processes would only swap each other out), so both load when
-    the memory plan says the worst case fits; otherwise just the first."""
-    chat = [k for k in keys if k != key_slot0[k] and any(S.slot_kind(h, s) == "chat" for s in key_slots[k])]
+def preload_keys(h: Halo, keys: list[str], key_slots: dict[str, list[str]], key_group: dict[str, str]) -> list[str]:
+    """Chat processes to load at boot: the first of the fast group, the first
+    of the heavy group, and any in the aux group. Those groups stay resident
+    together (two heavy processes would only swap each other out), so all of
+    them load when the memory plan's worst case for the processes in this
+    config fits; otherwise just the first."""
+    chat = [k for k in keys if any(S.slot_kind(h, s) == "chat" for s in key_slots[k])]
     picks = []
     for group in ("fast", "heavy"):
         first = next((k for k in chat if key_group[k] == group), None)
         if first:
             picks.append(first)
+    picks += [k for k in chat if key_group[k] == "aux"]
     if len(picks) > 1:
         from .plan import plan_doc
         try:
-            fits = plan_doc(h, "")["fits"]
+            fits = plan_doc(h, "", set(keys))["fits"]
         except (OSError, ValueError):
             fits = False
         if not fits:

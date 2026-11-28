@@ -513,15 +513,15 @@ def models_pull(h: Halo, args: list[str]) -> None:
             if rc == 0:
                 st.failed += 1
     # Draft models, beside their owner's weights.
-    done_dir: set[str] = set()
+    done_dir: set[tuple[str, str]] = set()
     for slot in targets:
         mid = S.slot_draft(h, slot)
         if not mid:
             continue
         dd = S.draft_dir(h, slot)
-        if dd in done_dir:
+        if (dd, mid) in done_dir:
             continue
-        done_dir.add(dd)
+        done_dir.add((dd, mid))
         if S.resolved_get(h, mid, "quant") is None and not resolve_model_id(h, mid, 16, "Q8_0"):
             continue
         if model_complete_in(h, dd, mid):
@@ -552,7 +552,6 @@ def model_summary(h: Halo, mid: str) -> str:
     total = f(h, mid, "params_total") or "?"
     active = f(h, mid, "params_active") or "?"
     speed = f(h, mid, "measured_ts") or ""
-    mtp_speed = f(h, mid, "measured_mtp_ts") or ""
     score = f(h, mid, "swebench") or ""
     fork = f(h, mid, "needs_fork") or "false"
     note = f(h, mid, "note") or ""
@@ -566,8 +565,7 @@ def model_summary(h: Halo, mid: str) -> str:
         extra = "%sB-A%sB" % (total, active)
     if speed:
         extra += ", ~%s t/s" % speed
-    if mtp_speed:
-        extra += " (%s with %s)" % (mtp_speed, S.spec_label(h, mid))
+    extra += S.speed_note(h, mid)
     if score:
         extra += ", SWE-bench %s*" % score
     if fork == "true":

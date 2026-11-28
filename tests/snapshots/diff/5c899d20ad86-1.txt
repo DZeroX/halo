@@ -3,7 +3,7 @@ rc=0
 {"ev":"ok","msg":"wrote ~/.config/fish/conf.d/halo.fish"}
 {"ev":"done","rc":0}
 --- files
-cfg/halo/models.json 3e2994fb387967e9
+cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
 cfg/halo/slots.conf 95e39509905bcef2

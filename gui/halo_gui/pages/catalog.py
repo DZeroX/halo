@@ -12,7 +12,7 @@ class CatalogPage(Page):
     title = "Catalog"
     icon = "view-catalog"
 
-    COLS = ["Model", "Slot", "Params", "Context", "t/s", "MTP t/s", "SWE-bench", "Quant", "Size", "Used by", ""]
+    COLS = ["Model", "Slot", "Params", "Context", "t/s", "Drafting t/s", "SWE-bench", "Quant", "Size", "Used by", ""]
 
     def __init__(self, ctx):
         super().__init__(ctx)
@@ -71,7 +71,8 @@ class CatalogPage(Page):
                 W.cell(params),
                 W.cell("%dK" % (m["context"] // 1024) if m.get("context") else "–", align="right"),
                 W.cell(m.get("measured_ts") or "–", align="right"),
-                W.cell(m.get("measured_mtp_ts") or "–", align="right"),
+                # Served with its speculative decoding (MTP or a drafter) when measured.
+                W.cell(m.get("served_spec_ts") or m.get("measured_mtp_ts") or "–", align="right"),
                 W.cell(m.get("swebench") or "–", align="right"),
                 W.cell(res.get("quant") or "–"),
                 W.cell(W.human_bytes(res.get("bytes")) if res else "–", align="right"),

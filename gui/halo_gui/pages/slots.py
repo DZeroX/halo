@@ -22,6 +22,8 @@ def model_summary(m):
     bits = [size]
     if m.get("measured_ts"):
         bits.append("~%s t/s" % m["measured_ts"])
+    if m.get("served_spec_ts"):
+        bits.append("~%s t/s served with drafting" % m["served_spec_ts"])
     if m.get("swebench"):
         bits.append("SWE-bench %s*" % m["swebench"])
     if m.get("needs_fork"):
@@ -37,6 +39,8 @@ def model_card_html(m, extra=""):
         ("Parameters", model_summary(m)),
         ("Context", "%s tokens" % "{:,}".format(m.get("context") or 0) if m.get("context") else "–"),
         ("Measured speed", "%s t/s" % m["measured_ts"] if m.get("measured_ts") else "not measured"),
+        ("Served", "%s t/s, %s t/s with drafting" % (m.get("served_ts") or "–", m["served_spec_ts"])
+         if m.get("served_spec_ts") else "–"),
         ("With MTP", "%s t/s" % m["measured_mtp_ts"] if m.get("measured_mtp_ts") else "–"),
         ("SWE-bench", "%s (%s)" % (m["swebench"], m.get("swebench_source") or "vendor claim")
          if m.get("swebench") else "–"),

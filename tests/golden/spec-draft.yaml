@@ -37,3 +37,8 @@ groups:
     exclusive: false
     members:
       []
+
+hooks:
+  on_startup:
+    preload:
+      - "coder"

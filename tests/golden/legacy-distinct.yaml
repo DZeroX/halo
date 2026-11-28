@@ -66,3 +66,9 @@ groups:
     exclusive: false
     members:
       - "fast"
+
+hooks:
+  on_startup:
+    preload:
+      - "fast"
+      - "coder"

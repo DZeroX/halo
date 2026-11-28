@@ -60,3 +60,4 @@ hooks:
   on_startup:
     preload:
       - "qwen3.6-35b"
+      - "reason"

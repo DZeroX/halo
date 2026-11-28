@@ -295,6 +295,20 @@ try:
     t("custom mode asks the serving process", body["model"] == "qwen3.6-35b", body["model"])
     t("custom mode sends the sliders", abs(body.get("temperature", 0) - 0.3) < 1e-6, body)
     t("whole conversation sent", len([m for m in body["messages"] if m["role"] == "user"]) == 2)
+    t("a Qwen slot gets only enable_thinking", body.get("chat_template_kwargs") == {"enable_thinking": True},
+      body.get("chat_template_kwargs"))
+    sp = chat.chat.sampling
+    sp.load_profile({"chat_template_kwargs": {"reasoning_effort": 0.5}, "temperature": 0.6})
+    t("an Inkling profile keeps its own effort", sp.thinking_kwargs() == {"reasoning_effort": 0.5}, sp.thinking_kwargs())
+    sp.thinking.setChecked(False)
+    t("and turns off with effort 0", sp.thinking_kwargs() == {"reasoning_effort": 0.0}, sp.thinking_kwargs())
+    sp.load_profile({"chat_template_kwargs": {"reasoning_effort": 0.0}})
+    sp.thinking.setChecked(True)
+    t("an off profile thinks at the default effort when ticked", sp.thinking_kwargs() == {"reasoning_effort": 0.9},
+      sp.thinking_kwargs())
+    sp.load_profile(None)
+    t("no profile: enable_thinking again", "enable_thinking" in sp.thinking_kwargs(), sp.thinking_kwargs())
+    sp.load_profile({"chat_template_kwargs": {"enable_thinking": True}})  # back to the Qwen slot's switch
     chats = os.path.join(data, "chats")
     t("chat saved privately", os.path.isdir(chats) and oct(os.stat(chats).st_mode)[-3:] == "700")
 

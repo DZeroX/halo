@@ -25,9 +25,12 @@ def _num(text: str | None) -> Any:
 
 
 def slot_speed(h: Halo, sel: str) -> str | None:
-    speed = None
+    """The speed a slot is shown with: served through the router when measured
+    (with its speculative decoding unless HALO_MTP=0), else the MTP or raw one."""
     if h.var("HALO_MTP") != "0":
-        speed = S.model_field(h, sel, "measured_mtp_ts")
+        speed = S.model_field(h, sel, "served_spec_ts") or S.model_field(h, sel, "measured_mtp_ts")
+    else:
+        speed = S.model_field(h, sel, "served_ts")
     return speed or S.model_field(h, sel, "measured_ts")
 
 
@@ -137,8 +140,7 @@ def _model_summary(h: Halo, m: dict[str, Any]) -> str:
     s = size
     if truthy(m.get("measured_ts")):
         s += ", ~%s t/s" % t(m["measured_ts"])
-    if truthy(m.get("measured_mtp_ts")):
-        s += " (%s with %s)" % (t(m["measured_mtp_ts"]), S.spec_label(h, m.get("id") or ""))
+    s += S.speed_note(h, jsonfmt.text(m.get("id")))
     if truthy(m.get("swebench")):
         s += ", SWE-bench %s*" % t(m["swebench"])
     if truthy(m.get("needs_fork")):

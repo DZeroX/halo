@@ -424,7 +424,7 @@ rc=0
       "params_active": 3,
       "context": 262144,
       "measured_ts": 72.0,
-      "measured_mtp_ts": 85.7,
+      "measured_mtp_ts": null,
       "swebench": null,
       "swebench_source": null,
       "needs_fork": false,
@@ -470,6 +470,8 @@ rc=0
       "discover": [
         "Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated"
       ],
+      "served_ts": 62.6,
+      "served_spec_ts": 85.7,
       "user": false,
       "resolved": null,
       "selected_by": []
@@ -521,6 +523,8 @@ rc=0
       "discover": [
         "Inkling-2-Mini-Unbound"
       ],
+      "served_ts": 25.5,
+      "served_spec_ts": 31.9,
       "user": false,
       "resolved": null,
       "selected_by": []

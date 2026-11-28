@@ -94,13 +94,33 @@ def gguf_info(h: Halo, path: str) -> dict[str, Any]:
     return info
 
 
-def plan_doc(h: Halo, ctx_override: str) -> dict[str, Any]:
+def draft_bytes(h: Halo, slot: str) -> int:
+    """Weights of the draft model the slot's process loads (a DSpark head or a
+    draft:<id> model), from disk when there, else from its resolved size."""
+    d = S.slot_draft(h, slot)
+    if not d:
+        return 0
+    p = S.draft_path(h, slot, d)
+    if p:
+        try:
+            return os.path.getsize(p)
+        except OSError:
+            pass
+    for v in (S.resolved_get(h, d, "bytes"), S.model_field(h, d, "bytes")):
+        if v and v.isdigit():
+            return int(v)
+    return 0
+
+
+def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> dict[str, Any]:
+    """Memory per serving process and the worst case. only_keys limits it to
+    those processes (the router config's, when deciding what to preload)."""
     keys: list[dict[str, Any]] = []
     seen: set[str] = set()
     active = S.active_slots(h)
     for slot in active:
         key = S.swap_key(h, slot)
-        if key in seen:
+        if key in seen or (only_keys is not None and key not in only_keys):
             continue
         seen.add(key)
         sel = S.selected_for_slot(h, slot)
@@ -142,6 +162,9 @@ def plan_doc(h: Halo, ctx_override: str) -> dict[str, Any]:
         else:
             rb = S.resolved_get(h, sel, "bytes")
             nbytes = jsonfmt.loads(rb) if rb else 0
+        if not isinstance(nbytes, (int, float)) or isinstance(nbytes, bool):
+            nbytes = 0
+        nbytes += draft_bytes(h, slot)
         layers = info.get("kv_layers") or 0
         heads = info.get("kv_heads") or 0
         kv = None
