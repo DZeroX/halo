@@ -257,6 +257,27 @@ def slot_think_budget(h: Halo, slot: str) -> str:
     return b if re.fullmatch(r"0|[1-9][0-9]*", b) else ""
 
 
+def thinking_off(params: Any) -> bool:
+    """Whether sampling params switch thinking off: enable_thinking false (Qwen
+    templates) or reasoning_effort 0 (Inkling 2 templates)."""
+    kw = params.get("chat_template_kwargs") if isinstance(params, dict) else None
+    if not isinstance(kw, dict):
+        return False
+    effort = kw.get("reasoning_effort")
+    return kw.get("enable_thinking") is False or (
+        isinstance(effort, (int, float)) and not isinstance(effort, bool) and effort == 0) or effort == "none"
+
+
+def thinking_switch(params: Any) -> str:
+    """The chat-template switch a profile uses for thinking: enable_thinking, reasoning_effort or ""."""
+    kw = params.get("chat_template_kwargs") if isinstance(params, dict) else None
+    if isinstance(kw, dict):
+        for k in ("enable_thinking", "reasoning_effort"):
+            if k in kw:
+                return k
+    return ""
+
+
 def slot_profile_params(h: Halo, slot: str) -> dict[str, Any] | None:
     profile = "" if h.var("HALO_SLOT_PARAMS", "1") == "0" else slot_profile(h, slot)
     budget = slot_think_budget(h, slot)
@@ -271,8 +292,7 @@ def slot_profile_params(h: Halo, slot: str) -> dict[str, Any] | None:
     else:
         prof = None
     params = dict(prof) if isinstance(prof, dict) else {}
-    if budget and not (isinstance(params.get("chat_template_kwargs"), dict)
-                       and params["chat_template_kwargs"].get("enable_thinking") is False):
+    if budget and not thinking_off(params):
         params["reasoning_budget_tokens"] = int(budget)
     return params or None
 
@@ -339,6 +359,60 @@ def draft_path(h: Halo, slot: str, model_id: str) -> str | None:
     return model_path_in(h, d, model_id, False) or model_path_in(h, d, model_id, True)
 
 
+def model_has_mtp(h: Halo, model_id: str) -> bool:
+    return bool(re.fullmatch(r"[1-9][0-9]*", model_field(h, model_id, "mtp") or ""))
+
+
+def model_drafter(h: Halo, model_id: str) -> str:
+    """The catalog drafter a model uses under 'auto' (a draft entry's id), or ""."""
+    d = model_field(h, model_id, "drafter") or ""
+    return d if d != "null" and model_exists(h, d) else ""
+
+
+DRAFT_LABELS = {"dspark": "DSpark"}
+
+
+def draft_spec_type(h: Halo, draft_id: str) -> str:
+    """llama-server's --spec-type for a draft model: its catalog draft_type, else draft-simple."""
+    t = model_field(h, draft_id, "draft_type") or ""
+    return "draft-" + t if re.fullmatch(r"[a-z][a-z0-9]*", t) else "draft-simple"
+
+
+def spec_label(h: Halo, model_id: str) -> str:
+    """What 'auto' speculative decoding is for a model, for speed notes: MTP, DSpark, ..."""
+    if model_has_mtp(h, model_id):
+        return "MTP"
+    d = model_drafter(h, model_id)
+    if not d:
+        return "MTP"
+    t = model_field(h, d, "draft_type") or ""
+    return DRAFT_LABELS.get(t, "its draft model")
+
+
+def slot_draft(h: Halo, slot: str) -> str:
+    """The draft model a slot's speculative decoding loads: the one named by
+    draft:<id>, or under 'auto' the catalog drafter of a model without MTP."""
+    spec = slot_spec(h, slot)
+    if spec.startswith("draft:"):
+        return spec[len("draft:"):]
+    if spec == "auto" and h.var("HALO_MTP") != "0":
+        sel = selected_for_slot(h, slot)
+        if not model_has_mtp(h, sel):
+            return model_drafter(h, sel)
+    return ""
+
+
+def draft_flags(h: Halo, first: str, sel: str, draft_id: str) -> str:
+    dpath = draft_path(h, first, draft_id)
+    if dpath is None:
+        return ""
+    dn = model_field(h, sel, "draft_n") or ""
+    if not re.fullmatch(r"[1-9][0-9]*", dn):
+        dn = "16"
+    return ("\n      --spec-type %s\n      --spec-draft-model '%s'\n      --spec-draft-ngl 99"
+            "\n      --spec-draft-n-max %s" % (draft_spec_type(h, draft_id), sq(dpath), dn))
+
+
 def sq(path: str) -> str:
     """Escape for the single-quoted paths in the router config."""
     return path.replace("'", "'\\''")
@@ -361,7 +435,9 @@ def spec_flags_for(h: Halo, slots: list[str]) -> str:
             return ""
         mtp = model_field(h, sel, "mtp") or ""
         if not re.fullmatch(r"[1-9][0-9]*", mtp):
-            return ""
+            # No MTP layers: 'auto' uses the model's catalog drafter, if it has one.
+            drafter = model_drafter(h, sel) if spec == "auto" else ""
+            return draft_flags(h, first, sel, drafter) if drafter else ""
         if model_mtp_sidecar(h, sel):
             dpath = mtp_head_path(h, first)
             if dpath is None:
@@ -374,14 +450,7 @@ def spec_flags_for(h: Halo, slots: list[str]) -> str:
     if spec.startswith("ngram-"):
         return "\n      --spec-type %s" % spec
     if spec.startswith("draft:"):
-        dpath = draft_path(h, first, spec[len("draft:"):])
-        if dpath is None:
-            return ""
-        dn = model_field(h, sel, "draft_n") or ""
-        if not re.fullmatch(r"[1-9][0-9]*", dn):
-            dn = "16"
-        return ("\n      --spec-type draft-simple\n      --spec-draft-model '%s'\n      --spec-draft-ngl 99"
-                "\n      --spec-draft-n-max %s" % (sq(dpath), dn))
+        return draft_flags(h, first, sel, spec[len("draft:"):])
     return ""
 
 

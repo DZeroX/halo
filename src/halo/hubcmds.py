@@ -656,11 +656,21 @@ def resolved_set(h: Halo, mid: str, quant: str, nbytes: Any, file_list: Any, mtp
 
 
 def resolve_model_id(h: Halo, mid: str, budget: int, ceiling: str) -> bool:
+    """Resolve a draft model's files: fixed in the catalog, else the best quant
+    under the budget and ceiling from the Hub."""
     o = h.out
     repo = S.model_field(h, mid, "repo") or ""
     if not repo or repo == "null":
         o.bad("%s has no repository" % mid)
         return False
+    flist = (h.models_by_id.get(mid) or {}).get("files")
+    if isinstance(flist, list) and flist and truthy(flist[0]):
+        # A drafter such as dspark-*.gguf: the resolver never picks those as a quant.
+        quant = S.model_field(h, mid, "quant") or "ggml"
+        nb = S.model_field(h, mid, "bytes") or "0"
+        resolved_set(h, mid, quant, _jnum(nb), flist)
+        o.ok("draft %s: %s  %s  (fixed files from the catalog)" % (mid, quant, S.human_gib(_int(nb))))
+        return True
     rc, out, _ = hubcall(h, ["resolve", repo, str(budget), "-", ceiling])
     if rc != 0:
         o.bad("could not resolve %s (%s)" % (mid, repo))
@@ -757,9 +767,11 @@ def models_refresh(h: Halo, args: list[str]) -> None:
             o.warn("  even the smallest quant exceeds the %s GiB budget" % budget)
         if reason.startswith("pin "):
             o.warn("  %s does not offer the pinned %s; picked %s instead" % (repo, pin, quant))
+    drafts: list[str] = []
     for slot in targets:
-        spec = S.slot_spec(h, slot)
-        if spec.startswith("draft:"):
-            resolve_model_id(h, spec[len("draft:"):], 16, "Q8_0")
+        mid = S.slot_draft(h, slot)
+        if mid and mid not in drafts:
+            drafts.append(mid)
+            resolve_model_id(h, mid, 16, "Q8_0")
     from .swapconfig import write_swap_config
     write_swap_config(h)

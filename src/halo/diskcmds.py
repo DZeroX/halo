@@ -229,9 +229,9 @@ def models_clean(h: Halo, args: list[str]) -> None:
         served_in[sel] = sd
         keep_in.setdefault(sd, []).extend(resolved_keep_list(h, sel, True))
     for slot in active:
-        spec = S.slot_spec(h, slot)
-        if spec.startswith("draft:"):
-            keep_in.setdefault(S.owner_slot(h, slot), []).extend(resolved_keep_list(h, spec[len("draft:"):], False))
+        mid = S.slot_draft(h, slot)
+        if mid:
+            keep_in.setdefault(S.owner_slot(h, slot), []).extend(resolved_keep_list(h, mid, False))
     for slot in h.slots:
         d = os.path.join(h.model_dir, slot)
         if not os.path.isdir(d):
@@ -515,10 +515,9 @@ def models_pull(h: Halo, args: list[str]) -> None:
     # Draft models, beside their owner's weights.
     done_dir: set[str] = set()
     for slot in targets:
-        spec = S.slot_spec(h, slot)
-        if not spec.startswith("draft:"):
+        mid = S.slot_draft(h, slot)
+        if not mid:
             continue
-        mid = spec[len("draft:"):]
         dd = S.draft_dir(h, slot)
         if dd in done_dir:
             continue
@@ -568,7 +567,7 @@ def model_summary(h: Halo, mid: str) -> str:
     if speed:
         extra += ", ~%s t/s" % speed
     if mtp_speed:
-        extra += " (%s with MTP)" % mtp_speed
+        extra += " (%s with %s)" % (mtp_speed, S.spec_label(h, mid))
     if score:
         extra += ", SWE-bench %s*" % score
     if fork == "true":

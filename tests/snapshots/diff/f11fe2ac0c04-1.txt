@@ -1,7 +1,7 @@
 $ halo --json models options
 rc=0
 {
-  "updated": "2026-11-18",
+  "updated": "2026-11-28",
   "slots": {
     "coder": {
       "purpose": "where real coding work goes; thinks first",
@@ -21,6 +21,7 @@ rc=0
         "qwen3.6-35b",
         "qwen3.6-35b-abliterated",
         "qwen3.6-35b-opus-abliterated",
+        "inkling2-mini-unbound",
         "qwen3.6-35b-heretic"
       ]
     },
@@ -42,7 +43,7 @@ rc=0
     },
     "reason": {
       "purpose": "harder problems; thinks at length",
-      "default": "qwen3.6-35b-opus-abliterated",
+      "default": "inkling2-mini-unbound",
       "group": "heavy",
       "profile": "thinking",
       "selected": "qwen3.6-35b",
@@ -51,6 +52,7 @@ rc=0
         "qwen3.6-35b",
         "qwen3.6-35b-abliterated",
         "qwen3.6-35b-opus-abliterated",
+        "inkling2-mini-unbound",
         "qwen3.6-35b-heretic",
         "qwen3.5-122b",
         "qwen3.5-122b-heretic",
@@ -437,9 +439,60 @@ rc=0
           "presence_penalty": 1.5
         }
       },
-      "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the default everywhere since 2026-11-17. Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. Its MTP layer accepts fewer drafts (80-83% at draft 2 vs 84-92%), so MTP decode is about 79 t/s instead of 81; draft 2 beats 1 and 3.",
+      "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the fast and coder default (everywhere from 2026-11-17 until reason moved to inkling2-mini-unbound on 2026-11-28). Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. Its MTP layer accepts fewer drafts (80-83% at draft 2 vs 84-92%), so MTP decode is about 79 t/s instead of 81; draft 2 beats 1 and 3.",
       "discover": [
         "Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated"
+      ],
+      "user": false,
+      "resolved": null,
+      "selected_by": []
+    },
+    {
+      "id": "inkling2-mini-unbound",
+      "slot": "reason",
+      "also": [
+        "coder"
+      ],
+      "repo": "nokeepai/Inkling-2-Mini-Unbound-GGUF",
+      "include": "v3",
+      "params_total": 26,
+      "params_active": 3.4,
+      "context": 1048576,
+      "measured_ts": null,
+      "measured_mtp_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "cache_type_k": "q8_0",
+      "cache_type_v": "q8_0",
+      "drafter": "inkling2-mini-dspark",
+      "draft_n": 2,
+      "sampling": {
+        "coding": {
+          "chat_template_kwargs": {
+            "reasoning_effort": 0.9
+          },
+          "temperature": 0.6,
+          "top_p": 1.0
+        },
+        "thinking": {
+          "chat_template_kwargs": {
+            "reasoning_effort": 0.9
+          },
+          "temperature": 0.6,
+          "top_p": 1.0
+        },
+        "instruct": {
+          "chat_template_kwargs": {
+            "reasoning_effort": 0.0
+          },
+          "temperature": 0.6,
+          "top_p": 1.0
+        }
+      },
+      "note": "nokeep's uncensored Inkling 2 Mini (Thinking Machines; Apache), v3 with the Prime add-on that curbs over-thinking; the reason default since 2026-11-28. A 26B MoE (3.4B active) with a looped core, trained for a 1M context (halo serves it at HALO_CTX_HEAVY). On this machine it got more hard one-shot coding, bug-fix and reasoning tasks right than the Qwen3.6 default, but decodes at under half its speed; agent tasks with a test loop came out even. Thinking is set with reasoning_effort (0 to 0.99; 0.9 as its authors test it), not enable_thinking. Speculative decoding uses the DSpark drafter (inkling2-mini-dspark) at draft 2.",
+      "discover": [
+        "Inkling-2-Mini-Unbound"
       ],
       "user": false,
       "resolved": null,
@@ -939,6 +992,29 @@ rc=0
       "swebench_source": null,
       "needs_fork": false,
       "note": "Draft model for speculative decoding of Qwen3-tokenizer models (halo models spec <slot> draft:qwen3-0.6b-draft). Not for Qwen3.5/3.6, which ship MTP instead.",
+      "discover": [],
+      "user": false,
+      "resolved": null,
+      "selected_by": []
+    },
+    {
+      "id": "inkling2-mini-dspark",
+      "slot": "draft",
+      "repo": "AtomicChat/Inkling-2-Mini-Uncensored-GGUF",
+      "files": [
+        "dspark-Inkling-2-Mini-Q8_0.gguf"
+      ],
+      "quant": "Q8_0",
+      "bytes": 503857696,
+      "draft_type": "dspark",
+      "params_total": 0.5,
+      "params_active": 0.5,
+      "context": 1048576,
+      "measured_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "note": "DSpark drafter for Inkling 2 Mini models (same vocabulary), from AtomicChat; inkling2-mini-unbound uses it under 'auto' (llama-server --spec-type draft-dspark). Downloaded into the slot's draft/ folder by 'halo models pull'.",
       "discover": [],
       "user": false,
       "resolved": null,

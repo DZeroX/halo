@@ -151,7 +151,7 @@ rc=0
       "type": "bool",
       "group": "server",
       "interactive": true,
-      "description": "MTP speculative decoding, for models that ship MTP layers",
+      "description": "auto speculative decoding: MTP layers, or a catalog drafter (DSpark)",
       "default": "1",
       "presets": [
         {

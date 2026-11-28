@@ -27,7 +27,7 @@ Settings
   HALO_CTX_FAST          context for the fast slot          (65536)
   HALO_IDLE_TTL          seconds before unloading           (900)
   HALO_NO_MMAP           1 disables mmap; much slower       (0)
-  HALO_MTP               0 disables MTP speculative decoding (1)
+  HALO_MTP               0 disables auto drafting (MTP, DSpark) (1)
   HALO_UBATCH            llama-server --ubatch-size         (llama.cpp's)
   HALO_CACHE_RAM         prompt cache in RAM, MiB           (llama.cpp's)
   HALO_SLOT_PARAMS       0 stops per-slot request profiles  (1)

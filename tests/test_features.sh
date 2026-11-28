@@ -158,6 +158,71 @@ check "HALO_MTP=0 turns the head off too" bash -c "! grep -q -- '--spec-draft-mo
 run models spec reason none >/dev/null
 check "spec none turns the head off" bash -c "! grep -q -- '--spec-draft-model' '$sb/cfg/halo/llama-swap.yaml'"
 
+echo "DSpark drafters from the catalog"
+INK=$'SLOT_coder="none-coder"\nSLOT_fast="none-fast"\nSLOT_reason="inkling2-mini-unbound"'
+ink_resolved() {
+  jq -n '{"inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]},
+    "inkling2-mini-dspark": {quant: "Q8_0", bytes: 1, files: ["dspark-Inkling-2-Mini-Q8_0.gguf"]}}' >"$sb/cfg/halo/resolved.json"
+}
+stage "$INK" reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf
+ink_resolved
+run _regen
+check "the model is served, not the drafter" has "--model '$sb/data/halo/models/reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf'"
+check "auto drafts with DSpark" has "--spec-type draft-dspark"
+check "the drafter is the draft model" has "--spec-draft-model '$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf'"
+check "drafter offloaded" has "--spec-draft-ngl 99"
+check "the catalog draft length" has "--spec-draft-n-max 2"
+check "dspark config validates" validate
+golden spec-dspark
+check "models spec shows the drafter" grep -q "draft-dspark" <<<"$(run models spec reason)"
+expect "the reason profile sets reasoning_effort" "$(params reason | jq -c .chat_template_kwargs)" '{"reasoning_effort":0.9}'
+expect "reason stays unlimited" "$(params reason | jq .reasoning_budget_tokens)" "null"
+HALO_TEST_ENV="HALO_THINK_reason=2048" run _regen
+expect "a budget applies to a reasoning_effort model" "$(params reason | jq .reasoning_budget_tokens)" "2048"
+HALO_TEST_ENV="HALO_MTP=0" run _regen
+check "HALO_MTP=0 turns auto drafting off" bash -c "! grep -q -- '--spec-type' '$sb/cfg/halo/llama-swap.yaml'"
+run models spec reason none >/dev/null
+check "spec none turns the drafter off" bash -c "! grep -q -- '--spec-type' '$sb/cfg/halo/llama-swap.yaml'"
+run models spec reason auto >/dev/null
+rm "$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf"
+run _regen
+check "no drafter on disk: no spec flags" bash -c "! grep -q -- '--spec-type' '$sb/cfg/halo/llama-swap.yaml'"
+check "no drafter on disk: the model is still served" has "Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"
+# pull fetches the drafter with the weights, from the drafter's own repo.
+mkdir -p "$sb/hfbin"
+cat >"$sb/hfbin/hf" <<'STUB'
+#!/usr/bin/env bash
+shift; repo="$1"; shift; dir=""; files=()
+while [ $# -gt 0 ]; do
+  case "$1" in --local-dir) shift; dir="$1" ;; --include) shift; files+=("$1") ;; esac
+  shift
+done
+echo "$repo ${files[*]}" >>"$HOME/hf-calls"
+for f in "${files[@]}"; do mkdir -p "$dir/$(dirname "$f")"; printf x >"$dir/$f"; done
+STUB
+chmod +x "$sb/hfbin/hf"
+jq 'del(."inkling2-mini-dspark")' "$sb/cfg/halo/resolved.json" >"$sb/r.json" && mv "$sb/r.json" "$sb/cfg/halo/resolved.json"
+HALO_TEST_ENV="PATH=$sb/hfbin:$PATH" run models pull reason >/dev/null; rc=$?
+expect "pull succeeds" "$rc" "0"
+check "the drafter came from its repo" grep -qx "AtomicChat/Inkling-2-Mini-Uncensored-GGUF dspark-Inkling-2-Mini-Q8_0.gguf" "$sb/home/hf-calls"
+check "into the slot's draft folder" test -f "$sb/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf"
+expect "its fixed files were recorded" "$(jq -c '."inkling2-mini-dspark".files' "$sb/cfg/halo/resolved.json")" '["dspark-Inkling-2-Mini-Q8_0.gguf"]'
+check "and it is served again" has "--spec-type draft-dspark"
+printf x >"$sb/data/halo/models/reason/draft/old-draft.gguf"
+out=$(run models clean --dry-run --json)
+check "clean keeps the auto drafter" bash -c "! jq -r '.doomed[].path' <<<'$out' | grep -q dspark"
+# Pi: a reasoning_effort model is a reasoning model, without Qwen's thinking format.
+out=$(run pi-config)
+expect "Pi sees reason as reasoning" "$(jq '.providers.halo.models[] | select(.id=="reason") | .reasoning' <<<"$out")" "true"
+expect "with no qwen thinking format" "$(jq '.providers.halo.models[] | select(.id=="reason") | .compat' <<<"$out")" "null"
+# fast on Inkling: reasoning_effort 0 is thinking off, so no budget and not reasoning to Pi.
+stage $'SLOT_coder="none-coder"\nSLOT_fast="inkling2-mini-unbound"\nSLOT_reason="none"' \
+  fast/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+ink_resolved
+HALO_TEST_ENV="HALO_THINK_fast=512" run _regen
+expect "reasoning_effort 0 takes no budget" "$(params fast | jq .reasoning_budget_tokens)" "null"
+expect "and is not reasoning to Pi" "$(run pi-config | jq '.providers.halo.models[] | select(.id=="fast") | .reasoning')" "false"
+
 echo "Clean keeps draft models"
 stage "$CODER_ONLY" coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf
 for f in coder/c.gguf coder/draft/Qwen3-0.6B-Q8_0.gguf coder/old.gguf; do printf x >"$sb/data/halo/models/$f"; done

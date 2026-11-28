@@ -257,7 +257,7 @@ limit on how much context is useful.
   HALO_CTX_FAST          context for the fast slot          (65536)
   HALO_IDLE_TTL          seconds before unloading           (900)
   HALO_NO_MMAP           1 disables mmap; much slower       (0)
-  HALO_MTP               0 disables MTP speculative decoding (1)
+  HALO_MTP               0 disables auto drafting (MTP, DSpark) (1)
   HALO_UBATCH            llama-server --ubatch-size         (llama.cpp's)
   HALO_CACHE_RAM         prompt cache in RAM, MiB           (llama.cpp's)
   HALO_SLOT_PARAMS       0 stops per-slot request profiles  (1)
@@ -959,7 +959,9 @@ measured speed of another quant (decode is memory-bound, so speed scales with
 
 Speculative decoding per slot: a cheap guess at the next tokens that the model
 checks in one pass, for faster decoding with the same output.
-  auto        MTP when the model ships MTP layers (the default)
+  auto        MTP when the model ships MTP layers, else the model's catalog
+              drafter (DSpark for Inkling 2), which 'halo models pull' fetches
+              into the slot's draft/ folder (the default)
   ngram-*     reuse text already in the context; no extra memory, best for
               code edits that repeat what is already there
   draft:<id>  a small model from the same family (same tokenizer); 'halo

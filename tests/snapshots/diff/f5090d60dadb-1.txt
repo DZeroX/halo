@@ -2,7 +2,7 @@ $ halo --yes export aider --write
 rc=0
   [ ok ] wrote ~/.aider.conf.yml
 --- files
-cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.json d60dd709dfc4c5c0
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
 cfg/halo/slots.conf 95e39509905bcef2

@@ -23,7 +23,7 @@ KEYS = [
     ("HALO_CTX_FAST", "ctx", "context", True, "context for the fast slot"),
     ("HALO_IDLE_TTL", "int", "service", True, "seconds before an idle model unloads (0 = never)"),
     ("HALO_NO_MMAP", "bool", "server", True, "disable mmap; only if you see load thrash"),
-    ("HALO_MTP", "bool", "server", True, "MTP speculative decoding, for models that ship MTP layers"),
+    ("HALO_MTP", "bool", "server", True, "auto speculative decoding: MTP layers, or a catalog drafter (DSpark)"),
     ("HALO_CACHE_RAM", "cacheram", "server", True, "prompt cache in RAM (MiB); keeps agent sessions warm"),
     ("HALO_QUANT_BUDGET_GIB", "intopt", "models", True, "per-model size ceiling used by refresh (GiB)"),
     ("HALO_QUANT_CEILING", "quant", "models", True, "best quant refresh will auto-select"),

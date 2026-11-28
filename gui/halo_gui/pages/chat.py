@@ -202,7 +202,10 @@ class Sampling(QGroupBox):
                 w.setValue(float(profile[key]))
         if "top_k" in profile:
             self.top_k.setValue(int(profile["top_k"]))
-        think = (profile.get("chat_template_kwargs") or {}).get("enable_thinking")
+        kw = profile.get("chat_template_kwargs") or {}
+        think = kw.get("enable_thinking")
+        if think is None and "reasoning_effort" in kw:
+            think = kw["reasoning_effort"] not in (0, 0.0, "none")
         if think is not None:
             self.thinking.setChecked(bool(think))
 
@@ -213,7 +216,10 @@ class Sampling(QGroupBox):
             body.update({"temperature": self.temp.value(), "top_p": self.top_p.value(),
                          "top_k": self.top_k.value(), "min_p": self.min_p.value(),
                          "presence_penalty": self.presence.value(), "repeat_penalty": self.repeat.value(),
-                         "chat_template_kwargs": {"enable_thinking": self.thinking.isChecked()}})
+                         # Qwen templates read enable_thinking, Inkling 2 reads reasoning_effort;
+                         # each ignores the other.
+                         "chat_template_kwargs": {"enable_thinking": self.thinking.isChecked(),
+                                                  "reasoning_effort": 0.9 if self.thinking.isChecked() else 0.0}})
         return body
 
 

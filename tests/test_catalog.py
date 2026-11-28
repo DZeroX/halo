@@ -40,7 +40,9 @@ TYPES = {
     "sampling": dict, "bytes": int, "quant": str, "args": str,
     "cache_type_k": str, "cache_type_v": str, "include": str,
     "mtp_sidecar": bool, "mtp_quant": str, "parts": dict,
+    "drafter": str, "draft_type": str,
 }
+DRAFT_TYPES = {"dspark"}  # llama-server --spec-type draft-<type>; absent means draft-simple
 PART_ROLES = {"llm", "vae", "clip_l", "t5xxl"}
 SAFE_PATH = re.compile(r"^[A-Za-z0-9._/+-]+$")
 CACHE_TYPES = {"f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"}
@@ -88,6 +90,15 @@ for m in models:
         t(f"{mid}.mtp_quant is a head quant", m["mtp_quant"] in {"Q8_0", "Q6_K", "Q5_K_M", "Q5_K", "Q5_0", "Q4_K_M", "Q4_K", "Q4_0", "Q3_K_M", "Q2_K", "Q2_0"}, m["mtp_quant"])
     if "mtp" in m:
         t(f"{mid}.mtp is a draft length", 1 <= m["mtp"] <= 8, str(m["mtp"]))
+    if "drafter" in m:
+        d = by_id.get(m["drafter"], {})
+        t(f"{mid}.drafter names a draft model", d.get("slot") == "draft", m["drafter"])
+        t(f"{mid} with a drafter has no MTP (auto would never use it)", "mtp" not in m)
+        t(f"{mid} with a drafter sets its draft length", "draft_n" in m)
+    if "draft_type" in m:
+        t(f"{mid}.draft_type only on draft models", m.get("slot") == "draft", str(m.get("slot")))
+        t(f"{mid}.draft_type is known", m["draft_type"] in DRAFT_TYPES, m["draft_type"])
+        t(f"{mid} with a draft_type names its files", bool(m.get("files")))
     for prof, s in m.get("sampling", {}).items():
         t(f"{mid}.sampling.{prof} is a profile", prof in PROFILES, prof)
         t(f"{mid}.sampling.{prof} is an object", isinstance(s, dict))

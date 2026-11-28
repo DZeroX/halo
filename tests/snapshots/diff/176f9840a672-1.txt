@@ -25,7 +25,7 @@ rc=0
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 71978fc857899988
-cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.json d60dd709dfc4c5c0
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2
 data/halo/bench.jsonl fbb3af23ee834d3f

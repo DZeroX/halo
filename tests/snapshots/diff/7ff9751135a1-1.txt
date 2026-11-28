@@ -30,7 +30,7 @@ HALO_NO_MMAP  disable mmap; only if you see load thrash
    1) 0            off  much faster cold starts
    2) 1            on   reads the whole file up front
   Choose 1-2, type a value, or enter to keep: 
-HALO_MTP  MTP speculative decoding, for models that ship MTP layers
+HALO_MTP  auto speculative decoding: MTP layers, or a catalog drafter (DSpark)
   current: 1
    1) 1            on   ~1.5-2x decode (default)  (current)
    2) 0            off  plain decoding
@@ -66,7 +66,7 @@ HALO_PORT  port the endpoint listens on
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 384ea13a4d57b646
 cfg/halo/llama-swap.yaml 33b8361d1acb8995
-cfg/halo/models.json 09c708d34d43c120
+cfg/halo/models.json d60dd709dfc4c5c0
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14

@@ -57,19 +57,24 @@ def pi_agent_dir(h: Halo) -> str:
     return d or os.path.join(h.home, ".pi/agent")
 
 
-def _has_thinking_switch(h: Halo, model_id: str) -> bool:
-    """Whether the model's chat template takes enable_thinking: its sampling
-    profiles set it, or it is a Qwen model that is not a Qwen Coder (those
-    never think)."""
+def _thinking_switch(h: Halo, model_id: str) -> str:
+    """The chat-template switch the model thinks with: "enable_thinking" when its
+    sampling profiles set it or it is a Qwen model that is not a Qwen Coder (those
+    never think); "reasoning_effort" when its profiles set that (Inkling 2); else ""."""
     m = h.models_by_id.get(model_id)
     sampling = m.get("sampling") if m else None
+    found = ""
     if isinstance(sampling, dict):
         for prof in sampling.values():
-            kw = prof.get("chat_template_kwargs") if isinstance(prof, dict) else None
-            if isinstance(kw, dict) and "enable_thinking" in kw:
-                return True
+            sw = S.thinking_switch(prof)
+            if sw == "enable_thinking":
+                return sw
+            found = found or sw
+    if found:
+        return found
     low = model_id.lower()
-    return low.startswith("qwen") and "coder" not in low
+    return "enable_thinking" if low.startswith("qwen") and "coder" not in low else ""
+
 
 
 def pi_doc(h: Halo, url: str | None = None, key: str = "") -> tuple[dict, str, str] | None:
@@ -98,16 +103,18 @@ def pi_doc(h: Halo, url: str | None = None, key: str = "") -> tuple[dict, str, s
              "input": ["text", "image"] if vision_projector(h, sid, sel) else ["text"],
              "contextWindow": window, "maxTokens": max_out,
              "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
-        if _has_thinking_switch(h, sel):
+        switch = _thinking_switch(h, sel)
+        if switch:
             # Served under a slot name, the model needs its thinking switch
-            # named: chat_template_kwargs.enable_thinking. A slot profile
-            # that pins it wins (llama-swap sets it last), so a slot pinned
-            # off is not a reasoning model to Pi. Models without the switch
-            # stay non-reasoning: Pi cannot turn their thinking on or off.
-            params = S.slot_profile_params(h, sid) or {}
-            kw = params.get("chat_template_kwargs")
-            m["reasoning"] = not (isinstance(kw, dict) and kw.get("enable_thinking") is False)
-            m["compat"] = {"thinkingFormat": "qwen-chat-template"}
+            # named. A slot profile that pins it wins (llama-swap sets it
+            # last), so a slot pinned off is not a reasoning model to Pi.
+            # Models without a switch stay non-reasoning: Pi cannot turn
+            # their thinking on or off. Pi drives enable_thinking itself
+            # (qwen-chat-template); a reasoning_effort model (Inkling 2)
+            # thinks as its slot profile says.
+            m["reasoning"] = not S.thinking_off(S.slot_profile_params(h, sid) or {})
+            if switch == "enable_thinking":
+                m["compat"] = {"thinkingFormat": "qwen-chat-template"}
         models.append(m)
     doc = {"$schema": "https://pi.dev/schemas/models.schema.json",
            "providers": {"halo": {"name": "halo (local)", "baseUrl": url or router.endpoint_url(h) + "/v1",

@@ -664,7 +664,8 @@ halo update --check          # anything new? 'halo update --rollback' undoes a b
   cache on only 10 of its 40 layers). Heavy models swap with each other, so
   the worst case is one heavy, one fast and every aux model at once.
 - **Speculative decoding** guesses a few tokens cheaply and has the model
-  check them in one pass. `auto` uses MTP layers when a model ships them.
+  check them in one pass. `auto` uses MTP layers when a model ships them,
+  otherwise the model's catalog drafter (DSpark for `inkling2-mini-unbound`).
   `ngram-mod` reuses text already in the context, costs no memory, and helps
   most when editing code. `draft:<id>` uses a small model of the same family
   (the same tokenizer); `halo models pull <slot>` downloads it into the slot's
@@ -939,6 +940,14 @@ it will pick larger quants on its own.
   weights (Q8_0 preferred; `"mtp_quant"` picks another), and halo serves it
   with `--spec-type draft-mtp --spec-draft-model <head>`. Without the head on
   disk the model is served without MTP.
+- Models without MTP layers can name a catalog drafter instead (`"drafter"`,
+  with `"draft_n"` as the draft length). `inkling2-mini-unbound` uses
+  `inkling2-mini-dspark`, a DSpark head from another repository
+  (`"draft_type": "dspark"`, fixed `"files"`). Under `auto`, `halo models
+  pull` downloads it into the slot's `draft/` folder, `models clean` keeps it,
+  and halo serves it with `--spec-type draft-dspark --spec-draft-model
+  <drafter>`. Without the drafter on disk the model is served without it;
+  `HALO_MTP=0` and `halo models spec <slot> none` turn it off too.
 - `HALO_UBATCH` sets `--ubatch-size`. Unset, llama.cpp's default applies.
   A larger physical batch can speed prefill; measure with
   `llama-bench -ub 512,1024,2048` before changing it.

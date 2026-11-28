@@ -3,6 +3,7 @@ rc=0
 {
   "terms": [
     "Devstral-Small-2",
+    "Inkling-2-Mini-Unbound",
     "Laguna-S",
     "Nemotron-3.5-Lightning",
     "Qwen-Image-2.1-Turbo",

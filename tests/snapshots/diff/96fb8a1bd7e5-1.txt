@@ -15,11 +15,25 @@ rc=0
       "kv_layers": 0,
       "layers": 0,
       "total": 1610612736
+    },
+    {
+      "key": "inkling2-mini-unbound",
+      "model": "inkling2-mini-unbound",
+      "group": "heavy",
+      "ctx": 4096,
+      "weights": 0,
+      "downloaded": false,
+      "kv": null,
+      "compute": 1610612736,
+      "arch": null,
+      "kv_layers": 0,
+      "layers": 0,
+      "total": 1610612736
     }
   ],
   "gtt": 120259084288,
-  "worst_case": 1610612736,
-  "headroom": 118648471552,
+  "worst_case": 3221225472,
+  "headroom": 117037858816,
   "fits": true,
   "note": "Heavy models swap with each other; one heavy, one fast and every aux model can be resident at once. KV is estimated from the GGUF header; compute buffers are a flat 1.5 GiB guess."
 }

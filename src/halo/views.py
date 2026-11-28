@@ -122,7 +122,7 @@ def slot_menu(h: Halo, slot: str, sel: str) -> list[dict[str, Any]]:
     return out
 
 
-def _model_summary(m: dict[str, Any]) -> str:
+def _model_summary(h: Halo, m: dict[str, Any]) -> str:
     t = jsonfmt.text
     mid = m.get("id") or ""
     if isinstance(mid, str) and mid.startswith("none"):
@@ -138,7 +138,7 @@ def _model_summary(m: dict[str, Any]) -> str:
     if truthy(m.get("measured_ts")):
         s += ", ~%s t/s" % t(m["measured_ts"])
     if truthy(m.get("measured_mtp_ts")):
-        s += " (%s with MTP)" % t(m["measured_mtp_ts"])
+        s += " (%s with %s)" % (t(m["measured_mtp_ts"]), S.spec_label(h, m.get("id") or ""))
     if truthy(m.get("swebench")):
         s += ", SWE-bench %s*" % t(m["swebench"])
     if truthy(m.get("needs_fork")):
@@ -158,7 +158,7 @@ def models_options(h: Halo) -> None:
         for m in slot_menu(h, slot, sel):
             mid = jsonfmt.text(m.get("id"))
             # bash read these through `read` with IFS=tab, which trims tabs.
-            summary = _model_summary(m).strip("\t")
+            summary = _model_summary(h, m).strip("\t")
             if m.get("id") == sel:
                 o.line(" %s*%s %-18s %s%s%s" % (o.GREEN, o.RESET, mid, o.DIM, summary, o.RESET))
             else:
