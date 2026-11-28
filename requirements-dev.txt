@@ -1,0 +1,5 @@
+# Lint and test tools (CI, and a developer venv: pip install -r requirements-dev.txt).
+# The runtime needs nothing from pip.
+ruff
+shellcheck-py
+pyyaml

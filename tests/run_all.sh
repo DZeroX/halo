@@ -7,6 +7,11 @@ export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "$0")" && pwd)"
 cd "$(dirname "$here")" || exit 1
 rc=0
+# The export checks parse YAML with whatever python3 is first on PATH.
+if ! python3 -c 'import yaml' 2>/dev/null; then
+  echo "PyYAML is missing for $(command -v python3): run  pip install -r requirements-dev.txt" >&2
+  exit 1
+fi
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 run() {
