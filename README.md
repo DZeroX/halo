@@ -297,11 +297,12 @@ The default layout is built for tokens per second at long context (128K out
 of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
 [Configuring](#configuring)):
 
-- **One model, one process.** Slots that select the same model share a
-  single `llama-server`. Nothing is swapped or reloaded, there is one warm
-  prompt cache, and the weights are stored and downloaded once (in the
-  first such slot's directory). It is preloaded when the service starts,
-  including when you have added embedding, speech or image slots.
+- **Two models, both resident.** `fast` and `coder` share one Qwen3.6
+  `llama-server` (one warm prompt cache, weights stored once, in the first
+  such slot's directory); `reason` runs Inkling 2 Mini in a second one.
+  They sit in different swap groups (fast and heavy), so neither unloads the
+  other, and both are preloaded when the service starts when the memory plan
+  says they fit (75 GiB of GTT measured with the image model loaded too).
 - **Slots become request profiles.** A catalog model can publish `sampling`
   presets, and each slot names one with `profile`. llama-swap applies them
   per request name, so the same loaded model answers:
@@ -311,8 +312,9 @@ of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
     21 s) with the same answers.
   - `fast`: thinking off, so no 1-2K thinking tokens before each answer. A
     trivial request drops from about 17 seconds to about 1.
-  - `reason`: thinking on, Qwen's general sampling (temperature 1.0), no
-    thinking budget: the slot to use when quality matters more than time.
+  - `reason`: Inkling 2 Mini, thinking at `reasoning_effort` 0.9 with its
+    authors' sampling (temperature 0.6, top_p 1.0), no thinking budget: the
+    slot to use when getting it right matters more than time.
 
   Change a budget with `halo config --set HALO_THINK_coder=<tokens>` (-1
   for unlimited, 0 for none) and `halo restart`. Budgets work for every chat
@@ -331,8 +333,9 @@ of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
 - **Why Qwen3.6-35B-A3B.** It activates 3B parameters per token and only 10
   of its 40 layers use full attention, so the KV cache at 256K is about 2.7 GiB
 with the q8_0 cache it runs (5 GiB at f16)
-  and it keeps its speed deep into the context. It embeds MTP layers:
-  measured 59.5 -> 79 t/s on a Flow Z13.
+  and it keeps its speed deep into the context. It embeds MTP layers: on a
+  Flow Z13 (llama.cpp b12826) it decodes 72.0 t/s raw, and served with its
+  slot sampling 62.6 t/s plain, 85.7 t/s with MTP at draft 2.
 - **Why the abliterated build.** huihui-ai's abliteration removes refusals
   from the same weights. It ships plain llama-quantize Q5_K (24 GiB), which
   reads fewer bytes per token than Unsloth's UD-Q5_K_XL (26 GiB). Measured
@@ -345,17 +348,26 @@ with the q8_0 cache it runs (5 GiB at f16)
   token, but it thinks far less before answering: measured 13.9 s to a
   finished coder answer instead of 19.3 s, 5.6 s instead of 37.5 s on a
   logic puzzle, with correct code, tool calls and the 197K needle. Its MTP
-  drafts are accepted a little less often (80-83% vs 84-92%), so MTP decode
-  is about 79 t/s instead of 81.
+  drafts are accepted a little less often (80-83% vs 84-92%).
 - **Why Q5, not Q4** (measured on Unsloth's quants). UD-Q4_K_XL decodes 5% faster on its own, but its MTP
   drafts are accepted less often (72% vs 80%), so both land at about 78 t/s.
   Q5 is the same speed at higher quality.
 - **q8_0 KV cache.** The catalog runs Qwen3.6 with a q8_0 cache: decode
   measured +11% at 64K and +16% at 196K, the same at short context, and the
   197K needle test still passes.
-- **Memory.** 24 GiB of weights plus a few GiB of KV at 256K leaves room
-  for a large prompt cache (`HALO_CACHE_RAM`), which keeps several long agent
-  sessions warm.
+- **Why Inkling 2 Mini on reason.** Thinking Machines' 26B MoE (3.4B
+  active) with a looped core that runs part of the network more than once
+  per token, trained for a 1M context; nokeep's v3 build removes refusals
+  and curbs its over-thinking. In comparisons on this machine (22 single
+  tasks four times each, plus agent projects with a test loop) it passed
+  more hard one-shot coding, bug-fix and reasoning tasks than the Qwen3.6
+  default, tied it on the agent projects, and took about 2.6 times as long
+  overall. It decodes 34.3 t/s raw; served, 25.5 t/s plain and 31.9 t/s with
+  its DSpark drafter. `halo models select --set reason=qwen3.6-35b-opus-abliterated`
+  puts the faster model back.
+- **Memory.** 24 GiB (Qwen) and 19 GiB (Inkling) of weights plus their KV
+  caches at 256K leave room for a large prompt cache (`HALO_CACHE_RAM`),
+  which keeps several long agent sessions warm.
 
 Selecting different models per slot still works exactly as before: a model
 used by one slot, without profiles, gets its own process under the slot name.
@@ -438,14 +450,16 @@ t/s, no MTP, always thinks) · `laguna-s` (118B-A8B, 54G) ·
 `seed-oss-36b` (36B dense, 512K ctx)
 
 **fast** — `qwen3.6-35b-opus-abliterated` (huihui-ai's abliteration of an
-Opus reasoning distill; 24G Q5_K, ~70 t/s, ~79 with MTP, short thinking; the
-default everywhere) · `qwen3.6-35b-abliterated` (huihui-ai, 24G Q5_K, ~70
+Opus reasoning distill; 24G Q5_K, ~72 t/s, ~86 with MTP, short thinking; the
+fast and coder default) · `qwen3.6-35b-abliterated` (huihui-ai, 24G Q5_K, ~70
 t/s, ~81 with MTP; the default until 2026-11-17) · `qwen3.6-35b-heretic`
 (llmfan46's Heretic build, 24G Q5_K_M, ~70 t/s, ~79 with MTP) ·
 `qwen3.6-35b` (Unsloth, 26G, ~60 t/s, 79 with MTP) · `nemotron-3.5-lightning` (28G, 1M ctx, MTP) ·
 `granite-4-small` (32B, 9B active, Mamba, 1M ctx)
 
-**reason** — `qwen3.5-122b` (58G, 10B active, ~25 t/s, 36 with MTP) ·
+**reason** — `inkling2-mini-unbound` (nokeep's uncensored Inkling 2 Mini,
+26B-A3.4B, 19G Q5_K_M, ~34 t/s, ~32 served with DSpark, 1M ctx; the reason
+default) · `qwen3.5-122b` (58G, 10B active, ~25 t/s, 36 with MTP) ·
 `qwen3.8-flash-next` (125B-A6B, UD-IQ1_M 64 GiB; run it alone) ·
 `qwen3.8-27b-abliterated` (dense, 19 GiB, ~11 t/s, 24 with MTP 3) ·
 `qwen3.5-122b-heretic` (Q3_K_L 65 GiB, MTP; run it alone) ·
@@ -928,8 +942,9 @@ it will pick larger quants on its own.
   rerank slots use 4, since they serve many short requests.
 - MTP speculative decoding is on for models whose GGUF embeds MTP layers
   (catalog field `"mtp"`, the draft length). The model drafts its own next
-  tokens, which is where `--parallel 1` pays off. Measured on a Flow Z13:
-  `qwen3.6-35b` 59.5 -> 79 t/s at draft length 2, `qwen3.5-122b` 24 -> 36 t/s
+  tokens, which is where `--parallel 1` pays off. Measured on a Flow Z13,
+  served with the slot's sampling: `qwen3.6-35b-opus-abliterated` 62.6 ->
+  85.7 t/s at draft length 2 (llama.cpp b12826), `qwen3.5-122b` 24 -> 36 t/s
   at 3. Longer drafts were slower (the 122B managed 28 t/s at 6), so the
   catalog ships the measured best rather than vendor suggestions. No draft
   model is downloaded for MTP. Set `HALO_MTP=0` to turn it off everywhere, or

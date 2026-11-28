@@ -12,8 +12,8 @@ error: 1 download(s) did not complete
 {"ev":"done","rc":1}
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml 02d7b729a4edc4e6
-cfg/halo/models.json d60dd709dfc4c5c0
+cfg/halo/llama-swap.yaml e1880ea08b31615d
+cfg/halo/models.json 3e2994fb387967e9
 cfg/halo/models.user.json 04f6b5f669ae3cae
 cfg/halo/resolved.json af650716a195eb10
 cfg/halo/slots.conf 9d2b157d2ec657d1

@@ -25,7 +25,7 @@ rc=0
       "bytes": null,
       "status": "not pulled",
       "path": null,
-      "speed_ts": 79,
+      "speed_ts": 85.7,
       "swap_key": "qwen3.6-35b-opus-abliterated",
       "owner": "coder",
       "server_missing": null
@@ -42,7 +42,7 @@ rc=0
       "bytes": null,
       "status": "not pulled",
       "path": null,
-      "speed_ts": 79,
+      "speed_ts": 85.7,
       "swap_key": "qwen3.6-35b-opus-abliterated",
       "owner": "coder",
       "server_missing": null
@@ -59,7 +59,7 @@ rc=0
       "bytes": null,
       "status": "not pulled",
       "path": null,
-      "speed_ts": null,
+      "speed_ts": 34.3,
       "swap_key": "inkling2-mini-unbound",
       "owner": "reason",
       "server_missing": null
@@ -75,7 +75,7 @@ rc=0
   "gtt_gib": 112,
   "quant_budget_gib": 67,
   "version": {
-    "version": "3.0",
+    "version": "3.1",
     "path": "REPO/halo",
     "llama_cpp_sha": null,
     "last_known_good": null,

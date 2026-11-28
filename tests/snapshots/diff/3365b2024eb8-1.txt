@@ -4,12 +4,12 @@ error: Delete profile 'Two'? -- confirmation needed; re-run with --yes
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 82a7e89df2ac9025
-cfg/halo/models.json d60dd709dfc4c5c0
+cfg/halo/models.json 3e2994fb387967e9
 cfg/halo/profiles/Two/config.env 7ef70bfa8efed59a
 cfg/halo/profiles/Two/meta.json c6deb775c0c422fb
 cfg/halo/profiles/Two/slots.conf 86acbf694891bc4b
 cfg/halo/profiles/one/config.env 82a7e89df2ac9025
-cfg/halo/profiles/one/meta.json cb49cc098eca0a66
+cfg/halo/profiles/one/meta.json cd9a56b21d49877c
 cfg/halo/profiles/one/resolved.json 03825ff1d992d7fd
 cfg/halo/profiles/one/slots.conf 95e39509905bcef2
 cfg/halo/resolved.json 03825ff1d992d7fd

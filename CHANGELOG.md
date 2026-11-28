@@ -1,5 +1,63 @@
 # Changelog
 
+## 3.1 (2026-11-28)
+
+**Inkling 2 Mini on reason.** The reason slot now defaults to
+`inkling2-mini-unbound`: nokeep's uncensored Inkling 2 Mini (v3, Q5_K_M), a
+26B MoE with 3.4B active parameters, a looped core and a 1M trained
+context. On this machine it got more hard one-shot coding, bug-fix and
+reasoning tasks right than the Qwen3.6 Opus-abliterated distill, which stays
+the fast and coder default: about 2.7 times faster, and even on agent tasks
+with a test loop. Measured on llama.cpp b12826:
+
+| | raw decode (llama-bench) | served, plain | served, drafting |
+|---|---|---|---|
+| qwen3.6-35b-opus-abliterated | 72.0 t/s | 62.6 t/s | 85.7 t/s (MTP 2, +37%) |
+| inkling2-mini-unbound | 34.3 t/s | 25.5 t/s | 31.9 t/s (DSpark 2, +26%) |
+
+"Served" is through the router with each slot's own sampling. Both models
+stay resident (fast group and heavy group): 75 GiB of GTT with the image
+model loaded too. Selections you made with `halo models select` are kept;
+`halo models select --set reason=inkling2-mini-unbound` switches yours.
+
+**DSpark drafters.** A catalog model without MTP layers can name a drafter
+(`"drafter"`, with `"draft_n"`), and a draft entry can name its llama-server
+draft type (`"draft_type": "dspark"`) and fixed files from another
+repository. Under `auto`, `models refresh` records the drafter, `models
+pull` downloads it into the slot's `draft/` folder, `models clean` keeps it,
+and the router serves it with `--spec-type draft-dspark`. `HALO_MTP=0` and
+`halo models spec <slot> none` turn it off; without the file on disk the
+model is served without it.
+
+**Thinking by reasoning_effort.** Inkling 2 sets thinking with
+`reasoning_effort` (0 to 0.99), not `enable_thinking`. Think budgets, Pi's
+reasoning flag and the app's thinking toggle understand both; Pi gets the
+Qwen thinking format only for `enable_thinking` models.
+
+**Both chat models preload.** With the fast group and the heavy group on
+different models, halo preloaded nothing and the first request to each
+waited for a load. Now the first chat process of each group loads at start
+when the memory plan's worst case fits, else only the fast one.
+
+**Newest upstream, all of it.** `upstream.lock.json` pins llama.cpp
+8e23278 (b12826: Inkling 2, its Vulkan flash-attention bias and DSpark),
+llama-swap v277, stable-diffusion.cpp 3b0426f, whisper.cpp 79b1191 (built
+and transcribing here now) and huggingface_hub 2.5.0. `halo update` also
+rebuilds whisper.cpp and stable-diffusion.cpp when they are installed and
+moves the `--with-hf` venv to the tested huggingface_hub; a failure in those
+keeps the installed binary without failing the update. `update --check`
+reports every installed part against its pin.
+
+**Fixed.**
+- `halo start` and `halo restart` clear systemd's start limit first: the
+  unit allows 3 starts in 300 s against crash loops, and a few deliberate
+  restarts while changing settings left the service failed with
+  start-limit-hit.
+- The three "export ... is valid YAML" checks failed silently in a venv
+  without PyYAML. `requirements-dev.txt` now lists the lint and test tools
+  for CI and local venvs, and `tests/run_all.sh` says when PyYAML is
+  missing.
+
 ## 3.0 (2026-11-18)
 
 halo is now a Python program (standard library only); the 6,800-line bash

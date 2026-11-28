@@ -423,8 +423,8 @@ rc=0
       "params_total": 35,
       "params_active": 3,
       "context": 262144,
-      "measured_ts": 70.6,
-      "measured_mtp_ts": 79,
+      "measured_ts": 72.0,
+      "measured_mtp_ts": 85.7,
       "swebench": null,
       "swebench_source": null,
       "needs_fork": false,
@@ -466,7 +466,7 @@ rc=0
           "presence_penalty": 1.5
         }
       },
-      "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the fast and coder default (everywhere from 2026-11-17 until reason moved to inkling2-mini-unbound on 2026-11-28). Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. Its MTP layer accepts fewer drafts (80-83% at draft 2 vs 84-92%), so MTP decode is about 79 t/s instead of 81; draft 2 beats 1 and 3.",
+      "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the fast and coder default (everywhere from 2026-11-17 until reason moved to inkling2-mini-unbound on 2026-11-28). Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. On llama.cpp b12826: 72.0 t/s raw decode (llama-bench); served with its slot sampling, 62.6 t/s plain and 85.7 with MTP at draft 2 (+37%, 67-80% of drafts accepted); draft 2 beats 1 and 3.",
       "discover": [
         "Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated"
       ],
@@ -485,7 +485,7 @@ rc=0
       "params_total": 26,
       "params_active": 3.4,
       "context": 1048576,
-      "measured_ts": null,
+      "measured_ts": 34.3,
       "measured_mtp_ts": null,
       "swebench": null,
       "swebench_source": null,
@@ -517,7 +517,7 @@ rc=0
           "top_p": 1.0
         }
       },
-      "note": "nokeep's uncensored Inkling 2 Mini (Thinking Machines; Apache), v3 with the Prime add-on that curbs over-thinking; the reason default since 2026-11-28. A 26B MoE (3.4B active) with a looped core, trained for a 1M context (halo serves it at HALO_CTX_HEAVY). On this machine it got more hard one-shot coding, bug-fix and reasoning tasks right than the Qwen3.6 default, but decodes at under half its speed; agent tasks with a test loop came out even. Thinking is set with reasoning_effort (0 to 0.99; 0.9 as its authors test it), not enable_thinking. Speculative decoding uses the DSpark drafter (inkling2-mini-dspark) at draft 2.",
+      "note": "nokeep's uncensored Inkling 2 Mini (Thinking Machines; Apache), v3 with the Prime add-on that curbs over-thinking; the reason default since 2026-11-28. A 26B MoE (3.4B active) with a looped core, trained for a 1M context (halo serves it at HALO_CTX_HEAVY). On this machine it got more hard one-shot coding, bug-fix and reasoning tasks right than the Qwen3.6 default, but decodes at under half its speed; agent tasks with a test loop came out even. Thinking is set with reasoning_effort (0 to 0.99; 0.9 as its authors test it), not enable_thinking. On llama.cpp b12826: 34.3 t/s raw decode (llama-bench); served with its sampling, 25.5 t/s plain and 31.9 with the DSpark drafter (inkling2-mini-dspark) at draft 2 (+26%, 52-55% of drafts accepted), which 'auto' uses.",
       "discover": [
         "Inkling-2-Mini-Unbound"
       ],

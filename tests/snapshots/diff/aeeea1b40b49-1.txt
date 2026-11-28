@@ -6,7 +6,7 @@ rc=0
 | model | t/s |
   Saved to the bench history: halo bench history
 --- files
-cfg/halo/models.json d60dd709dfc4c5c0
+cfg/halo/models.json 3e2994fb387967e9
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2
 data/halo/bench.jsonl e1590eccee131536

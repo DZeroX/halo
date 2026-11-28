@@ -7,7 +7,7 @@ authors = [{ name = "DZeroX", email = "dzerox@gmail.com" }]
 # Runtime is the standard library only (plus PyQt6 from the distro for the
 # GUI). Nothing here is installed with pip; install.sh copies the files.
 dependencies = []
-version = "3.0"  # keep in step with src/halo/__init__.py
+version = "3.1"  # keep in step with src/halo/__init__.py
 
 [tool.ruff]
 target-version = "py312"

@@ -32,8 +32,8 @@ isError=false
   {
     "context": 262144,
     "id": "qwen3.6-35b-opus-abliterated",
-    "measured_ts": 70.6,
-    "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the fast and coder default (everywhere from 2026-11-17 until reason moved to inkling2-mini-unbound on 2026-11-28). Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. Its MTP layer accepts fewer drafts (80-83% at draft 2 vs 84-92%), so MTP decode is about 79 t/s instead of 81; draft 2 beats 1 and 3.",
+    "measured_ts": 72.0,
+    "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the fast and coder default (everywhere from 2026-11-17 until reason moved to inkling2-mini-unbound on 2026-11-28). Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. On llama.cpp b12826: 72.0 t/s raw decode (llama-bench); served with its slot sampling, 62.6 t/s plain and 85.7 with MTP at draft 2 (+37%, 67-80% of drafts accepted); draft 2 beats 1 and 3.",
     "params_active": 3,
     "params_total": 35,
     "selected_by": [],

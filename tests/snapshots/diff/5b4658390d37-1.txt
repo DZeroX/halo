@@ -1,6 +1,6 @@
 $ halo -h
 rc=0
-halo 3.0 - local LLM stack for AMD Strix Halo on CachyOS
+halo 3.1 - local LLM stack for AMD Strix Halo on CachyOS
 
   Setup  (nothing outside $HOME is ever written)
     setup                Build llama.cpp, install the user service

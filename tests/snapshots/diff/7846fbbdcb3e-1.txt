@@ -4,8 +4,8 @@ error: usage: halo expose [local|lan|tailscale]
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env 2492b1e5da636a79
-cfg/halo/llama-swap.yaml 9d59bc4fe0194c02
-cfg/halo/models.json d60dd709dfc4c5c0
+cfg/halo/llama-swap.yaml ff8ee51bed8b185e
+cfg/halo/models.json 3e2994fb387967e9
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
 cfg/halo/slots.conf 95e39509905bcef2
