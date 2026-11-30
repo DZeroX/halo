@@ -32,7 +32,6 @@ class Field:
         t = s["type"]
         if t == "bool":
             self.w = QCheckBox()
-            self.w.setChecked((s.get("value") or s.get("default") or "0") == "1")
         else:
             self.w = QComboBox()
             self.w.setEditable(not t.startswith("enum:"))
@@ -46,9 +45,17 @@ class Field:
                 for v in t[5:].split("|"):
                     if v not in seen:
                         self.w.addItem(v, v)
-            self.set_text(s.get("value") or "")
             if self.w.isEditable():
                 self.w.lineEdit().setPlaceholderText("default: %s" % (s.get("default") or "unset"))
+        self.load(s)
+
+    def load(self, s):
+        """Show the setting's current value and take it as the unchanged state."""
+        self.s = s
+        if isinstance(self.w, QCheckBox):
+            self.w.setChecked((s.get("value") or s.get("default") or "0") == "1")
+        else:
+            self.set_text(s.get("value") or "")
         self.original = self.value()
 
     def set_text(self, v):
@@ -111,6 +118,8 @@ class ConfigPage(Page):
         self.add(self.tabs, 1)
         self.fields = {}
         self.badges = {}
+        self.resets = {}
+        self._fp = None
         ctx.store.config_changed.connect(lambda _c: self.rebuild())
 
     def on_show(self):
@@ -120,20 +129,41 @@ class ConfigPage(Page):
     def dirty(self):
         return any(f.changed() for f in self.fields.values())
 
+    @staticmethod
+    def fingerprint(cfg):
+        import json
+        return json.dumps([cfg.get("settings"), cfg.get("gtt_gib"), cfg.get("quant_budget_gib"), cfg.get("file")],
+                          sort_keys=True, default=str)
+
     def rebuild(self, force=False):
         cfg = self.ctx.store.config or {}
-        if self.dirty() and not force:
-            # Do not throw away edits in progress; just refresh the badges.
-            for s in cfg.get("settings") or []:
-                if s["key"] in self.badges:
-                    self.badges[s["key"]].set(s.get("source"), SOURCE_COLOR.get(s.get("source"), W.GREY))
+        fp = self.fingerprint(cfg)
+        if not force and fp == self._fp:
+            # Nothing changed: keep the form (its scroll position, an open
+            # drop-down) as it is.
             return
+        if self.dirty() and not force:
+            # Do not throw away edits in progress: refresh the badges, and
+            # the fields you have not touched, in place.
+            for s in cfg.get("settings") or []:
+                k = s["key"]
+                if k in self.badges:
+                    self.badges[k].set(s.get("source"), SOURCE_COLOR.get(s.get("source"), W.GREY))
+                if k in self.resets:
+                    self.resets[k].setEnabled(s.get("source") == "file")
+                f = self.fields.get(k)
+                if f is not None and not f.changed() and f.s.get("value") != s.get("value"):
+                    f.load(s)
+            return
+        self._fp = fp
+        bar = self.form_host.verticalScrollBar()
+        scroll = bar.value()
         self.info.setText("Detected GTT: %s GiB · quant budget %s GiB · file %s. Changes to context, threads or "
                           "flags apply at the next router restart." % (
                               cfg.get("gtt_gib"), cfg.get("quant_budget_gib"), cfg.get("file")))
         host = QWidget()
         outer = QVBoxLayout(host)
-        self.fields, self.badges = {}, {}
+        self.fields, self.badges, self.resets = {}, {}, {}
         groups = {}
         for s in cfg.get("settings") or []:
             groups.setdefault(s.get("group") or "other", []).append(s)
@@ -155,6 +185,7 @@ class ConfigPage(Page):
                 reset = W.button("Reset", lambda _=False, k=s["key"]: self.reset(k), "edit-undo",
                                  "Remove from config.env (halo config --unset)")
                 reset.setEnabled(s.get("source") == "file")
+                self.resets[s["key"]] = reset
                 grid.addLayout(W.hbox(badge, reset), 2 * r, 2)
                 desc = W.dim_label(s.get("description") or "")
                 grid.addWidget(desc, 2 * r + 1, 0, 1, 3)
@@ -162,6 +193,10 @@ class ConfigPage(Page):
             outer.addWidget(card)
         outer.addStretch(1)
         self.form_host.setWidget(host)
+        if scroll:
+            # Stay where you were: lay the new form out, then scroll back.
+            host.adjustSize()
+            bar.setValue(scroll)
 
     def apply(self):
         changed = [f for f in self.fields.values() if f.changed()]
@@ -174,10 +209,25 @@ class ConfigPage(Page):
         self.ctx.run(args, "Change %s" % ", ".join(f.key for f in changed),
                      on_done=lambda job: self.after(job))
 
+    @staticmethod
+    def job_keys(args):
+        """The settings a `halo config` command sets or unsets."""
+        keys, args = set(), list(args)
+        for i, a in enumerate(args[:-1]):
+            if a == "--set":
+                keys.add(args[i + 1].split("=", 1)[0])
+            elif a == "--unset":
+                keys.add(args[i + 1])
+        return keys
+
     def after(self, job):
         if job.rc == 0:
-            for f in self.fields.values():
-                f.original = f.value()
+            # Only what this command wrote is saved; edits to other settings
+            # stay pending (and the form keeps them across the refresh).
+            for k in self.job_keys(job.args):
+                f = self.fields.get(k)
+                if f is not None:
+                    f.original = f.value()
             self.ctx.store.refresh_config()
             self.load_raw()
         else:
@@ -230,21 +280,34 @@ class ConfigPage(Page):
             W.error(self, "config.env", "Not saved:\n\n" + "\n".join(bad))
             return
         cfg = {s["key"]: s for s in (self.ctx.store.config or {}).get("settings") or []}
-        args = ["config"]
         on_disk = self.file_values()
+        sets, unsets = [], []
         for key, value in want.items():
             if key not in cfg and on_disk.get(key) == value:
                 continue
             if key in cfg and cfg[key].get("source") == "file" and cfg[key].get("value") == value:
                 continue
-            args += ["--set", "%s=%s" % (key, value)]
+            sets.append("%s=%s" % (key, value))
         for key, s in cfg.items():
             if s.get("source") == "file" and key not in want:
-                args += ["--unset", key]
+                unsets.append(key)
         for key in sorted(set(on_disk) - set(cfg) - set(want)):
             if self.PER_SLOT.match(key):
-                args += ["--unset", key]
-        if len(args) == 1:
+                unsets.append(key)
+        if not sets and not unsets:
             W.info(self, "config.env", "Nothing changed.")
             return
+        if unsets:
+            # A line missing from the text removes that setting: say so first.
+            text = "Remove %d setting(s) from config.env (back to their defaults)?\n\n%s" % (
+                len(unsets), "\n".join("• " + k for k in unsets))
+            if sets:
+                text += "\n\nAnd set:\n\n%s" % "\n".join("• " + kv for kv in sets)
+            if not W.confirm(self, "Save config.env", text, ok_text="Save"):
+                return
+        args = ["config"]
+        for kv in sets:
+            args += ["--set", kv]
+        for k in unsets:
+            args += ["--unset", k]
         self.ctx.run(args, "Save config.env", on_done=lambda job: self.after(job))

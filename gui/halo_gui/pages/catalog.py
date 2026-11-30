@@ -31,6 +31,8 @@ class CatalogPage(Page):
         split = QSplitter(Qt.Orientation.Vertical)
         self.table = W.table(self.COLS, stretch_col=0)
         self.table.setSortingEnabled(True)
+        # Qt starts a sortable header descending (Z to A); open A to Z.
+        self.table.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.table.itemSelectionChanged.connect(self.show_detail)
         self.table.doubleClicked.connect(lambda _i: self.use_in_slot())
         split.addWidget(self.table)

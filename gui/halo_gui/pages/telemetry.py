@@ -25,6 +25,8 @@ class TelemetryPage(Page):
             "Live readings come straight from sysfs while this window is open. Longer ranges need the recorder "
             "(halo monitor enable), a small user service that also runs the thermal and battery guard set on the "
             "Settings page."))
+        self.history_note = W.dim_label("")
+        self.add(self.history_note)
         grid = QGridLayout()
         self.c_gpu = W.Chart("GPU busy", "%")
         self.c_power = W.Chart("Power", " W")
@@ -42,7 +44,8 @@ class TelemetryPage(Page):
         ctx.telemetry.sampled.connect(self.on_sample)
 
     def on_show(self):
-        self.ctx.cli.read(["monitor", "status"], self.on_monitor)
+        self.ctx.cli.read(["monitor", "status"], self.on_monitor, lambda j: self.monitor.setText(
+            "Could not read the recorder's status: %s" % (j.error_text() or "exit %s" % j.rc)))
         self.reload()
 
     def on_monitor(self, d):
@@ -58,7 +61,12 @@ class TelemetryPage(Page):
     def toggle_monitor(self):
         action = "disable" if self.mon.get("active") else "enable"
         self.ctx.run(["monitor", action], "%s the telemetry recorder" % ("Stop" if action == "disable" else "Start"),
-                     queued=False, on_done=lambda _j: self.on_show())
+                     queued=False, on_done=self.monitor_done)
+
+    def monitor_done(self, job):
+        if job.rc != 0:
+            W.error(self, job.title, job.error_text() or "halo monitor failed (exit %s)" % job.rc)
+        self.on_show()
 
     def live(self):
         return self.range.currentData() == 300
@@ -84,12 +92,25 @@ class TelemetryPage(Page):
 
     def reload(self):
         if self.live():
+            self._hist_seq = getattr(self, "_hist_seq", 0) + 1   # a pending history read is now stale
+            self.history_note.setText("")
             self.draw_live()
             return
         secs = self.range.currentData()
-        self.ctx.cli.read(["history", "--since", str(secs), "--points", "400"], self.draw_history)
+        self._hist_seq = seq = getattr(self, "_hist_seq", 0) + 1
+        self.history_note.setText("Loading history…")
+        self.ctx.cli.read(["history", "--since", str(secs), "--points", "400"],
+                          lambda d: self.draw_history(d) if seq == self._hist_seq else None,
+                          lambda j: self.history_failed(j) if seq == self._hist_seq else None)
+
+    def history_failed(self, job):
+        # Say so, and do not leave another range's charts up as if they were these.
+        for c in (self.c_gpu, self.c_power, self.c_temp, self.c_mem, self.c_req):
+            c.set_series([])
+        self.history_note.setText("Could not read the history: %s" % (job.error_text() or "exit %s" % job.rc))
 
     def draw_history(self, d):
+        self.history_note.setText("")
         cols = d.get("columns") or []
         rows = d.get("rows") or []
         idx = {c: i for i, c in enumerate(cols)}

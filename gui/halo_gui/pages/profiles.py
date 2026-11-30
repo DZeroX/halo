@@ -37,12 +37,15 @@ class ProfilesPage(Page):
         split.setSizes([240, 300])
         self.add(split, 1)
         self.profiles = []
+        self.diff_for = None          # the profile whose comparison self.diff shows
+        self._diff_seq = 0
 
     def on_show(self):
         self.reload()
 
     def reload(self):
-        self.ctx.cli.read(["profile", "list"], self.render)
+        self.ctx.cli.read(["profile", "list"], self.render, lambda j: W.error(
+            self, "Profiles", "Could not list the profiles: %s" % (j.error_text() or "exit %s" % j.rc)))
 
     def render(self, d):
         self.profiles = d.get("profiles") or []
@@ -56,13 +59,32 @@ class ProfilesPage(Page):
         r = self.table.currentRow()
         return self.profiles[r]["name"] if 0 <= r < len(self.profiles) else None
 
-    def show_diff(self):
+    def show_diff(self, then=None):
+        """Compare the selected profile with the current setup. Answers that
+        come back for an earlier selection are dropped."""
+        self._diff_seq += 1
+        seq = self._diff_seq
+        self.diff_for = None
         name = self.selected()
         if not name:
             self.diff.clear()
             return
-        self.ctx.cli.read(["profile", "show", name], lambda d: self.diff.setPlainText(
-            d.get("diff") or "Matches the current setup."))
+        self.diff.setPlainText("Comparing '%s' with the current setup…" % name)
+
+        def got(d):
+            if seq != self._diff_seq:
+                return
+            self.diff.setPlainText(d.get("diff") or "Matches the current setup.")
+            self.diff_for = name
+            if then:
+                then()
+
+        def failed(j):
+            if seq != self._diff_seq:
+                return
+            self.diff.setPlainText("Could not compare '%s': %s" % (name, j.error_text() or "exit %s" % j.rc))
+
+        self.ctx.cli.read(["profile", "show", name], got, failed)
 
     def after(self, job):
         if job.rc != 0:
@@ -86,6 +108,11 @@ class ProfilesPage(Page):
     def load_selected(self):
         name = self.selected()
         if not name:
+            return
+        if self.diff_for != name:
+            # The comparison on screen is not this profile's (still loading,
+            # failed, or from the previous selection): fetch it, then ask.
+            self.show_diff(then=self.load_selected)
             return
         if W.confirm(self, "Load profile", "Load '%s'? The current setup is saved as an autosave first.\n\n%s" % (
                 name, self.diff.toPlainText()[:2000]), danger=False, ok_text="Load"):

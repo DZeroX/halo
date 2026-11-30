@@ -1,4 +1,4 @@
-from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtCore import Qt, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -86,9 +86,23 @@ class ResultsTab(QWidget):
         split.setSizes([620, 420])
         lay.addWidget(split, 1)
         self.repos = []
+        # Searches and details answer in any order; only the newest counts.
+        self._seq = 0
+        self._detail_seq = 0
+        # Moving through the list asks the Hub only for the row you stop on.
+        self._detail_timer = QTimer(self, singleShot=True, interval=300)
+        self._detail_timer.timeout.connect(self.fetch_detail)
 
     def go(self):
         raise NotImplementedError
+
+    def query(self, args, ok):
+        """Run a search; a slower earlier one never overwrites a newer one."""
+        self._seq += 1
+        seq = self._seq
+        self.page.ctx.cli.read(args, lambda d: ok(d) if seq == self._seq else None,
+                               lambda j: self.status.setText(j.error_text() or "exit %s" % j.rc)
+                               if seq == self._seq else None)
 
     def set_repos(self, repos, error=None):
         self.repos = repos
@@ -120,6 +134,8 @@ class ResultsTab(QWidget):
         return self.repos[r] if 0 <= r < len(self.repos) else None
 
     def show_detail(self):
+        self._detail_seq += 1          # whatever was asked for before is stale now
+        self._detail_timer.stop()
         r = self.current()
         if not r:
             self.info.clear()
@@ -129,9 +145,24 @@ class ResultsTab(QWidget):
             self.render(r, i)
         else:
             self.info.setHtml("<h3>%s</h3><p>Loading details…</p>" % r["repo"])
-            self.page.ctx.cli.read(["models", "info", r["repo"]],
-                                   lambda doc, rr=r: (rr.__setitem__("info", doc), self.render(rr, doc)),
-                                   lambda job: self.info.setHtml("<h3>%s</h3><p>%s</p>" % (r["repo"], job.error_text())))
+            self._detail_timer.start()
+
+    def fetch_detail(self):
+        r = self.current()
+        if not r or r.get("info"):
+            return
+        seq = self._detail_seq
+
+        def got(doc):
+            r["info"] = doc
+            if seq == self._detail_seq:
+                self.render(r, doc)
+
+        def failed(job):
+            if seq == self._detail_seq and self.current() is r:
+                self.info.setHtml("<h3>%s</h3><p>%s</p>" % (r["repo"], job.error_text() or "exit %s" % job.rc))
+
+        self.page.ctx.cli.read(["models", "info", r["repo"]], got, failed)
 
     def render(self, r, i):
         if self.current() is not r:
@@ -210,9 +241,7 @@ class SearchTab(ResultsTab):
         if not terms:
             return
         self.status.setText("Searching… (details for the first few results take a moment)")
-        self.page.ctx.cli.read(["models", "search"] + terms,
-                               lambda d: self.set_repos(d.get("repos") or [], d.get("error")),
-                               lambda j: self.status.setText(j.error_text()))
+        self.query(["models", "search"] + terms, lambda d: self.set_repos(d.get("repos") or [], d.get("error")))
 
 
 class DiscoverTab(ResultsTab):
@@ -221,9 +250,8 @@ class DiscoverTab(ResultsTab):
 
     def go(self):
         self.status.setText("Searching…")
-        self.page.ctx.cli.read(["models", "discover"] + self.terms.text().split(),
-                               lambda d: self.set_repos(d.get("repos") or [], d.get("error")),
-                               lambda j: self.status.setText(j.error_text()))
+        self.query(["models", "discover"] + self.terms.text().split(),
+                   lambda d: self.set_repos(d.get("repos") or [], d.get("error")))
 
 
 class UpgradesTab(ResultsTab):
@@ -234,8 +262,7 @@ class UpgradesTab(ResultsTab):
 
     def go(self):
         self.status.setText("Checking… this asks the Hub about each selected model.")
-        self.page.ctx.cli.read(["models", "upgrades"] + self.terms.text().split(), self.got,
-                               lambda j: self.status.setText(j.error_text()))
+        self.query(["models", "upgrades"] + self.terms.text().split(), self.got)
 
     def got(self, d):
         lines = []

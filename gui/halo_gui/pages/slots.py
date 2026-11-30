@@ -351,11 +351,21 @@ class SlotsPage(Page):
 
     def pin(self, slot, quant):
         key = "HALO_QUANT_" + slot
+
+        def done(job):
+            if job.rc != 0:
+                # Nothing was pinned: say why, and put the drop-down back on
+                # the pin that is really set.
+                if job.state != "cancelled":
+                    W.error(self, job.title, job.error_text() or "halo config failed (exit %s)" % job.rc)
+                self.rebuild(force=True)
+                return
+            self.ctx.run(["models", "refresh", slot], "Resolve quant for %s" % slot)
+
         if quant:
-            self.ctx.run(["config", "--set", "%s=%s" % (key, quant)], "Pin %s to %s" % (slot, quant))
+            self.ctx.run(["config", "--set", "%s=%s" % (key, quant)], "Pin %s to %s" % (slot, quant), on_done=done)
         else:
-            self.ctx.run(["config", "--unset", key], "Unpin %s" % slot)
-        self.ctx.run(["models", "refresh", slot], "Resolve quant for %s" % slot)
+            self.ctx.run(["config", "--unset", key], "Unpin %s" % slot, on_done=done)
 
     def remove(self, slot):
         def planned(job):
