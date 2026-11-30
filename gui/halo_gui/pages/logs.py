@@ -73,6 +73,9 @@ class LogsPage(Page):
         self.job = None
         self.received = collections.deque(maxlen=20000)
         ctx.router.log_line.connect(self.on_live)
+        # Each (re)connection replays llama-swap's buffered history: start clean
+        # so a dropped stream or a restarted router does not repeat lines.
+        ctx.router.log_started.connect(self.live.clear)
 
     def on_show(self):
         self.restart()

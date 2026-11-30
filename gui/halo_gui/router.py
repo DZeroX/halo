@@ -50,6 +50,7 @@ class Router(QObject):
     running_changed = pyqtSignal(list)    # [{model, state, ...}]
     stats_changed = pyqtSignal(dict)      # /api/metrics/stats
     log_line = pyqtSignal(str)            # /logs/stream
+    log_started = pyqtSignal()            # a new /logs/stream connection: llama-swap replays its history
 
     def __init__(self, store, parent=None):
         super().__init__(parent)
@@ -170,6 +171,7 @@ class Router(QObject):
             self._log_retry.stop()
         if on and self._log_reply is None and self.store.active:
             self._log_buf = b""
+            self.log_started.emit()
             req = self.request("/logs/stream", timeout=0)
             self._log_reply = self.net.get(req)
             self._log_reply.readyRead.connect(self._log_ready)

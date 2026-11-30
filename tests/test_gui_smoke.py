@@ -494,7 +494,9 @@ try:
     prof.reload()
     t("profile listed", wait_for(lambda: prof.table.rowCount() >= 1, 5000))
     prof.table.selectRow(0)
-    t("profile diff shown", wait_for(lambda: prof.diff.toPlainText() != "", 5000))
+    t("profile diff shown", wait_for(lambda: prof.diff_for == prof.selected()
+                                     and not prof.diff.toPlainText().startswith("Comparing"), 5000),
+      prof.diff.toPlainText()[:80])
 
     win.show_page("slots")
     wait_for(lambda: slots_page.plan_label.text() != "", 8000)
@@ -1295,6 +1297,12 @@ try:
 
     W.error, W.info, W.confirm, ctx.cli.read = stub_error, stub_info, stub_confirm, real_read
     ran.clear(); pending.clear()
+
+    # A reconnected router log stream replays its history: the view starts over.
+    logs_pg = win.pages["logs"]
+    logs_pg.live.add("old line", None)
+    ctx.router.log_started.emit()
+    t("a new log stream connection clears the live view", "old line" not in logs_pg.live.toPlainText())
 
     # "Add and select" selects only after a successful add.
     ran.clear(); pending.clear()
