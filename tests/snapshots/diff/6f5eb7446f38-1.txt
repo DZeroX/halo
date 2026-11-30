@@ -6,7 +6,7 @@ rc=0
 {"ev":"done","rc":0}
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml 5bbf1f307be590ba
+cfg/halo/llama-swap.yaml c4a33611871628a5
 cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 6876f07ff7a9e288

@@ -8,6 +8,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import time
 import shutil
 import sys
 import tempfile
@@ -257,6 +258,20 @@ try:
     t("a generating model is busy", gb.busy(["coder"]), True)
     state["processing"] = False
     t("a model without /slots (whisper, sd) does not block", gb.busy(["ears"]), False)
+    # A halo image or video job keeps a marker fresh; sd-server cannot say it is busy.
+    os.environ["XDG_RUNTIME_DIR"] = os.path.join(root, "run")
+    os.makedirs(os.path.join(root, "run", "halo-gen"), exist_ok=True)
+    marker = os.path.join(root, "run", "halo-gen", "paint")
+    open(marker, "w").close()
+    t("an image job in progress is busy", gb.busy(["paint"]), True)
+    os.utime(marker, (time.time() - 120, time.time() - 120))
+    t("a stale marker (a crashed client) does not block", gb.busy(["paint"]), False)
+    os.unlink(marker)
+    # unload-heavy reads the heavy list halo writes into the router config.
+    with open(os.path.join(root, "cfg", "halo", "llama-swap.yaml"), "w") as fh:
+        fh.write('routing:\n  router:\n    use: matrix\n    settings:\n'
+                 '      # heavy: "reason" "paint" "film"\n      matrix:\n        vars:\n          m1: "fast"\n')
+    t("heavy models come from the router config", gb.heavy_models(), ["reason", "paint", "film"])
     srv.shutdown()
     t("a router that does not answer counts as busy", gb.busy(["coder"]), True)
 

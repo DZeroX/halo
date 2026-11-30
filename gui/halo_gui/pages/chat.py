@@ -864,6 +864,8 @@ class GenTab(QWidget):
         self.started = time.time()
         self.status.setText("Starting… switching to %s mode unloads the chat models first" % self.KIND)
         key = self.slot_row().get("swap_key") or slot
+        self.job_key = key
+        gen.mark_busy(key)
         self.base = "/upstream/%s/sdcpp/v1" % key
         endpoint = "vid_gen" if self.KIND == "video" else "img_gen"
 
@@ -885,6 +887,7 @@ class GenTab(QWidget):
         if not self.job or self.job == "pending":
             return
         from halo import gen
+        gen.mark_busy(self.job_key)
 
         def got(st):
             if not isinstance(st, dict) or not self.job:
@@ -917,6 +920,9 @@ class GenTab(QWidget):
 
     def finish(self, text):
         self.timer.stop()
+        if getattr(self, "job_key", None):
+            from halo import gen
+            gen.clear_busy(self.job_key)
         self.job = None
         self.stop_btn.setEnabled(False)
         self.go.setEnabled(bool(self.slot.count()) and not self.missing_server())

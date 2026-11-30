@@ -49,6 +49,7 @@ routing:
     settings:
       # One mode at a time: text (one heavy and one fast model), image or video.
       # Asking for a model of another mode unloads the current one.
+      # heavy: "reason"
       matrix:
         vars:
           m1: "qwen3.6-35b"

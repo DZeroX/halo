@@ -4,7 +4,7 @@ error: unknown option: --bogus  (try: halo help config)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 384ea13a4d57b646
-cfg/halo/llama-swap.yaml 7324b80d27ff80de
+cfg/halo/llama-swap.yaml 3c193010636a1185
 cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

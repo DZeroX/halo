@@ -160,6 +160,31 @@ def _call(h: Halo, method: str, path: str, body: dict[str, Any] | None = None, t
     return doc if isinstance(doc, dict) else {}
 
 
+def busy_path(key: str) -> str:
+    """A file a generation keeps fresh while its job runs. sd-server cannot
+    say it is busy, so halo guard reads this before unloading a model."""
+    import tempfile
+    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+    return os.path.join(base, "halo-gen", re.sub(r"[^A-Za-z0-9._-]", "_", key))
+
+
+def mark_busy(key: str) -> None:
+    p = busy_path(key)
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as fh:
+            fh.write("%d\n" % os.getpid())
+    except OSError:
+        pass
+
+
+def clear_busy(key: str) -> None:
+    try:
+        os.unlink(busy_path(key))
+    except OSError:
+        pass
+
+
 def upstream(h: Halo, slot: str) -> str:
     return "/upstream/%s/sdcpp/v1" % S.swap_key(h, slot)
 
@@ -200,9 +225,16 @@ def run(h: Halo, slot: str, body: dict[str, Any], on_progress: Callable[[dict[st
         should_cancel: Callable[[], bool] | None = None, poll: float = 1.0) -> dict[str, Any]:
     """Submit and wait. Returns the finished job document. Ctrl-C cancels
     the job on the server too."""
-    jid = submit(h, slot, body)
+    key = S.swap_key(h, slot)
+    mark_busy(key)
+    try:
+        jid = submit(h, slot, body)
+    except BaseException:
+        clear_busy(key)
+        raise
     try:
         while True:
+            mark_busy(key)
             if should_cancel and should_cancel():
                 cancel(h, slot, jid)
                 raise GenError("cancelled")
@@ -226,6 +258,8 @@ def run(h: Halo, slot: str, body: dict[str, Any], on_progress: Callable[[dict[st
     except KeyboardInterrupt:
         cancel(h, slot, jid)
         raise
+    finally:
+        clear_busy(key)
 
 
 def output_dir(h: Halo, kind: str) -> str:

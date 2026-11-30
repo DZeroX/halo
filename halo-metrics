@@ -54,6 +54,7 @@ Only the standard library is used.
 import glob
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -240,6 +241,18 @@ def router_host():
     return "127.0.0.1" if listen in ("127.0.0.1", "0.0.0.0", "localhost") else listen
 
 
+def generating(model, fresh=30):
+    """Whether a halo image or video job is running on this router process:
+    halo keeps a file fresh while it polls the job (sd-server cannot say)."""
+    import tempfile
+    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+    p = os.path.join(base, "halo-gen", re.sub(r"[^A-Za-z0-9._-]", "_", model))
+    try:
+        return time.time() - os.path.getmtime(p) < fresh
+    except OSError:
+        return False
+
+
 def router(path, port, method="GET", timeout=2):
     """Open a router URL, authenticated when keys are configured."""
     req = urllib.request.Request("http://%s:%d%s" % (router_host(), port, path), method=method)
@@ -416,6 +429,8 @@ class Guard:
         counts as busy, so the guard waits rather than guesses."""
         models = self.running() if models is None else models
         for m in models:
+            if generating(m):
+                return True
             try:
                 with router("/upstream/%s/slots" % urllib.request.quote(m, safe=""), self.port, timeout=3) as r:
                     slots = json.load(r)
@@ -428,18 +443,18 @@ class Guard:
         return False
 
     def heavy_models(self):
+        """The router processes 'unload-heavy' frees: the heavy chat models and
+        the image and video models, as halo lists them in the router config's
+        '# heavy:' comment."""
         try:
             path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                                 "halo", "llama-swap.yaml")
-            members, group = [], None
             with open(path, encoding="utf-8") as fh:
                 for line in fh:
                     s = line.strip()
-                    if line.startswith("  ") and not line.startswith("    ") and s.endswith(":"):
-                        group = s[:-1]
-                    elif group == "heavy" and s.startswith("- "):
-                        members.append(s[2:].strip('"'))
-            return members
+                    if s.startswith("# heavy:"):
+                        return re.findall(r'"([^"]+)"', s)
+            return []
         except OSError:
             return []
 

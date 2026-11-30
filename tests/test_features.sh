@@ -470,6 +470,8 @@ check "image mode has no chat model" bash -c "! grep -qw '$(var qwen3.6-35b)' <<
 check "not even a chat model in the aux group" bash -c "[ -n '$(var side)' ] && ! grep -qw '$(var side)' <<<'$img'"
 check "text mode has both chat models and the embedding model" bash -c \
   "grep -qw '$(var qwen3.6-35b)' <<<'$txt' && grep -qw '$(var side)' <<<'$txt' && grep -qw '$(var embed)' <<<'$txt'"
+check "the guard's heavy list names the image model, not the helpers" bash -c \
+  "grep -q '# heavy: .*\"paint\"' '$sb/cfg/halo/llama-swap.yaml' && ! grep -q '# heavy: .*\"embed\"' '$sb/cfg/halo/llama-swap.yaml'"
 check "modes config validates" validate
 out=$(run plan --json)
 expect "plan has a text and an image mode" "$(jq -r '.modes | keys | join(",")' <<<"$out")" "image,text"

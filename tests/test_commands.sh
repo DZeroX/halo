@@ -225,6 +225,7 @@ snap image-bad-size image "x" --size big
 snap image-no-prompt image
 snap image-video-slot image "x" --slot coder
 snap video-no-slot video "waves"
+snap video-both-lengths video "waves" --seconds 4 --frames 97
 snap mode-idle mode
 printf '[{"model":"qwen3.6-35b","state":"ready"}]' >"$state/running.json"
 snap mode-text mode

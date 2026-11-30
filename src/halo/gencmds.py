@@ -66,6 +66,8 @@ def parse(h: Halo, kind: str, args: list[str]) -> tuple[dict[str, Any], str, str
         else:
             words.append(a)
         i += 1
+    if "seconds" in opts and "frames" in opts:
+        raise o.usage("give --seconds or --frames, not both")
     prompt = " ".join(w for w in words if w != "-")
     if not prompt or "-" in words:
         if not sys.stdin.isatty() or "-" in words:

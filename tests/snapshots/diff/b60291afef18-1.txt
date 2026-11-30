@@ -4,7 +4,7 @@ error: no model 'mine' in the catalog (see: halo models options)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 871d455cd0d7b25e
-cfg/halo/llama-swap.yaml 9a9a6f113da5a294
+cfg/halo/llama-swap.yaml cac246517fc1c485
 cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/models.user.json 4e5636b8d67d4245
 cfg/halo/resolved.json 03825ff1d992d7fd

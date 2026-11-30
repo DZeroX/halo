@@ -1,0 +1,6 @@
+$ halo video waves --seconds 4 --frames 97
+rc=2
+--- stdout
+
+--- stderr
+error: give --seconds or --frames, not both

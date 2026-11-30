@@ -315,6 +315,10 @@ def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], he
     w("    settings:\n")
     w("      # One mode at a time: text (one heavy and one fast model), image or video.\n")
     w("      # Asking for a model of another mode unloads the current one.\n")
+    # halo guard's 'unload-heavy' reads this line: the heavy chat models and
+    # the image and video models.
+    big = [k for k in heavy if k not in in_gen] + [k for m in S.GEN_KINDS for k in gen[m]]
+    w("      # heavy:%s\n" % "".join(' "%s"' % k for k in big))
     w("      matrix:\n")
     w("        vars:\n")
     for k in keys:
