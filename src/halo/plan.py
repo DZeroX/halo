@@ -14,7 +14,8 @@ from .context import Halo
 TB = {"f32": 4, "f16": 2, "bf16": 2, "q8_0": 1.0625, "q5_0": 0.6875, "q5_1": 0.75,
       "q4_0": 0.5625, "q4_1": 0.625, "iq4_nl": 0.5625}
 COMPUTE_GUESS = 1.5 * 1073741824
-NOTE = ("Heavy models swap with each other; one heavy, one fast and every aux model can be resident at once. "
+NOTE = ("One mode runs at a time: text (one heavy model, one fast model and every aux model), image or video "
+        "(the generation model and the aux models). Image and video use their measured peak where the catalog has one. "
         "KV is estimated from the GGUF header; compute buffers are a flat 1.5 GiB guess.")
 
 
@@ -218,7 +219,7 @@ def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> d
             nbytes += dbytes
         layers = info.get("kv_layers") or 0
         # --ubatch-size is a llama-server setting; whisper and sd servers keep the base guess.
-        ub = served_ubatch(h, sel) if kind not in ("stt", "image") else 512
+        ub = served_ubatch(h, sel) if kind not in ("stt",) + S.GEN_KINDS else 512
         kv = kv_bytes(info, ctx, ck, cv, ub)
         compute = compute_guess(ub)
         # A drafter runs a context of its own: its KV cache (f16, llama.cpp's
@@ -233,14 +234,35 @@ def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> d
                "downloaded": path is not None, "kv": jsonfmt.num(kv) if kv is not None else None,
                "compute": jsonfmt.num(compute),
                "arch": info.get("arch") or None, "kv_layers": layers, "layers": info.get("layers") or 0}
-        row["total"] = jsonfmt.num(nbytes + (kv or 0) + compute)
+        total = nbytes + (kv or 0) + compute
+        mode = kind if kind in S.GEN_KINDS else "text"
+        if mode != "text":
+            # Generation working memory grows with the picture or clip, so a
+            # measured peak at the model's default size beats the guess.
+            peak = S.model_field(h, sel, "peak_gib")
+            try:
+                total = max(total, float(peak) * 1073741824) if peak else total
+            except ValueError:
+                pass
+        row["mode"] = mode
+        row["total"] = jsonfmt.num(total)
         keys.append(row)
     gtt = h.gtt_gib * 1073741824
-    heavy = max([k["total"] for k in keys if k["group"] == "heavy"], default=0)
-    fast = max([k["total"] for k in keys if k["group"] == "fast"], default=0)
-    aux = sum(k["total"] for k in keys if k["group"] == "aux")
-    worst = jsonfmt.num(heavy + fast + aux)
-    return {"keys": keys, "gtt": gtt, "worst_case": worst, "headroom": jsonfmt.num(gtt - worst),
+    # The router runs one mode at a time. Text: one heavy, one fast and the
+    # small aux models; image or video: the largest such model and the aux.
+    text = [k for k in keys if k["mode"] == "text"]
+    aux = sum(k["total"] for k in text if k["group"] == "aux")
+    modes: dict[str, Any] = {}
+    if text:
+        heavy = max([k["total"] for k in text if k["group"] == "heavy"], default=0)
+        fast = max([k["total"] for k in text if k["group"] == "fast"], default=0)
+        modes["text"] = jsonfmt.num(heavy + fast + aux)
+    for m in S.GEN_KINDS:
+        gen = [k["total"] for k in keys if k["mode"] == m]
+        if gen:
+            modes[m] = jsonfmt.num(max(gen) + aux)
+    worst = jsonfmt.num(max(modes.values(), default=0))
+    return {"keys": keys, "gtt": gtt, "modes": modes, "worst_case": worst, "headroom": jsonfmt.num(gtt - worst),
             "fits": worst <= gtt, "note": NOTE}
 
 
@@ -262,9 +284,13 @@ def cmd_plan(h: Halo, args: list[str]) -> None:
     o.line(fmt % ("MODEL", "GROUP", "CONTEXT", "WEIGHTS", "KV", "TOTAL", ""))
     for k in doc["keys"]:
         kv = "?" if k["kv"] is None else S.human_gib(int(k["kv"]))
-        o.line(fmt % (k["key"], k["group"], "%dK" % (k["ctx"] // 1024), S.human_gib(k["weights"]), kv,
+        o.line(fmt % (k["key"], k["group"] if k["mode"] == "text" else k["mode"], "%dK" % (k["ctx"] // 1024), S.human_gib(k["weights"]), kv,
                       S.human_gib(int(k["total"])), "" if k["downloaded"] else "not downloaded"))
     o.blank()
+    if len(doc["modes"]) > 1:
+        for m, n in doc["modes"].items():
+            o.line("  %-6s mode %s" % (m, S.human_gib(int(n))))
+        o.blank()
     worst = int(doc["worst_case"] // 1)
     head = int(doc["headroom"] // 1)
     if doc["fits"]:
@@ -273,4 +299,4 @@ def cmd_plan(h: Halo, args: list[str]) -> None:
         o.bad("worst case %s exceeds %s GiB GTT by %s" % (S.human_gib(worst), h.gtt_gib, S.human_gib(abs(head))))
         o.note("Lower a context (halo config), quantize the KV cache (halo models flags <id> --set cache_type_k=q8_0),")
         o.note("or pick a smaller quant (halo models quants <slot>).")
-    o.note("Heavy models swap; one heavy, one fast and every aux model can be resident at once.")
+    o.note("One mode runs at a time: text (one heavy, one fast and the aux models), image or video.")

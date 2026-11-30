@@ -4,5 +4,5 @@ rc=0
   coder      chat       heavy  where real coding work goes; thinks first
   fast       chat       fast   low-latency edits, tool loops, agent turns; answers without thinking
   reason     chat       heavy  harder problems; thinks at length
-  Add one with: halo slots add <name> --kind chat|embedding|rerank|stt|image
+  Add one with: halo slots add <name> --kind chat|embedding|rerank|stt|image|video
 --- stderr

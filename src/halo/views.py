@@ -104,7 +104,12 @@ def models_list(h: Halo) -> None:
         if miss:
             status = "needs " + miss
         speed = slot_speed(h, slot, sel)
-        o.line(fmt % (slot, sel, quant, size, status, ("~%s t/s" % speed) if speed else "-"))
+        if S.slot_kind(h, slot) in S.GEN_KINDS:
+            secs = S.model_field(h, sel, "measured_s")
+            shown = ("~%s s/%s" % (secs, "clip" if S.slot_kind(h, slot) == "video" else "image")) if secs else "-"
+        else:
+            shown = ("~%s t/s" % speed) if speed else "-"
+        o.line(fmt % (slot, sel, quant, size, status, shown))
     o.blank()
     if not os.path.isfile(h.resolved_file):
         o.note("Quants not resolved yet. Run: halo models refresh")
@@ -141,6 +146,8 @@ def _model_summary(h: Halo, m: dict[str, Any]) -> str:
     s = size
     if truthy(m.get("measured_ts")):
         s += ", ~%s t/s" % t(m["measured_ts"])
+    if truthy(m.get("measured_s")):
+        s += ", ~%s s per %s" % (t(m["measured_s"]), "clip" if m.get("slot") == "video" else "image")
     s += S.speed_note(h, jsonfmt.text(m.get("id")))
     if truthy(m.get("swebench")):
         s += ", SWE-bench %s*" % t(m["swebench"])

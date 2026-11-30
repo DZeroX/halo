@@ -25,18 +25,17 @@ models:
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
 
-groups:
-  # One heavy model at a time; the fast seat may stay resident.
-  heavy:
-    swap: true
-    exclusive: false
-    members:
-      - "coder"
-  fast:
-    swap: true
-    exclusive: false
-    members:
-      []
+routing:
+  router:
+    use: matrix
+    settings:
+      # One mode at a time: text (one heavy and one fast model), image or video.
+      # Asking for a model of another mode unloads the current one.
+      matrix:
+        vars:
+          m1: "coder"
+        sets:
+          text: "m1"
 
 hooks:
   on_startup:

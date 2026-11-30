@@ -39,6 +39,22 @@ def slot_field(h: Halo, slot: str, field: str) -> str:
     return jsonfmt.text(v) if truthy(v) else ""
 
 
+KINDS = ("chat", "embedding", "rerank", "stt", "image", "video")
+# Kinds served by sd-server; each is a mode of its own in the router.
+GEN_KINDS = ("image", "video")
+# Catalog part roles and the sd-server flag each one is passed with.
+PART_FLAGS = {
+    "llm": "--llm",
+    "vae": "--vae",
+    "clip_l": "--clip_l",
+    "t5xxl": "--t5xxl",
+    "audio_vae": "--audio-vae",
+    "embeddings_connectors": "--embeddings-connectors",
+    "llm_vision": "--llm_vision",
+    "tokenizer": "--tokenizer",
+}
+
+
 def slot_group(h: Halo, slot: str) -> str:
     return slot_field(h, slot, "group") or "heavy"
 
@@ -543,7 +559,7 @@ def apikey_first(h: Halo) -> str:
 
 def slot_server(h: Halo, slot: str) -> str:
     k = slot_kind(h, slot)
-    return {"stt": "whisper-server", "image": "sd-server"}.get(k, "")
+    return {"stt": "whisper-server", "image": "sd-server", "video": "sd-server"}.get(k, "")
 
 
 def slot_server_missing(h: Halo, slot: str) -> str:

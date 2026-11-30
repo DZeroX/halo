@@ -8,7 +8,7 @@ rc=1
 error: 1 download(s) did not complete
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml e1880ea08b31615d
+cfg/halo/llama-swap.yaml bed2dcc7b309fae7
 cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/models.user.json 04f6b5f669ae3cae
 cfg/halo/resolved.json af650716a195eb10

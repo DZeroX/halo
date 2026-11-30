@@ -154,7 +154,7 @@ def render(h: Halo) -> str:
             if key != slot:
                 plain_aliases(key_slots[key])
             continue
-        if kind == "image":
+        if kind in S.GEN_KINDS:
             margs = S.model_field(h, sel, "args") or ""
             if not S.valid_extra_flags(margs):
                 margs = ""
@@ -166,9 +166,10 @@ def render(h: Halo) -> str:
                 pdir = os.path.join(h.model_dir, S.slot_dir_of(h, S.slot_model_path(h, slot) or ""))
                 for prole, _prepo, pf in parts:
                     pp = S.part_path(pdir, pf)
-                    if pp is None:
+                    flag = S.PART_FLAGS.get(prole)
+                    if pp is None or flag is None:
                         continue
-                    m_model += "\n      --%s '%s'" % (prole, pp)
+                    m_model += "\n      %s '%s'" % (flag, S.sq(pp))
             w('  "%s":\n' % key)
             w("    cmd: >\n")
             w("      %s/sd-server\n" % h.bin_dir)
@@ -248,25 +249,7 @@ def render(h: Halo) -> str:
                 w('        "%s": %s\n' % (s, p))
 
     w("\n")
-    w("groups:\n")
-    w("  # One heavy model at a time; the fast seat may stay resident.\n")
-    for name, members in (("heavy", heavy), ("fast", fast)):
-        w("  %s:\n" % name)
-        w("    swap: true\n")
-        w("    exclusive: false\n")
-        w("    members:\n")
-        for k in members:
-            w('      - "%s"\n' % k)
-        if not members:
-            w("      []\n")
-    if aux:
-        w("  aux:\n")
-        w("    swap: false\n")
-        w("    exclusive: false\n")
-        w("    persistent: true\n")
-        w("    members:\n")
-        for k in aux:
-            w('      - "%s"\n' % k)
+    w(render_routing(h, keys, key_slots, heavy, fast, aux))
 
     preload = preload_keys(h, keys, key_slots, key_group)
     if preload:
@@ -277,6 +260,71 @@ def render(h: Halo) -> str:
         for k in preload:
             w('      - "%s"\n' % k)
     return "".join(out)
+
+
+def mode_of(h: Halo, slots: list[str]) -> str:
+    """The mode a router process belongs to: image or video for generation
+    slots, text for everything else."""
+    kinds = {S.slot_kind(h, s) for s in slots}
+    for k in S.GEN_KINDS:
+        if k in kinds:
+            return k
+    return "text"
+
+
+def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], heavy: list[str], fast: list[str],
+                   aux: list[str]) -> str:
+    """llama-swap's matrix router: one mode at a time. Text is one heavy
+    model plus one fast model; image and video each run on their own and
+    take the whole machine. The small aux models (embedding, rerank, speech)
+    may stay loaded in every mode."""
+    if not keys:
+        return ""
+    names = {k: "m%d" % (i + 1) for i, k in enumerate(keys)}
+    gen: dict[str, list[str]] = {m: [k for k in keys if mode_of(h, key_slots[k]) == m] for m in S.GEN_KINDS}
+    in_gen = {k for m in S.GEN_KINDS for k in gen[m]}
+    always = [k for k in aux if k not in in_gen]
+
+    def alt(members: list[str]) -> list[str]:
+        members = [k for k in members if k not in in_gen]
+        if not members:
+            return []
+        if len(members) == 1:
+            return [names[members[0]]]
+        return ["(" + " | ".join(names[k] for k in members) + ")"]
+
+    def expr(terms: list[str]) -> str:
+        return " & ".join(terms + [names[k] for k in always])
+
+    sets: list[tuple[str, str]] = []
+    text = alt(heavy) + alt(fast)
+    if text or always:
+        sets.append(("text", expr(text)))
+    for m in S.GEN_KINDS:
+        if gen[m]:
+            sets.append((m, expr(alt_any(gen[m], names))))
+    out: list[str] = []
+    w = out.append
+    w("routing:\n")
+    w("  router:\n")
+    w("    use: matrix\n")
+    w("    settings:\n")
+    w("      # One mode at a time: text (one heavy and one fast model), image or video.\n")
+    w("      # Asking for a model of another mode unloads the current one.\n")
+    w("      matrix:\n")
+    w("        vars:\n")
+    for k in keys:
+        w('          %s: "%s"\n' % (names[k], k))
+    w("        sets:\n")
+    for name, e in sets:
+        w('          %s: "%s"\n' % (name, e))
+    return "".join(out)
+
+
+def alt_any(members: list[str], names: dict[str, str]) -> list[str]:
+    if len(members) == 1:
+        return [names[members[0]]]
+    return ["(" + " | ".join(names[k] for k in members) + ")"]
 
 
 def preload_keys(h: Halo, keys: list[str], key_slots: dict[str, list[str]], key_group: dict[str, str]) -> list[str]:
@@ -295,7 +343,9 @@ def preload_keys(h: Halo, keys: list[str], key_slots: dict[str, list[str]], key_
     if len(picks) > 1:
         from .plan import plan_doc
         try:
-            fits = plan_doc(h, "", set(keys))["fits"]
+            doc = plan_doc(h, "", set(keys))
+            # Only the text mode is preloaded, so only it has to fit.
+            fits = doc["modes"].get("text", 0) <= doc["gtt"]
         except (OSError, ValueError):
             fits = False
         if not fits:

@@ -5,4 +5,4 @@ rc=0
   inkling2-mini-unbound  heavy  128K      481M      ?         2.0G      not downloaded
 
   [ ok ] worst case 3.5G of 112 GiB GTT; 108.5G to spare
-  Heavy models swap; one heavy, one fast and every aux model can be resident at once.
+  One mode runs at a time: text (one heavy, one fast and the aux models), image or video.

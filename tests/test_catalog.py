@@ -41,13 +41,21 @@ TYPES = {
     "cache_type_k": str, "cache_type_v": str, "include": str,
     "mtp_sidecar": bool, "mtp_quant": str, "parts": dict,
     "drafter": str, "draft_type": str, "served_ts": OPT_NUM, "served_spec_ts": OPT_NUM,
+    "measured_s": OPT_NUM, "peak_gib": OPT_NUM, "gen_defaults": dict, "uncensored": bool,
 }
+# Keys of gen_defaults: what halo image / halo video send when not told otherwise.
+GEN_DEFAULTS = {"width": int, "height": int, "steps": int, "cfg": NUM, "frames": int, "fps": int, "audio": bool,
+                "negative": str}
 DRAFT_TYPES = {"dspark"}  # llama-server --spec-type draft-<type>; absent means draft-simple
-PART_ROLES = {"llm", "vae", "clip_l", "t5xxl"}
+sys.path.insert(0, "src")
+from halo.slots import PART_FLAGS  # noqa: E402
+
+PART_ROLES = set(PART_FLAGS)
+GEN = ("image", "video")
 SAFE_PATH = re.compile(r"^[A-Za-z0-9._/+-]+$")
 CACHE_TYPES = {"f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"}
 REQUIRED = ("id", "slot", "note")
-SLOTS = set(cat["slots"]) | {"embed", "rerank", "stt", "image", "draft"}
+SLOTS = set(cat["slots"]) | {"embed", "rerank", "stt", "image", "video", "draft"}
 PROFILES = {"coding", "instruct", "thinking"}
 
 for m in models:
@@ -63,7 +71,7 @@ for m in models:
     t(f"{mid} slot is known", m.get("slot") in SLOTS, str(m.get("slot")))
     for s in m.get("also", []):
         t(f"{mid}.also names a chat slot", s in cat["slots"], s)
-    if m.get("slot") in ("stt", "image"):
+    if m.get("slot") in ("stt",) + GEN:
         t(f"{mid} names its files", bool(m.get("files")))
     if not mid.startswith("none"):
         t(f"{mid} has a repo", bool(m.get("repo")))
@@ -71,13 +79,24 @@ for m in models:
         if k in m:
             t(f"{mid}.{k} is a llama.cpp cache type", m[k] in CACHE_TYPES, str(m[k]))
     if "parts" in m:
-        t(f"{mid}.parts only on image models", m.get("slot") == "image", str(m.get("slot")))
+        t(f"{mid}.parts only on image and video models", m.get("slot") in GEN, str(m.get("slot")))
         for role, part in m["parts"].items():
             t(f"{mid}.parts.{role} is a known role", role in PART_ROLES, role)
             t(f"{mid}.parts.{role} has repo and file", isinstance(part, dict) and set(part) == {"repo", "file"}, str(part))
             pf = part.get("file", "") if isinstance(part, dict) else ""
             t(f"{mid}.parts.{role}.file is a safe relative path",
               bool(SAFE_PATH.match(pf)) and ".." not in pf and not pf.startswith("/"), pf)
+    for k in ("measured_s", "peak_gib", "gen_defaults", "uncensored"):
+        if k in m:
+            t(f"{mid}.{k} only on image and video models", m.get("slot") in GEN, str(m.get("slot")))
+    for k, v in (m.get("gen_defaults") or {}).items():
+        t(f"{mid}.gen_defaults.{k} is known", k in GEN_DEFAULTS, k)
+        if k in GEN_DEFAULTS:
+            t(f"{mid}.gen_defaults.{k} type", isinstance(v, GEN_DEFAULTS[k]) and not isinstance(v, bool) or
+              (GEN_DEFAULTS[k] is bool and isinstance(v, bool)), repr(v))
+    if m.get("slot") == "video":
+        t(f"{mid} video defaults name frames and fps",
+          {"frames", "fps"} <= set(m.get("gen_defaults") or {}), str(m.get("gen_defaults")))
     if "include" in m:
         try:
             re.compile(m["include"])

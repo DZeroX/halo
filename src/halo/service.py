@@ -296,7 +296,7 @@ def cmd_load(h: Halo, args: list[str]) -> None:
     key = S.swap_key(h, slot)
     o.say("Loading %s (%s)" % (slot, key))
     o.note("A cold start can take a minute for large models.")
-    probe = {"stt": "", "image": "v1/models"}.get(S.slot_kind(h, slot), "health")
+    probe = {"stt": "", "image": "v1/models", "video": "v1/models"}.get(S.slot_kind(h, slot), "health")
     try:
         status, _ = router.request(router.router_host(h), int(h.var("HALO_PORT")), "GET",
                                    "/upstream/%s/%s" % (key, probe), router.auth_headers(h), timeout=900)

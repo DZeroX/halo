@@ -14,12 +14,16 @@ rc=0
       "arch": null,
       "kv_layers": 0,
       "layers": 0,
+      "mode": "text",
       "total": 1610612737
     }
   ],
   "gtt": 120259084288,
+  "modes": {
+    "text": 1610612737
+  },
   "worst_case": 1610612737,
   "headroom": 118648471551,
   "fits": true,
-  "note": "Heavy models swap with each other; one heavy, one fast and every aux model can be resident at once. KV is estimated from the GGUF header; compute buffers are a flat 1.5 GiB guess."
+  "note": "One mode runs at a time: text (one heavy model, one fast model and every aux model), image or video (the generation model and the aux models). Image and video use their measured peak where the catalog has one. KV is estimated from the GGUF header; compute buffers are a flat 1.5 GiB guess."
 }

@@ -7,7 +7,7 @@ rc=0
   Run 'halo models refresh' then 'halo models pull all'.
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml d71a34499821ace1
+cfg/halo/llama-swap.yaml da91d10249f73d68
 cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf bf44f19042752a26

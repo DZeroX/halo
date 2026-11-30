@@ -65,26 +65,20 @@ models:
     checkEndpoint: "/"
     ttl: 900
 
-groups:
-  # One heavy model at a time; the fast seat may stay resident.
-  heavy:
-    swap: true
-    exclusive: false
-    members:
-      []
-  fast:
-    swap: true
-    exclusive: false
-    members:
-      - "qwen3.6-35b"
-  aux:
-    swap: false
-    exclusive: false
-    persistent: true
-    members:
-      - "embed"
-      - "rr"
-      - "ears"
+routing:
+  router:
+    use: matrix
+    settings:
+      # One mode at a time: text (one heavy and one fast model), image or video.
+      # Asking for a model of another mode unloads the current one.
+      matrix:
+        vars:
+          m1: "qwen3.6-35b"
+          m2: "embed"
+          m3: "rr"
+          m4: "ears"
+        sets:
+          text: "m1 & m2 & m3 & m4"
 
 hooks:
   on_startup:

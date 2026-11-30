@@ -294,14 +294,14 @@ def slots_list(h: Halo) -> None:
         return
     for s in h.slots:
         o.line("  %-10s %-10s %-6s %s" % (s, S.slot_kind(h, s), S.slot_group(h, s), S.slot_purpose(h, s)))
-    o.note("Add one with: halo slots add <name> --kind chat|embedding|rerank|stt|image")
+    o.note("Add one with: halo slots add <name> --kind chat|embedding|rerank|stt|image|video")
 
 
 def slots_add(h: Halo, args: list[str]) -> None:
     o = h.out
     name = args[0] if args else ""
     if not name:
-        raise o.usage("usage: halo slots add <name> [--kind chat|embedding|rerank|stt|image] [--group heavy|fast|aux] "
+        raise o.usage("usage: halo slots add <name> [--kind chat|embedding|rerank|stt|image|video] [--group heavy|fast|aux] "
                       "[--purpose TEXT]")
     kind, group, purpose = "chat", "", ""
     i = 1
@@ -324,8 +324,8 @@ def slots_add(h: Halo, args: list[str]) -> None:
         raise o.usage("slot names are lowercase letters, digits and _, starting with a letter (up to 16)")
     if S.valid_slot(h, name):
         raise o.usage("slot '%s' already exists" % name)
-    if kind not in ("chat", "embedding", "rerank", "stt", "image"):
-        raise o.usage("--kind must be chat, embedding, rerank, stt or image")
+    if kind not in S.KINDS:
+        raise o.usage("--kind must be chat, embedding, rerank, stt, image or video")
     if not group:
         group = "heavy" if kind == "chat" else "aux"
     if group not in ("heavy", "fast", "aux"):
@@ -344,7 +344,7 @@ def slots_add(h: Halo, args: list[str]) -> None:
     o.ok("added slot '%s' (%s, %s group)" % (name, kind, group))
     if kind == "stt":
         o.note("Needs whisper.cpp: halo setup --whisper-only. Pick a model with: halo models select %s <id>" % name)
-    elif kind == "image":
+    elif kind in S.GEN_KINDS:
         o.note("Needs stable-diffusion.cpp: halo setup --sd-only. Pick a model with: halo models select %s <id>" % name)
     else:
         o.note("Pick a model with: halo models select %s <id>, or find one: halo models search <term>" % name)

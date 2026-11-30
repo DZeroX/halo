@@ -194,7 +194,7 @@ class AddSlotDialog(W.Dialog):
         self.name.setPlaceholderText("e.g. embed")
         self.kind = QComboBox()
         for k, label in (("chat", "Chat"), ("embedding", "Embeddings"), ("rerank", "Rerank"),
-                         ("stt", "Speech to text"), ("image", "Image generation")):
+                         ("stt", "Speech to text"), ("image", "Image generation"), ("video", "Video generation")):
             self.kind.addItem(label, k)
         self.group = QComboBox()
         for g, label in (("", "automatic"), ("heavy", "heavy (one at a time)"), ("fast", "fast"),

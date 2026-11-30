@@ -3,7 +3,7 @@ rc=2
 error: no model 'nosuch' in the catalog (see: halo models options)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml e43166e066daca7e
+cfg/halo/llama-swap.yaml 9a9a6f113da5a294
 cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 6a01375b7fe26df7

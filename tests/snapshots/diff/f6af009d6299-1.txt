@@ -1,9 +1,9 @@
 $ halo slots add x --kind bogus
 rc=2
-error: --kind must be chat, embedding, rerank, stt or image
+error: --kind must be chat, embedding, rerank, stt, image or video
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml e43166e066daca7e
+cfg/halo/llama-swap.yaml 9a9a6f113da5a294
 cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/models.user.json ea1039c1e2a7284c
 cfg/halo/resolved.json 03825ff1d992d7fd

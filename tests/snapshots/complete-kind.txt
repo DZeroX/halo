@@ -6,4 +6,5 @@ embedding
 rerank
 stt
 image
+video
 --- stderr

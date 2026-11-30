@@ -6,7 +6,7 @@ rc=0
   Run 'halo restart' to apply.
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml e43166e066daca7e
+cfg/halo/llama-swap.yaml 9a9a6f113da5a294
 cfg/halo/models.json 6e7187b10cbb7997
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 4dc7e31d0bd9ce03

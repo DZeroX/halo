@@ -407,7 +407,7 @@ check "embedding flag" has "--embeddings"
 check "rerank flag" has "--rerank"
 check "whisper server for stt" has "whisper-server"
 check "stt path is the .bin" has "models/ears/ggml-base.en.bin"
-check "aux group" has "  aux:"
+check "matrix router" has "use: matrix"
 check "kinds config validates" validate
 golden aux-kinds
 out=$(run models list --json)

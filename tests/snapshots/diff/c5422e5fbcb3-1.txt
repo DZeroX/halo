@@ -5,4 +5,4 @@ rc=0
   qwen3.6-35b            fast   32K       1B        ?         1.5G      
 
   [ ok ] worst case 3.0G of 112 GiB GTT; 109.0G to spare
-  Heavy models swap; one heavy, one fast and every aux model can be resident at once.
+  One mode runs at a time: text (one heavy, one fast and the aux models), image or video.

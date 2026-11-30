@@ -46,7 +46,7 @@ LATER = {
 }
 # Values for an option that takes one of a fixed set.
 VALUES = {
-    "--kind": "chat embedding rerank stt image",
+    "--kind": "chat embedding rerank stt image video",
     "--group": "heavy fast aux",
 }
 # Which names an argument takes: command (or "models sub") -> kind.

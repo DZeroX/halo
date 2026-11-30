@@ -229,7 +229,7 @@ def cmd_export(h: Halo, args: list[str]) -> None:
         path, mode = os.path.join(h.home, ".continue/config.yaml"), "manual"
         lines = ["name: halo\nversion: 1.0.0\nschema: v1\nmodels:\n"]
         for sid, label, ctx, kind in rows:
-            if kind in ("stt", "image"):
+            if kind in ("stt",) + S.GEN_KINDS:
                 continue
             roles = "[chat, edit, apply]"
             if kind == "embedding":
