@@ -1,0 +1,18 @@
+$ halo --json image a cat --seed 3 -o SB/out/cat.png
+rc=0
+--- stdout
+{
+  "slot": "paint",
+  "model": "sd-turbo",
+  "files": [
+    "SB/out/cat.png"
+  ],
+  "seed":N,
+  "seconds": 1.5
+}
+--- stderr
+
+--- router
+GET /running
+POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a cat", "width": 1024, "height": 1024, "seed":N, "output_format": "png"}
+GET /upstream/paint/sdcpp/v1/jobs/job2

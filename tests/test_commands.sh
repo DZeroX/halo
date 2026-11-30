@@ -202,6 +202,39 @@ echo "Ask"
 snap ask ask coder "ping" --system "be terse" --max-tokens 64
 snap ask-json --json ask fast "hello"
 
+echo "Image, video and modes"
+gen_ready() {
+  stage "$SHARED"$'\nSLOT_paint="sd-turbo"' coder/q.gguf paint/sd_turbo-f16-q8_0.gguf
+  resolve qwen3.6-35b q.gguf
+  resolve sd-turbo sd_turbo-f16-q8_0.gguf
+  h slots add paint --kind image >/dev/null
+  mkdir -p "$sb/data/halo/bin" && printf '#!/bin/sh\n' >"$sb/data/halo/bin/sd-server" && chmod +x "$sb/data/halo/bin/sd-server"
+  rm -f "$state/running.json"
+  h _regen >/dev/null
+}
+gen_ready
+SNAP_FILTER="sed -E -e s/[0-9]{8}-[0-9]{6}/STAMP/g -e s/\"seed\":.[0-9]+/\"seed\":N/g" \
+  snap image image "a red fox in snow" --size 512x512 --steps 4 --seed 7 -n 2 -o "$sb/out/"
+check "image wrote both files" bash -c "ls '$sb'/out/*-a-red-fox-in-snow-1.png '$sb'/out/*-a-red-fox-in-snow-2.png"
+check "each with a sidecar recording its seed" bash -c "grep -q '\"seed\": 8' '$sb'/out/*-a-red-fox-in-snow-2.json"
+SNAP_FILTER="sed -E s/\"seed\":.[0-9]+/\"seed\":N/g" snap image-json --json image "a cat" --seed 3 -o "$sb/out/cat.png"
+check "image -o names the file" test -f "$sb/out/cat.png"
+check "image -o names the sidecar" test -f "$sb/out/cat.json"
+snap image-fail image "this will fail" --seed 1 -o "$sb/out/f.png"
+snap image-bad-size image "x" --size big
+snap image-no-prompt image
+snap image-video-slot image "x" --slot coder
+snap video-no-slot video "waves"
+snap mode-idle mode
+printf '[{"model":"qwen3.6-35b","state":"ready"}]' >"$state/running.json"
+snap mode-text mode
+snap mode-json --json mode
+printf '[{"model":"paint","state":"ready"}]' >"$state/running.json"
+snap mode-image mode
+snap mode-switch mode text
+snap mode-bad mode painting
+rm -f "$state/running.json"
+
 echo "Hub"
 ready
 snap search --json models search widget
@@ -361,6 +394,14 @@ mcpsnap select select_model '{"slot":"fast","model":"none-fast"}' --allow-mutati
 mcpsnap load load_slot '{"slot":"coder"}' --allow-mutations
 mcpsnap unload unload '{"slot":"all"}' --allow-mutations
 mcpsnap select-refused select_model '{"slot":"fast","model":"none-fast"}'
+gen_ready
+SNAP_FILTER="sed -E s/[0-9]{8}-[0-9]{6}/STAMP/g" mcpsnap image generate_image "{\"prompt\":\"a lighthouse\",\"width\":512,\"height\":512,\"seed\":5,\"out\":\"$sb/mcp/\"}"
+check "generate_image attaches the picture" bash -c "printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"generate_image\",\"arguments\":{\"prompt\":\"x\",\"seed\":1,\"out\":\"$sb/mcp/x.png\"}}}' \
+  | env -i PATH='$stub:$PATH' HOME='$sb/home' XDG_CONFIG_HOME='$sb/cfg' XDG_DATA_HOME='$sb/data' HALO_PORT='$port' \
+    bash '$halo' mcp | jq -e '.result.content[1] | .type == \"image\" and .data == \"UE5HREFUQQ==\"'"
+mcpsnap image-no-prompt generate_image '{"prompt":""}'
+mcpsnap video-no-slot generate_video '{"prompt":"waves","seconds":4}'
+mcpsnap video-bad-seconds generate_video '{"prompt":"waves","seconds":600}'
 
 echo "Settings with no other test"
 ready

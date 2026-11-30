@@ -1,0 +1,14 @@
+$ halo mode text
+rc=0
+--- stdout
+  leaving image mode: its models unload first
+==> Loading fast (qwen3.6-35b)
+  A cold start can take a minute for large models.
+  [ ok ] fast is loaded
+  [ ok ] text mode
+--- stderr
+
+--- router
+GET /running
+GET /running
+GET /upstream/qwen3.6-35b/health

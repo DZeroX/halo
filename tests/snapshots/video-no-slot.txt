@@ -1,0 +1,8 @@
+$ halo video waves
+rc=1
+--- stdout
+
+--- stderr
+error: no video slot has a model. Add one with: halo slots add video --kind video, then halo models select video <id> && halo models pull video
+--- router
+GET /running

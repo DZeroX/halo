@@ -1,0 +1,7 @@
+mcp generate_video {"prompt":"waves","seconds":4} 
+rc=0
+isError=true
+--- result
+{"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "no video slot has a model. Add one with: halo slots add video --kind video, then halo models select video <id> && halo models pull video"}], "isError": true}}
+--- router
+GET /running

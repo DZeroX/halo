@@ -1,0 +1,6 @@
+$ halo mode painting
+rc=2
+--- stdout
+
+--- stderr
+error: usage: halo mode [text|image|video]

@@ -1,0 +1,5 @@
+mcp generate_video {"prompt":"waves","seconds":600} 
+rc=0
+isError=true
+--- result
+{"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "seconds must be between 0 and 60"}], "isError": true}}

@@ -1,0 +1,6 @@
+$ halo image x --size big
+rc=2
+--- stdout
+
+--- stderr
+error: --size takes WIDTHxHEIGHT, like 1024x1024

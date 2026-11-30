@@ -1,0 +1,24 @@
+$ halo help image
+rc=0
+--- stdout
+halo image <prompt> [--slot S] [--size WxH] [--steps N] [--cfg X] [--seed N]
+           [--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE] [-o PATH]
+
+Makes pictures with your image slot's model and saves each as a PNG with a
+JSON file beside it recording the prompt, seed, model and settings. Files go
+to ~/Pictures/halo unless -o names a file or a directory. The prompt can also
+come on stdin. Steps, guidance and size default to the model's own settings
+from the catalog; --seed makes a result repeatable.
+
+The router runs one mode at a time (text, image or video), so the first
+picture unloads your chat models and loads the image model; asking a chat
+slot later switches back. --image starts from a picture (img2img; --strength
+0-1 says how far to move from it), --ref gives reference pictures to models
+that edit (repeatable). -n makes up to 8 at once. --json prints the files.
+
+Examples
+  halo image "a lighthouse in a storm, oil painting"
+  halo image "a red fox in snow" --size 1344x768 -n 4 -o ~/fox/
+  halo image "make it night" --ref photo.png
+  echo "a cozy reading nook" | halo image --seed 7
+--- stderr

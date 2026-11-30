@@ -657,36 +657,82 @@ class CompareTab(QWidget):
         self.stream.start()
 
 
-class ImagesTab(QWidget):
-    """Text to image through the router's /v1/images/generations."""
+class GenTab(QWidget):
+    """Pictures or clips through sd-server's job API behind the router
+    (/upstream/<slot>/sdcpp/v1/img_gen or vid_gen, then jobs/<id>), with the
+    same request building and saving as `halo image` and `halo video`."""
 
-    SIZES = ["512x512", "768x768", "1024x1024", "512x768", "768x512"]
+    KIND = "image"
+    SIZES = ["1024x1024", "1344x768", "768x1344", "1152x896", "896x1152", "1536x1536", "2048x2048",
+             "768x768", "512x512"]
+    WHAT = "image"
 
     def __init__(self, page):
         super().__init__()
         self.page = page
         self.ctx = page.ctx
+        self.job = None
+        self.body = None
+        self.cancelled = False
+        self.started = 0.0
+        self.timer = QTimer(self)
+        self.timer.setInterval(1000)
+        self.timer.timeout.connect(self.poll)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         self.slot = QComboBox()
         self.size_box = QComboBox()
-        self.size_box.addItems(self.SIZES)
+        self.size_box.setEditable(True)
+        self.size_box.addItems(["model default"] + self.SIZES)
+        self.steps = QSpinBox()
+        self.steps.setRange(0, 200)
+        self.steps.setSpecialValueText("steps: model")
+        self.steps.setPrefix("steps ")
+        self.seed = QSpinBox()
+        self.seed.setRange(-1, 2147483647)
+        self.seed.setValue(-1)
+        self.seed.setSpecialValueText("seed: random")
+        self.seed.setPrefix("seed ")
+        lay.addLayout(W.hbox(W.dim_label("Model", wrap=False), self.slot, self.size_box, self.steps, self.seed,
+                             *self.extra_controls(), None))
+        self.prompt = QPlainTextEdit()
+        self.prompt.setPlaceholderText(self.placeholder())
+        self.prompt.setFixedHeight(80)
+        lay.addWidget(self.prompt)
+        self.negative = QPlainTextEdit()
+        self.negative.setPlaceholderText("What to avoid (optional)")
+        self.negative.setFixedHeight(40)
+        lay.addWidget(self.negative)
+        self.input_path = ""
+        self.input_btn = W.button(self.input_label(), self.pick_input, "insert-image")
+        self.go = W.button("Generate", self.generate, "media-playback-start")
+        self.stop_btn = W.button("Cancel", self.cancel, "process-stop")
+        self.stop_btn.setEnabled(False)
+        self.setup_btn = W.button("Open Setup", lambda: self.ctx.go("setup"), "system-software-update")
+        self.setup_btn.setVisible(False)
+        self.folder_btn = W.button("Open folder", self.open_folder, "folder-open")
+        self.status = W.dim_label("")
+        lay.addLayout(W.hbox(self.go, self.stop_btn, self.input_btn, self.folder_btn, self.setup_btn, self.status))
+        self.slot.currentIndexChanged.connect(lambda _i: self.check_server())
+        self.build_output(lay)
+        self.files = []
+        self.note = W.dim_label("")
+        lay.addWidget(self.note)
+
+    # -- per-kind pieces ------------------------------------------------------
+    def extra_controls(self):
         self.count = QSpinBox()
         self.count.setRange(1, 8)
         self.count.setPrefix("× ")
-        lay.addLayout(W.hbox(W.dim_label("Model", wrap=False), self.slot, self.size_box, self.count, None))
-        self.prompt = QPlainTextEdit()
-        self.prompt.setPlaceholderText("Describe the image")
-        self.prompt.setFixedHeight(80)
-        lay.addWidget(self.prompt)
-        self.go = W.button("Generate", self.generate, "media-playback-start")
-        self.setup_btn = W.button("Open Setup", lambda: self.ctx.go("setup"), "system-software-update")
-        self.setup_btn.setVisible(False)
-        self.save_btn = W.button("Save all…", self.save_all, "document-save")
-        self.save_btn.setEnabled(False)
-        self.status = W.dim_label("")
-        lay.addLayout(W.hbox(self.go, self.save_btn, self.setup_btn, self.status))
-        self.slot.currentIndexChanged.connect(lambda _i: self.check_server())
+        return [self.count]
+
+    def placeholder(self):
+        return "Describe the image"
+
+    def input_label(self):
+        return "Start from picture…"
+
+    def build_output(self, lay):
         from PyQt6.QtWidgets import QScrollArea
         area = QScrollArea()
         area.setWidgetResizable(True)
@@ -695,71 +741,11 @@ class ImagesTab(QWidget):
         area.setWidget(self.gallery)
         lay.addWidget(area, 1)
         self.images = []
-        self.note = W.dim_label("")
-        lay.addWidget(self.note)
 
-    def fill_slots(self):
-        names = [s["slot"] for s in self.ctx.store.slots() if not s.get("empty") and s.get("kind") == "image"]
-        if names != [self.slot.itemText(i) for i in range(self.slot.count())]:
-            self.slot.clear()
-            self.slot.addItems(names)
-        self.go.setEnabled(bool(names))
-        self.note.setText("" if names else "No image slot yet. On the Slots page: Add slot… → Image generation, "
-                                           "pick sd-turbo or sdxl-turbo, download it; then Setup → build "
-                                           "stable-diffusion.cpp (halo setup --sd-only).")
-        self.check_server()
+    def options(self):
+        return {"n": self.count.value()}
 
-    def missing_server(self):
-        slot = self.slot.currentText()
-        s = next((x for x in self.ctx.store.slots() if x["slot"] == slot), {})
-        return s.get("server_missing")
-
-    def check_server(self):
-        """Say up front when stable-diffusion.cpp is not built, instead of failing on Generate."""
-        missing = self.missing_server()
-        self.setup_btn.setVisible(bool(missing))
-        if missing:
-            self.go.setEnabled(False)
-            self.status.setText("Image generation needs stable-diffusion.cpp, which is not built yet. Open Setup, "
-                                "tick stable-diffusion.cpp and press 'Build only the checked extras' "
-                                "(or run: halo setup --sd-only). It takes a few minutes.")
-        elif self.slot.count():
-            self.go.setEnabled(True)
-            if self.status.text().startswith("Image generation needs"):
-                self.status.setText("")
-
-    def generate(self):
-        prompt = self.prompt.toPlainText().strip()
-        slot = self.slot.currentText()
-        if not prompt or not slot:
-            return
-        if self.missing_server():
-            self.check_server()
-            return
-        self.go.setEnabled(False)
-        self.status.setText("Generating… (the first image also loads the model)")
-        started = time.time()
-        body = {"model": slot, "prompt": prompt, "n": self.count.value(), "size": self.size_box.currentText(),
-                "response_format": "b64_json"}
-
-        def done(d):
-            self.go.setEnabled(True)
-            if not isinstance(d, dict) or d.get("error"):
-                err = d.get("error") if isinstance(d, dict) else d
-                self.status.setText("error: %s" % (err.get("message") if isinstance(err, dict) else err))
-                return
-            self.show_images([x.get("b64_json") for x in d.get("data") or [] if x.get("b64_json")])
-            self.status.setText("%d image(s) in %.1fs" % (len(self.images), time.time() - started))
-
-        def failed(e):
-            self.go.setEnabled(True)
-            self.status.setText("error: %s" % e)
-
-        self.ctx.router.post("/v1/images/generations", body, done, failed, timeout=900000)
-
-    def show_images(self, b64s):
-        import base64
-
+    def show_result(self, files):
         from PyQt6.QtGui import QPixmap
         from PyQt6.QtWidgets import QLabel
         while self.grid.count():
@@ -767,28 +753,241 @@ class ImagesTab(QWidget):
             if w:
                 w.deleteLater()
         self.images = []
-        for b in b64s:
-            data = base64.b64decode(b)
+        for f in files:
+            with open(f, "rb") as fh:
+                data = fh.read()
             pm = QPixmap()
             pm.loadFromData(data)
             label = QLabel()
+            label.setToolTip(f)
             label.setPixmap(pm.scaled(384, 384, Qt.AspectRatioMode.KeepAspectRatio,
                                       Qt.TransformationMode.SmoothTransformation))
             self.grid.addWidget(label)
             self.images.append(data)
         self.grid.addStretch(1)
-        self.save_btn.setEnabled(bool(self.images))
 
-    def save_all(self):
+    # -- shared ---------------------------------------------------------------
+    def halo(self):
+        from ..core import core
+        c = core()
+        if not c:
+            return None, None
+        from halo import gen
+        return c[0].Halo({"json": True}), gen
+
+    def fill_slots(self):
+        names = [s["slot"] for s in self.ctx.store.slots() if not s.get("empty") and s.get("kind") == self.KIND]
+        if names != [self.slot.itemText(i) for i in range(self.slot.count())]:
+            self.slot.clear()
+            self.slot.addItems(names)
+        if not self.job:
+            self.go.setEnabled(bool(names))
+        self.note.setText("" if names else (
+            "No %s slot yet. On the Slots page: Add slot… → %s generation, pick a model and download it; then "
+            "Setup → build stable-diffusion.cpp (halo setup --sd-only)." % (self.KIND, self.KIND.capitalize())))
+        self.check_server()
+
+    def slot_row(self):
+        slot = self.slot.currentText()
+        return next((x for x in self.ctx.store.slots() if x["slot"] == slot), {})
+
+    def missing_server(self):
+        return self.slot_row().get("server_missing")
+
+    def check_server(self):
+        """Say up front when stable-diffusion.cpp is not built, instead of failing on Generate."""
+        missing = self.missing_server()
+        self.setup_btn.setVisible(bool(missing))
+        if missing:
+            self.go.setEnabled(False)
+            self.status.setText("%s generation needs stable-diffusion.cpp, which is not built yet. Open Setup, "
+                                "tick stable-diffusion.cpp and press 'Build only the checked extras' "
+                                "(or run: halo setup --sd-only). It takes a few minutes." % self.WHAT.capitalize())
+        elif self.slot.count() and not self.job:
+            self.go.setEnabled(True)
+            if "needs stable-diffusion.cpp" in self.status.text():
+                self.status.setText("")
+
+    def pick_input(self):
         from PyQt6.QtWidgets import QFileDialog
-        d = QFileDialog.getExistingDirectory(self, "Save images to")
-        if not d:
+        if self.input_path:
+            self.input_path = ""
+            self.input_btn.setText(self.input_label())
             return
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        for i, data in enumerate(self.images):
-            with open(os.path.join(d, "halo-%s-%d.png" % (stamp, i + 1)), "wb") as fh:
-                fh.write(data)
-        self.status.setText("saved %d image(s) to %s" % (len(self.images), d))
+        f, _ = QFileDialog.getOpenFileName(self, self.input_label().rstrip("…"), os.path.expanduser("~"),
+                                           "Pictures (*.png *.jpg *.jpeg *.webp)")
+        if f:
+            self.input_path = f
+            self.input_btn.setText("✕ " + os.path.basename(f))
+
+    def open_folder(self):
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        h, gen = self.halo()
+        if h:
+            d = gen.output_dir(h, self.KIND)
+            os.makedirs(d, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(d))
+
+    def generate(self):
+        prompt = self.prompt.toPlainText().strip()
+        slot = self.slot.currentText()
+        if not prompt or not slot or self.job:
+            return
+        if self.missing_server():
+            self.check_server()
+            return
+        h, gen = self.halo()
+        if not h:
+            self.status.setText("error: this halo is too old for generation; update it")
+            return
+        opts = dict(self.options(), prompt=prompt, negative=self.negative.toPlainText().strip() or None,
+                    steps=self.steps.value() or None, seed=self.seed.value() if self.seed.value() >= 0 else None)
+        size = self.size_box.currentText().strip()
+        if size and size != "model default":
+            try:
+                opts["width"], opts["height"] = gen.parse_size(size)
+            except gen.GenError as e:
+                self.status.setText("error: %s" % e)
+                return
+        if self.input_path:
+            opts["image"] = self.input_path
+        try:
+            self.body = gen.build_body(h, slot, opts)
+        except gen.GenError as e:
+            self.status.setText("error: %s" % e)
+            return
+        self.cancelled = False
+        self.go.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.started = time.time()
+        self.status.setText("Starting… switching to %s mode unloads the chat models first" % self.KIND)
+        key = self.slot_row().get("swap_key") or slot
+        self.base = "/upstream/%s/sdcpp/v1" % key
+        endpoint = "vid_gen" if self.KIND == "video" else "img_gen"
+
+        def submitted(d):
+            jid = d.get("id") if isinstance(d, dict) else None
+            if not jid:
+                return self.finish("error: the server did not return a job")
+            self.job = jid
+            if self.cancelled:
+                self.cancel()
+                return
+            self.timer.start()
+
+        self.job = "pending"
+        self.ctx.router.post("%s/%s" % (self.base, endpoint), self.body, submitted,
+                             lambda e: self.finish("error: %s" % e), timeout=1800000)
+
+    def poll(self):
+        if not self.job or self.job == "pending":
+            return
+        h, gen = self.halo()
+
+        def got(st):
+            if not isinstance(st, dict) or not self.job:
+                return
+            s = st.get("status")
+            if s == "completed":
+                self.timer.stop()
+                try:
+                    files = gen.save(h, self.slot.currentText(), self.body, st)
+                except (gen.GenError, OSError) as e:
+                    return self.finish("error: %s" % e)
+                self.files = files
+                self.show_result(files)
+                return self.finish("%d file(s) in %.0fs, seed %s: %s" % (
+                    len(files), time.time() - self.started, self.body["seed"], os.path.dirname(files[0])))
+            if s in ("failed", "cancelled"):
+                self.timer.stop()
+                err = st.get("error") or {}
+                return self.finish("%s: %s" % (s, err.get("message") or err.get("code") or "no reason given"))
+            self.status.setText("%s  (%.0fs)" % (gen.progress_text(st), time.time() - self.started))
+
+        self.ctx.router.get("%s/jobs/%s" % (self.base, self.job), got, lambda e: None, timeout=30000)
+
+    def cancel(self):
+        self.cancelled = True
+        if self.job and self.job != "pending":
+            self.ctx.router.post("%s/jobs/%s/cancel" % (self.base, self.job), {}, lambda _d: None, lambda _e: None)
+        self.status.setText("cancelling…")
+
+    def finish(self, text):
+        self.timer.stop()
+        self.job = None
+        self.stop_btn.setEnabled(False)
+        self.go.setEnabled(bool(self.slot.count()) and not self.missing_server())
+        self.status.setText(text)
+
+
+class ImagesTab(GenTab):
+    """Text to image (and image to image) with the image slot."""
+
+
+class VideoTab(GenTab):
+    """Text or picture to video, with sound when the model makes it."""
+
+    KIND = "video"
+    WHAT = "video"
+    SIZES = ["768x432", "432x768", "1024x576", "1280x720", "864x480", "640x640"]
+
+    def extra_controls(self):
+        self.seconds = QDoubleSpinBox()
+        self.seconds.setRange(0, 60)
+        self.seconds.setDecimals(1)
+        self.seconds.setSpecialValueText("length: model")
+        self.seconds.setSuffix(" s")
+        self.audio = QCheckBox("Sound")
+        self.audio.setChecked(True)
+        return [self.seconds, self.audio]
+
+    def placeholder(self):
+        return "Describe the clip, and its sound"
+
+    def input_label(self):
+        return "Animate a picture…"
+
+    def options(self):
+        return {"seconds": self.seconds.value() or None, "audio": self.audio.isChecked()}
+
+    def build_output(self, lay):
+        self.player = None
+        try:
+            from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
+            from PyQt6.QtMultimediaWidgets import QVideoWidget
+            self.video = QVideoWidget()
+            self.video.setMinimumHeight(240)
+            self.player = QMediaPlayer(self)
+            self.audio_out = QAudioOutput(self)
+            self.player.setAudioOutput(self.audio_out)
+            self.player.setVideoOutput(self.video)
+            lay.addWidget(self.video, 1)
+        except ImportError:
+            self.video = W.dim_label("Qt Multimedia is not installed, so clips open in your video player.")
+            lay.addWidget(self.video, 1)
+        self.play_btn = W.button("Play again", self.play, "media-playback-start")
+        self.play_btn.setEnabled(False)
+        self.open_btn = W.button("Open in player", self.open_file, "video-x-generic")
+        self.open_btn.setEnabled(False)
+        lay.addLayout(W.hbox(self.play_btn, self.open_btn, None))
+
+    def show_result(self, files):
+        self.play_btn.setEnabled(self.player is not None)
+        self.open_btn.setEnabled(True)
+        self.play()
+
+    def play(self):
+        from PyQt6.QtCore import QUrl
+        if self.player is not None and self.files:
+            self.player.setSource(QUrl.fromLocalFile(self.files[0]))
+            self.player.play()
+
+    def open_file(self):
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtGui import QDesktopServices
+        if self.files:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.files[0]))
 
 
 class ChatPage(Page):
@@ -807,6 +1006,13 @@ class ChatPage(Page):
         self.tabs.addTab(self.compare, "Compare slots")
         self.images = ImagesTab(self)
         self.tabs.addTab(self.images, "Images")
+        self.video = VideoTab(self)
+        self.tabs.addTab(self.video, "Video")
+        self.mode = W.dim_label("", wrap=False)
+        self.mode_btns = {m: W.button(m.capitalize(), functools.partial(self.switch_mode, m)) for m in
+                          ("text", "image", "video")}
+        self.add(W.hbox(W.dim_label("Mode (one at a time; switching unloads the others):", wrap=False),
+                               self.mode, *self.mode_btns.values(), None))
         self.add(self.tabs, 1)
         ctx.store.state_changed.connect(lambda _s: self.refresh())
 
@@ -820,6 +1026,23 @@ class ChatPage(Page):
         self.chat.fill_slots()
         self.compare.fill_slots()
         self.images.fill_slots()
+        self.video.fill_slots()
+        self.mode.setText("<b>%s</b>" % self.current_mode())
+
+    def current_mode(self):
+        """text, image, video or idle, from what the router has loaded."""
+        running = [r.get("model") for r in ((self.ctx.store.state or {}).get("running") or {}).get("running") or []]
+        modes = []
+        for s in self.ctx.store.slots():
+            if s.get("swap_key") in running:
+                kind = s.get("kind") or "chat"
+                m = kind if kind in ("image", "video") else "text" if kind == "chat" else None
+                if m and m not in modes:
+                    modes.append(m)
+        return " + ".join(modes) if modes else ("idle" if self.ctx.store.active else "router stopped")
+
+    def switch_mode(self, mode):
+        self.ctx.run(["mode", mode], "Switch to %s mode" % mode, on_done=lambda _j: self.ctx.store.refresh())
 
     def on_show(self, slot=None):
         self.refresh()

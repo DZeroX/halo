@@ -24,6 +24,7 @@ Checks:
 """
 
 import json
+import re
 import os
 import shutil
 import sys
@@ -70,6 +71,7 @@ import socket
 import threading
 
 seen_requests = []
+gen_jobs = {}
 
 
 class FakeRouter(http.server.BaseHTTPRequestHandler):
@@ -85,7 +87,18 @@ class FakeRouter(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path.startswith("/running"):
+        m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/jobs/(job[0-9]+)", self.path)
+        if m:
+            kind, body = gen_jobs[m.group(1)]
+            png = ("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==")
+            if kind == "vid_gen":
+                result = {"output_format": body.get("output_format"), "b64_json": "QVZJ"}
+            else:
+                result = {"output_format": "png",
+                          "images": [{"b64_json": png}] * int(body.get("batch_count") or 1)}
+            self._json({"id": m.group(1), "status": "completed", "result": result,
+                        "progress": {"stage": "done", "elapsed_ms": 1200}})
+        elif self.path.startswith("/running"):
             self._json({"running": []})
         elif self.path.startswith("/api/metrics/stats"):
             self._json({"total_requests": len(seen_requests)})
@@ -95,6 +108,12 @@ class FakeRouter(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         seen_requests.append({"path": self.path, "body": body, "auth": self.headers.get("Authorization")})
+        m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/(img_gen|vid_gen)", self.path)
+        if m:
+            jid = "job%d" % (len(gen_jobs) + 1)
+            gen_jobs[jid] = (m.group(1), body)
+            self._json({"id": jid, "status": "queued"})
+            return
         if self.path.startswith("/v1/images/generations"):
             # A real 2x2 PNG, as many times as asked for.
             png = ("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==")
@@ -476,10 +495,19 @@ try:
     chat.images.count.setValue(2)
     chat.images.generate()
     t("images generated and shown", wait_for(lambda: len(chat.images.images) == 2, 10000), chat.images.status.text())
-    body = seen_requests[-1]["body"]
-    t("images request", body.get("model") == "paint" and body.get("n") == 2 and body.get("response_format") == "b64_json",
-      body)
+    req = next(r for r in reversed(seen_requests) if "img_gen" in r["path"])
+    body = req["body"]
+    t("images request goes to sd-server's job API", req["path"] == "/upstream/paint/sdcpp/v1/img_gen"
+      and body.get("prompt") == "a red fox" and body.get("batch_count") == 2 and isinstance(body.get("seed"), int),
+      req)
     t("images decode as PNG", all(img[:8] == b"\x89PNG\r\n\x1a\n" for img in chat.images.images))
+    saved = chat.images.files
+    t("images saved with sidecars under ~/Pictures/halo", len(saved) == 2 and all(
+        f.startswith(os.path.join(sb, "home", "Pictures", "halo")) and os.path.isfile(f[:-4] + ".json")
+        for f in saved), saved)
+    t("the Video tab has no slot yet and says how to add one", chat.video.slot.count() == 0
+      and "No video slot" in chat.video.note.text(), chat.video.note.text())
+    t("mode buttons are there", set(chat.mode_btns) == {"text", "image", "video"})
 
     # Setup: the extras build only what is ticked, without rebuilding llama.cpp.
     setup = win.pages["setup"]

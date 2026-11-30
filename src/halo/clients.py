@@ -205,6 +205,9 @@ def cmd_export(h: Halo, args: list[str]) -> None:
         steps = ["Pi reads custom providers from %s (PI_CODING_AGENT_DIR moves it)." % tilde(h, path),
                  "Apply adds the 'halo (local)' provider to that file, keeping your other providers, and makes "
                  "halo/%s the default model in %s only if you have none set." % (first, settings),
+                 "Apply also registers halo's MCP server in %s (unless one named halo is there), so Pi can "
+                 "make pictures and clips with generate_image and generate_video." % tilde(h, os.path.join(
+                     pi_agent_dir(h), "mcp.json")),
                  "Run pi; switch between halo's slots with /model, or start on one with: pi --model halo/%s" % second]
     elif target == "opencode":
         path, mode = os.path.join(h.home, ".config/opencode/opencode.json"), "merge"
@@ -463,6 +466,7 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
     o.ok("%s %s" % ("added halo to" if mode == "merge" and exists else "wrote", shown))
     if target == "pi":
         _pi_default_model(h, jsonfmt.loads(content)["providers"]["halo"]["models"][0]["id"])
+        _pi_mcp(h)
 
 
 def _backup(h: Halo, path: str) -> None:
@@ -525,6 +529,62 @@ def _pi_default_model(h: Halo, model_id: str) -> None:
                % (shown, e.strerror or e, model_id))
         return
     o.ok("made halo/%s Pi's default model in %s" % (model_id, shown))
+
+
+def pi_mcp_entry(h: Halo) -> dict:
+    """halo's MCP server for Pi: ask_slot, generate_image, generate_video and
+    the status tools. Generation takes minutes, longer than Pi's default
+    60 s request timeout (halo-mcp also sends progress while it works)."""
+    return {"command": h.self_path, "args": ["mcp"], "timeout": 3600,
+            "description": "the local halo stack: ask local models, generate images and videos, check status"}
+
+
+def _pi_mcp(h: Halo) -> None:
+    """Register halo's MCP server in Pi's mcp.json, unless a server named
+    halo is already there."""
+    import tempfile
+    o = h.out
+    path = os.path.join(pi_agent_dir(h), "mcp.json")
+    shown = tilde(h, path)
+    exists = os.path.isfile(path)
+    cur: dict = {}
+    if exists:
+        try:
+            with open(path) as fh:
+                cur = jsonfmt.load(fh)
+            if not isinstance(cur, dict):
+                raise ValueError
+        except (ValueError, OSError):
+            o.note("%s is not plain JSON; add halo yourself: pi mcp add halo -- %s mcp" % (shown, h.self_path))
+            return
+    servers = cur.get("mcpServers") if isinstance(cur.get("mcpServers"), dict) else {}
+    if "halo" in servers:
+        o.note("kept the halo MCP server already in %s" % shown)
+        return
+    try:
+        if exists:
+            _backup(h, path)
+        servers["halo"] = pi_mcp_entry(h)
+        cur["mcpServers"] = servers
+        fd, tmp = tempfile.mkstemp(prefix=".halo-export.", dir=os.path.dirname(path))
+        try:
+            with os.fdopen(fd, "w") as fh:
+                fh.write(jsonfmt.pretty(cur) + "\n")
+            fd = -1
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777 if exists else 0o644)
+            os.replace(tmp, path)
+        except BaseException:
+            if fd >= 0:
+                os.close(fd)
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+    except OSError as e:
+        o.note("could not update %s (%s); run: pi mcp add halo -- %s mcp" % (shown, e.strerror or e, h.self_path))
+        return
+    o.ok("added halo's MCP server (generate_image, generate_video, ask_slot) to %s" % shown)
 
 
 def _written_by_halo(path: str) -> bool:

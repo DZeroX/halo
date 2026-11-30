@@ -1,0 +1,8 @@
+$ halo image x --slot coder
+rc=1
+--- stdout
+
+--- stderr
+error: slot 'coder' is a chat slot, not image
+--- router
+GET /running

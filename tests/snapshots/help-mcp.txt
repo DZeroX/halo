@@ -5,8 +5,9 @@ halo mcp [--allow-mutations]
 halo mcp --print-config
 
 A Model Context Protocol server on stdio, so MCP clients (Claude Code, Pi,
-...) can see the stack and ask the local models: status, slots, catalog,
-ask_slot, telemetry, memory_plan, bench_history, router_logs. With
+...) can see the stack, ask the local models and make pictures and clips:
+status, slots, catalog, ask_slot, generate_image, generate_video, telemetry,
+memory_plan, bench_history, router_logs. With
 --allow-mutations it can also start and stop the router, switch models, load
 and unload. Every tool runs this CLI, so the same checks and locks apply.
 

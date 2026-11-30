@@ -5,15 +5,40 @@
 
 Every request is appended to <state-dir>/requests.log as "METHOD path" (plus
 the JSON body for POSTs). /running answers from <state-dir>/running.json when
-it exists, so a test can say what is loaded.
+it exists, so a test can say what is loaded. sd-server's native job API
+(/upstream/<model>/sdcpp/v1/img_gen, vid_gen, jobs/<id>, cancel) answers
+with a finished job whose media is a few fixed bytes; a prompt containing
+"fail" makes the job fail.
 """
 
+import base64
 import http.server
 import json
 import os
+import re
 import sys
 
 HOST, PORT, STATE = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+
+JOBS = {}
+PNG = base64.b64encode(b"PNGDATA").decode()
+AVI = base64.b64encode(b"AVIDATA").decode()
+
+
+def job_doc(jid):
+    kind, body = JOBS[jid]
+    doc = {"id": jid, "kind": kind, "status": "completed", "error": None,
+           "progress": {"stage": "done", "completed": 4, "total": 4, "elapsed_ms": 1500}}
+    if "fail" in body.get("prompt", ""):
+        doc.update(status="failed", result=None, error={"code": "generation_failed", "message": "out of memory"})
+    elif kind == "vid_gen":
+        fmt = body.get("output_format", "webm")
+        doc["result"] = {"output_format": fmt, "mime_type": "video/" + fmt, "fps": body.get("fps"),
+                         "frame_count": body.get("video_frames"), "b64_json": AVI}
+    else:
+        n = int(body.get("batch_count") or 1)
+        doc["result"] = {"output_format": "png", "images": [{"index": i, "b64_json": PNG} for i in range(n)]}
+    return doc
 
 
 def log(line):
@@ -53,6 +78,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(b"OK", ctype="text/plain")
         if path == "/v1/models":
             return self.reply({"data": [{"id": "coder"}, {"id": "fast"}, {"id": "reason"}]})
+        m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/jobs/([A-Za-z0-9_-]+)", path)
+        if m:
+            if m.group(1) not in JOBS:
+                return self.reply({"error": "job not found"}, 404)
+            return self.reply(job_doc(m.group(1)))
         if path.startswith("/upstream/") and path.endswith("/slots"):
             return self.reply([{"id": 0, "is_processing": False}])
         if path.startswith("/upstream/"):
@@ -65,6 +95,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         log("POST %s %s" % (self.path, raw.decode(errors="replace")))
         if self.path.startswith("/api/models/unload/"):
             return self.reply(b"OK", ctype="text/plain")
+        m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/(img_gen|vid_gen)", self.path)
+        if m:
+            body = json.loads(raw or b"{}")
+            jid = "job%d" % (len(JOBS) + 1)
+            JOBS[jid] = (m.group(1), body)
+            return self.reply({"id": jid, "kind": m.group(1), "status": "queued",
+                               "poll_url": "/sdcpp/v1/jobs/" + jid}, 202)
+        if re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/jobs/[A-Za-z0-9_-]+/cancel", self.path):
+            return self.reply({"status": "cancelled"})
         if self.path == "/v1/chat/completions":
             body = json.loads(raw or b"{}")
             return self.reply({

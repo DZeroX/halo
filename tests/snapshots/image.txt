@@ -1,0 +1,11 @@
+$ halo image a red fox in snow --size 512x512 --steps 4 --seed 7 -n 2 -o SB/out/
+rc=0
+--- stdout
+SB/out/STAMP-a-red-fox-in-snow-1.png
+SB/out/STAMP-a-red-fox-in-snow-2.png
+--- stderr
+
+--- router
+GET /running
+POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a red fox in snow", "width": 512, "height": 512, "seed":N, "sample_params": {"sample_steps": 4}, "batch_count": 2, "output_format": "png"}
+GET /upstream/paint/sdcpp/v1/jobs/job1

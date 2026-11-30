@@ -75,6 +75,10 @@
    "snapshots/history-bad.txt",
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*history\\b"
   ],
+  "command image": [
+   "snapshots/image.txt",
+   "snapshots/image-json.txt"
+  ],
   "command load": [
    "snapshots/load-no-router-file.txt",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*load\\b"
@@ -86,6 +90,10 @@
   "command mcp": [
    "snapshots/mcp-ask.txt",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*mcp\\b"
+  ],
+  "command mode": [
+   "snapshots/mode-text.txt",
+   "snapshots/mode-switch.txt"
   ],
   "command models": [
    "snapshots/add.txt",
@@ -151,6 +159,9 @@
   "command version": [
    "snapshots/version.txt",
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*version\\b"
+  ],
+  "command video": [
+   "snapshots/video-no-slot.txt"
   ],
   "export aider": [
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ aider\\b"
@@ -256,6 +267,9 @@
   "help history": [
    "snapshots/help-history.txt"
   ],
+  "help image": [
+   "snapshots/help-image.txt"
+  ],
   "help info": [
    "snapshots/help-info.txt"
   ],
@@ -273,6 +287,9 @@
   ],
   "help mcp": [
    "snapshots/help-mcp.txt"
+  ],
+  "help mode": [
+   "snapshots/help-mode.txt"
   ],
   "help models": [
    "snapshots/help-models.txt"
@@ -414,6 +431,9 @@
   ],
   "help version": [
    "snapshots/help-version.txt"
+  ],
+  "help video": [
+   "snapshots/help-video.txt"
   ],
   "mcp ask_slot": [
    "snapshots/mcp-ask.txt",
@@ -620,6 +640,12 @@
   ],
   "setting HALO_VISION": [
    "test_commands.sh: HALO_VISION=1 adds the projector"
+  ],
+  "mcp generate_image": [
+   "snapshots/mcp-image.txt"
+  ],
+  "mcp generate_video": [
+   "snapshots/mcp-video-no-slot.txt"
   ]
  }
 }

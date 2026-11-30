@@ -1,0 +1,17 @@
+mcp generate_image {"prompt":"a lighthouse","width":512,"height":512,"seed":5,"out":"SB/mcp/"} 
+rc=0
+isError=false
+--- result
+{
+  "files": [
+    "SB/mcp/STAMP-a-lighthouse.png"
+  ],
+  "model": "sd-turbo",
+  "seconds": 1.5,
+  "seed": 5,
+  "slot": "paint"
+}
+--- router
+GET /running
+POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a lighthouse", "width": 512, "height": 512, "seed": 5, "output_format": "png"}
+GET /upstream/paint/sdcpp/v1/jobs/job4

@@ -1,0 +1,14 @@
+$ halo --json mode
+rc=0
+--- stdout
+{
+  "running": true,
+  "mode": "text",
+  "models": [
+    "qwen3.6-35b"
+  ]
+}
+--- stderr
+
+--- router
+GET /running

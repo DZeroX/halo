@@ -10,7 +10,7 @@ OVERVIEW = """\
     setup                Build llama.cpp, install the user service
     setup --with-hf      Same, plus the Hugging Face CLI in a private venv
     setup --whisper-only Build whisper.cpp for speech-to-text slots
-    setup --sd-only      Build stable-diffusion.cpp for image slots
+    setup --sd-only      Build stable-diffusion.cpp for image and video slots
     doctor               Read-only report on this machine
     version              halo's version; --json adds llama.cpp and llama-swap
     tune                 Print optional system tuning; applies nothing
@@ -54,6 +54,9 @@ OVERVIEW = """\
 
   {B}Using it{R}
     ask <slot> [prompt]  Ask a local model; the prompt can come on stdin
+    image <prompt>       Make a picture (PNG in ~/Pictures/halo)
+    video <prompt>       Make a clip with sound (AVI in ~/Videos/halo)
+    mode [text|image|video]   Which mode is loaded; switch ahead of time
     export <client>      Config for pi, opencode, aider, continue, openwebui,
                          litellm, codex, qwen-code, claude-code, env, fish or
                          mcp; --write puts it in place
@@ -830,6 +833,64 @@ and restart first.
   git diff | halo ask coder --system "Review this diff. Be brief."
   halo ask coder "What is wrong in this screenshot?" --image shot.png
 """,
+    'image': """\
+{B}halo image <prompt> [--slot S] [--size WxH] [--steps N] [--cfg X] [--seed N]{R}
+{B}           [--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE] [-o PATH]{R}
+
+Makes pictures with your image slot's model and saves each as a PNG with a
+JSON file beside it recording the prompt, seed, model and settings. Files go
+to ~/Pictures/halo unless -o names a file or a directory. The prompt can also
+come on stdin. Steps, guidance and size default to the model's own settings
+from the catalog; --seed makes a result repeatable.
+
+The router runs one mode at a time (text, image or video), so the first
+picture unloads your chat models and loads the image model; asking a chat
+slot later switches back. --image starts from a picture (img2img; --strength
+0-1 says how far to move from it), --ref gives reference pictures to models
+that edit (repeatable). -n makes up to 8 at once. --json prints the files.
+
+{B}Examples{R}
+  halo image "a lighthouse in a storm, oil painting"
+  halo image "a red fox in snow" --size 1344x768 -n 4 -o ~/fox/
+  halo image "make it night" --ref photo.png
+  echo "a cozy reading nook" | halo image --seed 7
+""",
+    'video': """\
+{B}halo video <prompt> [--slot S] [--size WxH] [--seconds S|--frames N] [--fps N]{R}
+{B}           [--steps N] [--cfg X] [--seed N] [--negative TEXT] [--image FIRST]{R}
+{B}           [--end-image LAST] [--no-audio] [-o PATH]{R}
+
+Makes a clip with your video slot's model, with a soundtrack when the model
+makes one (describe the sound in the prompt). Clips with sound are AVI;
+--no-audio writes a silent WebM. Files go to ~/Videos/halo with a JSON file
+beside each, unless -o names a file or a directory. --image animates a
+picture (the first frame); --end-image sets the last one. Length and size
+default to the model's settings from the catalog; a few seconds of video
+take minutes, and progress shows while it works.
+
+Like images, video is a mode of its own: the first clip unloads whatever
+else is loaded and gives the video model the whole machine.
+
+{B}Examples{R}
+  halo video "a corgi surfing at sunset, waves and gulls"
+  halo video "the waves start to move" --image beach.png --seconds 4
+  halo video "time-lapse of clouds over mountains" --no-audio -o clouds.webm
+""",
+    'mode': """\
+{B}halo mode [text|image|video]{R}
+
+The router runs one mode at a time and gives it the whole machine: text (your
+chat models, one heavy and one fast, beside the small embedding, rerank and
+speech models), image or video. A request for a model of another mode
+switches by itself, unloading the current mode first. With no argument, prints
+the loaded mode (or idle); with one, switches now, so the first request does
+not wait for the load. --json adds the loaded model ids.
+
+{B}Examples{R}
+  halo mode
+  halo mode video       {D}# before a batch of clips{R}
+  halo mode text        {D}# back to coding{R}
+""",
     'apikey|expose': """\
 {B}halo apikey [list] | new [name] | show <name> | revoke <name>{R}
 {B}halo expose [local|lan|tailscale]{R}
@@ -888,8 +949,9 @@ Anything changed is backed up beside it first (<file>.halo-backup-<date>).
 {B}halo mcp --print-config{R}
 
 A Model Context Protocol server on stdio, so MCP clients (Claude Code, Pi,
-...) can see the stack and ask the local models: status, slots, catalog,
-ask_slot, telemetry, memory_plan, bench_history, router_logs. With
+...) can see the stack, ask the local models and make pictures and clips:
+status, slots, catalog, ask_slot, generate_image, generate_video, telemetry,
+memory_plan, bench_history, router_logs. With
 --allow-mutations it can also start and stop the router, switch models, load
 and unload. Every tool runs this CLI, so the same checks and locks apply.
 
@@ -907,13 +969,15 @@ resources: halo://state, halo://catalog, halo://plan, halo://logs.
 """,
     'slots': """\
 {B}halo slots [list]{R}
-{B}halo slots add <name> [--kind chat|embedding|rerank|stt|image] [--group heavy|fast|aux] [--purpose TEXT]{R}
+{B}halo slots add <name> [--kind chat|embedding|rerank|stt|image|video] [--group heavy|fast|aux] [--purpose TEXT]{R}
 {B}halo slots rm <name>{R}
 
-Add your own API model names. Embedding, rerank, speech-to-text and image
-slots go in the 'aux' group, which stays loaded beside your chat models.
-Speech needs whisper.cpp (halo setup --whisper-only), images need
-stable-diffusion.cpp (halo setup --sd-only). The catalog has models for each
+Add your own API model names. Embedding, rerank and speech-to-text slots go
+in the 'aux' group, which stays loaded beside your chat models. Image and
+video slots are modes of their own (see halo help mode): loading one unloads
+the chat models and gives it the whole machine. Speech needs whisper.cpp
+(halo setup --whisper-only), images and video need stable-diffusion.cpp
+(halo setup --sd-only). The catalog has models for each
 kind (nomic-embed-1.5, qwen3-embedding-0.6b, bge-reranker-v2-m3,
 whisper-large-v3-turbo, whisper-base-en, sd-turbo, sdxl-turbo,
 qwen-image-2.1-turbo).

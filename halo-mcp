@@ -197,6 +197,61 @@ def t_logs(a):
     return ok, doc
 
 
+def str_arg(a, key, maxlen=4000):
+    v = a.get(key)
+    if v is None or v == "":
+        return None
+    if not isinstance(v, str) or len(v) > maxlen or "\0" in v:
+        raise ToolError("%s must be text" % key)
+    return v
+
+
+def gen_args(a, kind):
+    prompt = str_arg(a, "prompt", 8000)
+    if not prompt or not prompt.strip():
+        raise ToolError("prompt is required")
+    args = [kind]
+    if a.get("slot"):
+        args += ["--slot", slot_arg(a)]
+    w, h = int_arg(a, "width", 64, 4096), int_arg(a, "height", 64, 4096)
+    if (w is None) != (h is None):
+        raise ToolError("give width and height together")
+    if w:
+        args += ["--size", "%dx%d" % (w, h)]
+    for key, flag, lo, hi in (("steps", "--steps", 1, 999), ("seed", "--seed", 0, 4294967295)):
+        v = int_arg(a, key, lo, hi)
+        if v is not None:
+            args += [flag, str(v)]
+    for key, flag in (("negative", "--negative"), ("image", "--image"), ("out", "-o")):
+        v = str_arg(a, key)
+        if v:
+            args += [flag, v]
+    if kind == "image":
+        n = int_arg(a, "n", 1, 8)
+        if n:
+            args += ["-n", str(n)]
+        for r in a.get("ref") or []:
+            if not isinstance(r, str) or not r or len(r) > 4000:
+                raise ToolError("ref must be a list of file paths")
+            args += ["--ref", r]
+    else:
+        secs = a.get("seconds")
+        if secs is not None:
+            if not isinstance(secs, (int, float)) or isinstance(secs, bool) or not 0 < secs <= 60:
+                raise ToolError("seconds must be between 0 and 60")
+            args += ["--seconds", "%g" % secs]
+        fps = int_arg(a, "fps", 1, 60)
+        if fps:
+            args += ["--fps", str(fps)]
+        v = str_arg(a, "end_image")
+        if v:
+            args += ["--end-image", v]
+        if a.get("audio") is False:
+            args.append("--no-audio")
+    # The prompt goes on stdin, so no prompt can read as an option.
+    return halo(args + ["-"], stdin=prompt, timeout=7200)
+
+
 def model_arg(a):
     v = a.get("model")
     if not isinstance(v, str) or not ID_RE.match(v):
@@ -213,6 +268,19 @@ SLOT = {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,15}$", "description": "s
 OBJ = {"type": "object"}
 LIST = {"type": "object", "properties": {"result": {"type": "array"}}, "required": ["result"]}
 
+GEN_COMMON = {
+    "prompt": {"type": "string", "minLength": 1, "description": "what to make; for video, describe the sound too"},
+    "slot": dict(SLOT, description="which image or video slot (default: the first one)"),
+    "width": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "pixels (with height)"},
+    "height": {"type": "integer", "minimum": 64, "maximum": 4096, "description": "pixels (with width)"},
+    "steps": {"type": "integer", "minimum": 1, "maximum": 999, "description": "sampling steps (default: the model's)"},
+    "seed": {"type": "integer", "minimum": 0, "description": "repeat a result with the same seed"},
+    "negative": {"type": "string", "description": "what to avoid"},
+    "out": {"type": "string", "description": "file or directory to save to (default ~/Pictures/halo or ~/Videos/halo)"},
+}
+GEN_OUT = {"type": "object", "properties": {"files": {"type": "array", "items": {"type": "string"}},
+                                            "seed": {"type": "integer"}, "model": {"type": "string"}},
+           "required": ["files"]}
 # name, title, description, input properties, required, output schema, handler,
 # changes things, annotations (readOnly, destructive, idempotent)
 TOOLS = [
@@ -230,6 +298,24 @@ TOOLS = [
       "system": {"type": "string", "description": "optional system prompt"},
       "max_tokens": {"type": "integer", "minimum": 1, "maximum": 131072, "description": "answer length limit"}},
      ["slot", "prompt"], OBJ, t_ask, False, (False, False, False)),
+    ("generate_image", "Generate an image",
+     "Make pictures with the local image model and save them as PNG files (paths returned, pictures attached). "
+     "The router runs one mode at a time, so this unloads the chat models first; the next chat request reloads "
+     "them, which takes a minute.",
+     dict(GEN_COMMON, n={"type": "integer", "minimum": 1, "maximum": 8, "description": "how many (default 1)"},
+          image={"type": "string", "description": "a picture file to start from (img2img)"},
+          ref={"type": "array", "items": {"type": "string"}, "description": "reference picture files, for editing"}),
+     ["prompt"], GEN_OUT, lambda a: gen_args(a, "image"), False, (False, False, False)),
+    ("generate_video", "Generate a video",
+     "Make a short clip, with sound when the model makes one, and save it (AVI with sound, else WebM). Takes "
+     "minutes. Unloads the chat models first, like generate_image.",
+     dict(GEN_COMMON, seconds={"type": "number", "exclusiveMinimum": 0, "maximum": 60,
+                               "description": "length (default: the model's)"},
+          fps={"type": "integer", "minimum": 1, "maximum": 60, "description": "frames per second"},
+          image={"type": "string", "description": "a picture file to animate (the first frame)"},
+          end_image={"type": "string", "description": "a picture file for the last frame"},
+          audio={"type": "boolean", "description": "false for a silent WebM (default true)"}),
+     ["prompt"], GEN_OUT, lambda a: gen_args(a, "video"), False, (False, False, False)),
     ("telemetry", "Telemetry", "GPU busy, power, temperature, GTT in use, battery and memory right now.",
      {}, [], OBJ, t_telemetry, False, (True, False, True)),
     ("memory_plan", "Memory plan", "Whether the selected models fit in GPU memory together, with KV cache estimates.",
@@ -256,6 +342,7 @@ TOOLS = [
      [], LIST, lambda a: mutating(["unload", slot_arg(a, allow_all=True)]), True, (False, False, True)),
 ]
 
+
 RESOURCES = [
     ("halo://state", "state", "halo state", "Router, slots, loaded models and memory (halo state --json).",
      ["state"]),
@@ -280,6 +367,21 @@ def tool_list():
             "annotations": {"title": title, "readOnlyHint": ro, "destructiveHint": destr, "idempotentHint": idem,
                             "openWorldHint": False},
         })
+    return out
+
+
+def attach_images(files, limit=4, max_bytes=8 << 20):
+    """The generated PNGs as MCP image content, so a client with vision sees them."""
+    import base64
+    out = []
+    for f in files[:limit]:
+        try:
+            if not f.endswith(".png") or os.path.getsize(f) > max_bytes:
+                continue
+            with open(f, "rb") as fh:
+                out.append({"type": "image", "mimeType": "image/png", "data": base64.b64encode(fh.read()).decode()})
+        except OSError:
+            continue
     return out
 
 
@@ -309,6 +411,8 @@ def call_tool(name, args):
         reply = {"content": [{"type": "text", "text": text}], "isError": not ok}
         if ok and not isinstance(result, str):
             reply["structuredContent"] = result if isinstance(result, dict) else {"result": result}
+        if ok and name == "generate_image" and isinstance(result, dict):
+            reply["content"] += attach_images(result.get("files") or [])
         return reply
     raise UnknownTool(name)
 

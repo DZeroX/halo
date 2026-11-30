@@ -620,8 +620,9 @@ pi mcp add halo -- halo mcp                                      # the same for 
 halo mcp --print-config                             # print the line above, and the JSON for other clients
 ```
 
-Its tools: `halo_status`, `list_slots`, `catalog`, `ask_slot`, `telemetry`,
-`memory_plan`, `bench_history`, `router_logs`, and with `--allow-mutations`
+Its tools: `halo_status`, `list_slots`, `catalog`, `ask_slot`,
+`generate_image`, `generate_video`, `telemetry`, `memory_plan`,
+`bench_history`, `router_logs`, and with `--allow-mutations`
 `start_router`, `stop_router`, `select_model`, `load_slot`, `unload`. Every
 tool runs the `halo` CLI, so the same checks and locks apply. It speaks MCP
 2025-11-25: requests run concurrently (a `ping` answers while a model is
@@ -718,18 +719,58 @@ halo slots add paint --kind image     && halo models select paint qwen-image-2.1
 halo models pull all && halo restart
 ```
 
-They live in an `aux` group that stays loaded beside your chat models, and are
-served under their slot names at `/v1/embeddings`, `/v1/rerank`,
-`/v1/audio/transcriptions` and `/v1/images/generations`. The desktop app's
-Chat page has an Images tab for the last one. `halo slots` lists every slot,
-and `halo slots rm <name>` removes one you added.
+Embedding, rerank and speech slots live in an `aux` group that stays loaded
+beside your chat models. They are served under their slot names at
+`/v1/embeddings`, `/v1/rerank` and `/v1/audio/transcriptions`. `halo slots`
+lists every slot, and `halo slots rm <name>` removes one you added.
 
-Newer image models ship in parts: a diffusion model, a text encoder and a VAE,
-often from different repos. A catalog entry names them under `parts`
-(`{"llm": {"repo": ..., "file": ...}, "vae": {...}}`); `halo models pull`
+Newer image and video models ship in parts: a diffusion model, a text
+encoder, a VAE and sometimes an audio VAE, often from different repos. A
+catalog entry names them under `parts`
+(`{"llm": {"repo": ..., "file": ...}, "vae": {...}}`). `halo models pull`
 fetches each into the slot's directory, `models clean` keeps them, and the
-model is served with `--diffusion-model`, `--llm` and `--vae` instead of
-`--model`. A slot whose parts are not all on disk is not served.
+model is served with `--diffusion-model`, `--llm`, `--vae`, `--audio-vae` and
+so on instead of `--model`. A slot whose parts are not all on disk is not
+served.
+
+## Images and video
+
+```bash
+halo setup --sd-only                  # stable-diffusion.cpp's server, with Vulkan
+halo slots add image --kind image     && halo models select image IMAGE_DEFAULT
+halo slots add video --kind video     && halo models select video VIDEO_DEFAULT
+halo models pull image video && halo restart
+
+halo image "a lighthouse in a storm, oil painting"          # ~/Pictures/halo/*.png
+halo video "a corgi surfing at sunset, waves and gulls"     # ~/Videos/halo/*.avi, with sound
+halo mode                                                   # text, image, video or idle
+```
+
+**One mode at a time.** The router runs text (your chat models: one heavy, one
+fast, plus the small aux models), image or video, never two together, so each
+gets the whole machine. Asking for a model of another mode unloads the current
+one first. The first picture after coding waits for the chat models to unload
+and the image model to load, and the next chat request switches back.
+`halo mode image` switches ahead of time. `halo plan` shows the memory each
+mode needs.
+
+`halo image` and `halo video` save each result with a JSON file beside it
+recording the prompt, seed, model and settings. Size, steps and length
+default to the model's own settings from the catalog. `--seed` repeats a
+result, `--image` starts from a picture (for video, the first frame) and
+`--ref` gives an editing model reference pictures. See `halo help image` and
+`halo help video`. Clips with sound are AVI, because sd-server's WebM encoder
+is silent; `--no-audio` writes WebM.
+
+Clients can call the same server directly. `/v1/images/generations` is the
+OpenAI-style route for images, using the slot name as the model. Both kinds
+also have sd-server's job API at
+`/upstream/<slot>/sdcpp/v1/img_gen` and `/vid_gen`, polled at
+`/upstream/<slot>/sdcpp/v1/jobs/<id>`, which is what halo uses. The desktop
+app's Chat page has Images and Video tabs, and halo's MCP server has
+`generate_image` and `generate_video` tools that Pi and other agents can use.
+
+GEN_MODELS_NOTE
 
 ## Profiles
 

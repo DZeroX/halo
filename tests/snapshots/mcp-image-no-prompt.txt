@@ -1,0 +1,5 @@
+mcp generate_image {"prompt":""} 
+rc=0
+isError=true
+--- result
+{"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "prompt is required"}], "isError": true}}

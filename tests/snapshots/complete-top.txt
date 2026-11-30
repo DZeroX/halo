@@ -23,6 +23,9 @@ config
 apikey
 expose
 ask
+image
+video
+mode
 export
 pi-config
 mcp

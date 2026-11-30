@@ -1,0 +1,8 @@
+$ halo mode
+rc=0
+--- stdout
+idle
+--- stderr
+
+--- router
+GET /running

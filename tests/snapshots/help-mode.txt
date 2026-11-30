@@ -1,0 +1,17 @@
+$ halo help mode
+rc=0
+--- stdout
+halo mode [text|image|video]
+
+The router runs one mode at a time and gives it the whole machine: text (your
+chat models, one heavy and one fast, beside the small embedding, rerank and
+speech models), image or video. A request for a model of another mode
+switches by itself, unloading the current mode first. With no argument, prints
+the loaded mode (or idle); with one, switches now, so the first request does
+not wait for the load. --json adds the loaded model ids.
+
+Examples
+  halo mode
+  halo mode video       # before a batch of clips
+  halo mode text        # back to coding
+--- stderr

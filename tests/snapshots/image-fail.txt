@@ -1,0 +1,10 @@
+$ halo image this will fail --seed 1 -o SB/out/f.png
+rc=1
+--- stdout
+
+--- stderr
+error: generation failed: out of memory
+--- router
+GET /running
+POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "this will fail", "width": 1024, "height": 1024, "seed": 1, "output_format": "png"}
+GET /upstream/paint/sdcpp/v1/jobs/job3

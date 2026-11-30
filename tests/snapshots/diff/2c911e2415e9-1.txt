@@ -19,6 +19,7 @@ home/.aider.conf.yml a5eb6f45afb130d1
 home/.config/fish/conf.d/halo.fish 9afdb5235b1628a4
 home/.config/opencode/opencode.json d41b8371fd182a88
 home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
+home/.pi/agent/mcp.json 650e12964f3492b5
 home/.pi/agent/models.json e2d4f9ae03aa04ed
 home/.pi/agent/models.json.halo-backup-TS 60a68e8c8562d4af
 home/.pi/agent/models.json.halo-backup-TS e2d4f9ae03aa04ed
