@@ -11,7 +11,8 @@ mode, command, steps, content, hint, apply}.
 
 --write puts it there, after asking (scripts pass --yes):
   pi, opencode,     merged into your existing JSON file: only halo's
-  qwen-code         provider is added (your default model is kept)
+  qwen-code         provider is added (your default model is kept); pi
+                    also gets halo's MCP server in mcp.json
   aider, continue,  created if missing; an existing file is never
   litellm, codex    rewritten, add the printed lines yourself
   claude-code       ~/.config/halo/claude-code.env: ANTHROPIC_* variables

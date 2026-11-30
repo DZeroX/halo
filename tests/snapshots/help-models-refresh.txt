@@ -25,8 +25,9 @@ Notes
   one with HALO_QUANT_<slot>=BF16 if you really want it.
   This is why upstream filename changes do not break 'pull': the file list
   comes from the Hub, not a hardcoded pattern.
-  Models that are not GGUF quants (whisper's .bin files, some image models)
-  have their files named in the catalog and need no Hub lookup.
+  Models that are not GGUF quant sets (whisper's .bin files, image and video
+  models with their encoder and VAE parts) have their files named in the
+  catalog and need no Hub lookup.
   A slot using a draft model (halo models spec) has that resolved too.
   Re-run after changing GTT or context size; the budget moves with them.
   Multimodal projector files are attached to every quant automatically.

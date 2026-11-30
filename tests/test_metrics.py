@@ -259,9 +259,10 @@ try:
     state["processing"] = False
     t("a model without /slots (whisper, sd) does not block", gb.busy(["ears"]), False)
     # A halo image or video job keeps a marker fresh; sd-server cannot say it is busy.
-    os.environ["XDG_RUNTIME_DIR"] = os.path.join(root, "run")
-    os.makedirs(os.path.join(root, "run", "halo-gen"), exist_ok=True)
-    marker = os.path.join(root, "run", "halo-gen", "paint.123-456")
+    # It lives in halo's data directory: halo writes nothing outside $HOME.
+    os.environ["XDG_DATA_HOME"] = os.path.join(root, "data")
+    os.makedirs(os.path.join(root, "data", "halo", "busy"), exist_ok=True)
+    marker = os.path.join(root, "data", "halo", "busy", "paint.123-456")
     open(marker, "w").close()
     t("an image job in progress is busy", gb.busy(["paint"]), True)
     os.utime(marker, (time.time() - 120, time.time() - 120))

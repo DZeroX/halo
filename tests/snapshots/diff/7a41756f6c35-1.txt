@@ -26,13 +26,14 @@ Options
               Build only whisper.cpp, on an existing setup.
   --with-sd, --sd-only
               Also (or only) build stable-diffusion.cpp's server with Vulkan,
-              for image slots (halo slots add <name> --kind image).
+              for image and video slots (halo slots add <name> --kind image
+              or --kind video).
 
 Examples
   halo setup                 # build only; you supply the HF CLI
   halo setup --with-hf       # build and install the downloader too
   halo setup --whisper-only  # add speech to text later, no llama.cpp rebuild
-  halo setup --sd-only       # add image generation later
+  halo setup --sd-only       # add image and video generation later
 
 Notes
   Idempotent: safe to re-run after installing missing packages.

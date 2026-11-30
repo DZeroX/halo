@@ -71,7 +71,7 @@ OVERVIEW = """\
     models quants <slot> Every quant with size, fit and decode speed
     models spec <slot> M Speculative decoding: auto, mtp, ngram-*, draft:<id>
     models flags <id>    Per-model llama-server flags (context, KV cache type)
-    slots add <name>     Your own slots: embedding, rerank, speech, image
+    slots add <name>     Your own slots: embedding, rerank, speech, image, video
     profile save <name>  Snapshots of your setup; 'profile load' switches
     update --check       Updates available? 'update --rollback' undoes one
 
@@ -127,13 +127,14 @@ What it does, in order:
               Build only whisper.cpp, on an existing setup.
   --with-sd, --sd-only
               Also (or only) build stable-diffusion.cpp's server with Vulkan,
-              for image slots (halo slots add <name> --kind image).
+              for image and video slots (halo slots add <name> --kind image
+              or --kind video).
 
 {B}Examples{R}
   halo setup                 {D}# build only; you supply the HF CLI{R}
   halo setup --with-hf       {D}# build and install the downloader too{R}
   halo setup --whisper-only  {D}# add speech to text later, no llama.cpp rebuild{R}
-  halo setup --sd-only       {D}# add image generation later{R}
+  halo setup --sd-only       {D}# add image and video generation later{R}
 
 {B}Notes{R}
   Idempotent: safe to re-run after installing missing packages.
@@ -313,12 +314,15 @@ limit on how much context is useful.
     'start|stop|restart': """\
 {B}halo start | stop | restart{R}
 
-Controls the llama-swap service. At start it preloads the chat models so the
-first request does not wait: the one serving the fast group, the first one
-serving the heavy group (by default the shared Qwen model and reason's
-Inkling) and any chat slot in the aux group, all of them when the memory plan
-says they fit together, else the first. Embedding, speech and image slots
-load on demand, as do further heavy models, which swap with each other.
+Controls the llama-swap service. The router runs one mode at a time (text,
+image or video; see 'halo help mode'), and starts in text mode: it preloads
+the chat models so the first request does not wait - the one serving the fast
+group, the first one serving the heavy group (by default the shared Qwen
+model and reason's Inkling) and any chat slot in the aux group, all of them
+when the memory plan says text mode fits, else the first. Embedding, rerank
+and speech slots load on demand and then stay in every mode; further heavy
+models swap with each other; image and video slots load on demand and unload
+the chat models first.
 'halo start' uses the router config as it is; 'halo restart' regenerates it
 first, so run restart after changing settings or upgrading.
 
@@ -455,8 +459,8 @@ halo thinks in slots - roles you fill, not fixed models:
   coder    where real coding work goes; thinks first
   fast     low-latency edits, tool loops, agent turns; no thinking
   reason   harder problems; thinks at length
-and any you add yourself, including embedding, rerank, speech-to-text and
-image slots ('halo slots add').
+and any you add yourself, including embedding, rerank, speech-to-text,
+image and video slots ('halo slots add').
 
 The API model name is always the slot name, so changing the underlying model
 never breaks your editor config. Slots selecting the same model share one
@@ -618,8 +622,9 @@ the highest-quality one that fits your memory budget (60% of GTT by default).
   one with HALO_QUANT_<slot>=BF16 if you really want it.
   This is why upstream filename changes do not break 'pull': the file list
   comes from the Hub, not a hardcoded pattern.
-  Models that are not GGUF quants (whisper's .bin files, some image models)
-  have their files named in the catalog and need no Hub lookup.
+  Models that are not GGUF quant sets (whisper's .bin files, image and video
+  models with their encoder and VAE parts) have their files named in the
+  catalog and need no Hub lookup.
   A slot using a draft model (halo models spec) has that resolved too.
   Re-run after changing GTT or context size; the budget moves with them.
   Multimodal projector files are attached to every quant automatically.
@@ -644,8 +649,9 @@ Two mechanical checks:
     'models-pull|pull': """\
 {B}halo models pull <slot...|all>{R}
 
-Downloads the resolved quant for the slots named, or every selected slot, plus the
-draft model of any slot using one for speculative decoding.
+Downloads the resolved quant for the slots named, or every selected slot,
+plus the draft model of any slot using one for speculative decoding, and
+every part (text encoder, VAE, audio VAE) of an image or video model.
 
 {B}Examples{R}
   halo models pull all
@@ -711,8 +717,10 @@ scripts pass --yes, and get exit code 3 without it.
   'hf download' never removes anything, so switching quants leaves both sets
   on disk. This is what removes the old one.
   A slot with no resolved file list is skipped, not guessed at.
-  Draft models in use (halo models spec) are kept.
-  Deletion is confined to the models directory.
+  Draft models in use (halo models spec) and the parts of image and video
+  models (encoders, VAEs) are kept.
+  Deletion is confined to the models directory; LoRAs live elsewhere
+  (~/.local/share/halo/loras) and are never touched.
 """,
     'models-discover|discover': """\
 {B}halo models discover [terms...]{R}
@@ -737,8 +745,8 @@ Groups: the router service; the telemetry recorder, the desktop entries and
 halo's fish files (environment and tab completion);
 downloaded models; program files (scripts, desktop app, llama.cpp,
 whisper.cpp and stable-diffusion.cpp builds, the HF venv, bench and
-telemetry history, chats); configuration (settings, slots, profiles, API
-keys); the launcher on your PATH.
+telemetry history, chats, LoRAs); configuration (settings, slots, profiles,
+API keys); the launcher on your PATH.
 
 {B}Examples{R}
   bash ~/.local/share/halo/uninstall.sh --dry-run
@@ -746,10 +754,14 @@ keys); the launcher on your PATH.
 
 {B}Notes{R}
   Groups are separate, so you can drop 100 GB of weights and keep your config.
-  Declining models also protects the parent directory from removal.
-  Config that 'halo export --write' put into other programs is listed at the
-  end but left alone (except halo's own fish file, removed with the desktop
-  entries); their .halo-backup-* files restore the old versions.
+  Declining models also protects the parent directory from removal, and
+  keeps your LoRAs with them.
+  Pictures and clips in ~/Pictures/halo and ~/Videos/halo are yours: listed,
+  never deleted.
+  Config that 'halo export --write' put into other programs (including Pi's
+  mcp.json) is listed at the end but left alone (except halo's own fish
+  file, removed with the desktop entries); their .halo-backup-* files
+  restore the old versions.
   If it finds /etc files from a pre-release build it reports them with revert
   commands and leaves them alone.
 """,
@@ -761,19 +773,19 @@ Prints a Pi provider block for this endpoint, as JSON on stdout. The same as
 ~/.pi/agent/models.json for you (--write, with a backup). PI_CODING_AGENT_DIR
 moves that directory, as it does for Pi.
 
-Model ids are your downloaded chat slots (embedding, rerank, speech and image
-slots are left out). Each entry carries that slot's real context size, so the
-numbers cannot drift from HALO_CTX_HEAVY and HALO_CTX_FAST, and a reply is
-capped at half of it. Models with a thinking switch (their sampling profiles
-set enable_thinking; Qwen Coder has none) are marked as reasoning models. A
-slot's profile pins thinking on or off (coder and reason think, fast does
-not), and it wins over Pi's thinking level, so switch slots with /model to
-switch thinking; a slot pinned off is not a reasoning model to Pi. With
-HALO_SLOT_PARAMS=0, Pi's /thinking turns it on and off itself. Inkling 2 sets
-thinking with reasoning_effort instead: its slots think (and are reasoning
-models) unless a profile pins thinking off. Pi's /thinking low, medium and
-high set its effort (0.2, 0.7, 0.9), over the slot's profile; /thinking off
-sends nothing, so the profile's effort applies. With
+Model ids are your downloaded chat slots (embedding, rerank, speech, image
+and video slots are left out). Each entry carries that slot's real context
+size, so the numbers cannot drift from HALO_CTX_HEAVY and HALO_CTX_FAST, and
+a reply is capped at half of it. Models with a thinking switch (their
+sampling profiles set enable_thinking; Qwen Coder has none) are marked as
+reasoning models. A slot's profile pins thinking on or off (coder and reason
+think, fast does not), and it wins over Pi's thinking level, so switch slots
+with /model to switch thinking; a slot pinned off is not a reasoning model
+to Pi. With HALO_SLOT_PARAMS=0, Pi's /thinking turns it on and off itself.
+Inkling 2 sets thinking with reasoning_effort instead: its slots think (and
+are reasoning models) unless a profile pins thinking off. Pi's /thinking
+low, medium and high set its effort (0.2, 0.7, 0.9), over the slot's
+profile; /thinking off sends nothing, so the profile's effort applies. With
 HALO_VISION=1, slots with a vision projector accept images.
 
 The id stays the slot name, because that is what llama-swap routes on. The
@@ -788,7 +800,9 @@ reads "coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)" rather than just "coder".
 {B}Notes{R}
   Re-run after 'halo models select' or a context change to stay in sync.
   'export pi --write' also makes the first chat slot Pi's default model in
-  settings.json, but only when no default is set there.
+  settings.json, but only when no default is set there, and registers
+  halo's MCP server in mcp.json (unless one named halo is there already), so
+  Pi can call generate_image and generate_video.
   Do not redirect it over an existing models.json: that replaces your other
   providers. Use 'halo export pi --write', which merges.
 """,
@@ -936,7 +950,8 @@ mode, command, steps, content, hint, apply}}.
 
 --write puts it there, after asking (scripts pass --yes):
   pi, opencode,     merged into your existing JSON file: only halo's
-  qwen-code         provider is added (your default model is kept)
+  qwen-code         provider is added (your default model is kept); pi
+                    also gets halo's MCP server in mcp.json
   aider, continue,  created if missing; an existing file is never
   litellm, codex    rewritten, add the printed lines yourself
   claude-code       ~/.config/halo/claude-code.env: ANTHROPIC_* variables
@@ -1014,11 +1029,14 @@ HALO_PROFILE_ON_BATTERY (needs 'halo monitor enable').
     'plan': """\
 {B}halo plan [--ctx N]{R}
 
-Whether the selected models fit in GPU memory together: weights, plus a KV
-cache estimated from each GGUF header at the context it is served with (hybrid
+Whether the selected models fit in GPU memory: weights, plus a KV cache
+estimated from each GGUF header at the context it is served with (hybrid
 models keep a cache on only some layers), plus a compute buffer allowance.
-Heavy models swap with each other, so the worst case is one heavy, one fast
-and every aux model at once. --ctx tries another context size.
+The router runs one mode at a time, so each is sized on its own: text is one
+heavy model, one fast model and the small aux models (heavy models swap with
+each other); image and video are their largest model, at its measured peak
+where the catalog has one, plus the small aux models. The worst mode is what
+has to fit. --ctx tries another context size.
 """,
     'models-quants|quants': """\
 {B}halo models quants <slot|hf-repo>{R}
@@ -1119,8 +1137,10 @@ The guard unloads models through the router, and tells you with a desktop
 notification, when:
   HALO_GUARD_TEMP_C         the GPU stays above this for HALO_GUARD_SUSTAIN_S
   HALO_GUARD_ON_BATTERY     on battery at or below HALO_GUARD_BATTERY_PCT:
-                            none, unload-heavy, or unload-all
-It never changes power profiles or anything system-wide.
+                            none, unload-heavy (the heavy chat models and
+                            any image or video model), or unload-all
+It waits for in-flight requests and for a picture or clip being made, and
+never changes power profiles or anything system-wide.
 
 {B}Examples{R}
   halo config --set HALO_GUARD_TEMP_C=92

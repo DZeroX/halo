@@ -1,7 +1,7 @@
 $ halo setup --sd-only
 rc=0
 --- stdout
-==> Building stable-diffusion.cpp with the Vulkan backend (for image slots)
+==> Building stable-diffusion.cpp with the Vulkan backend (for image and video slots)
   [ ok ] sd-server installed into SB/data/halo/bin
 --- stderr
 Cloning into 'SB/data/halo/stable-diffusion.cpp'...

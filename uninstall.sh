@@ -212,7 +212,7 @@ if [ -d "$DATA_DIR" ]; then
     note "Skipped: it still contains the models you kept."
     note "Removing everything except the models instead:"
     subs_found=0
-    for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache; do
+    for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache busy; do
       if [ -e "$DATA_DIR/$sub" ]; then
         printf '    %s  (%s)\n' "$DATA_DIR/$sub" "$(size_of "$DATA_DIR/$sub")"
         subs_found=1
@@ -220,7 +220,7 @@ if [ -d "$DATA_DIR" ]; then
     done
     [ "$subs_found" -eq 1 ] || note "nothing left to remove here"
     if [ "$subs_found" -eq 1 ] && confirm; then
-      for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache; do
+      for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache busy; do
         [ -e "$DATA_DIR/$sub" ] && { remove_path "$DATA_DIR/$sub" || true; }
       done
     fi
@@ -316,7 +316,7 @@ pi_dir="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 # A literal ~ (quoted when set) means home, as halo export pi reads it.
 # shellcheck disable=SC2088  # matching a literal ~ is the point
 case "$pi_dir" in "~") pi_dir="$HOME" ;; "~/"*) pi_dir="$HOME/${pi_dir#\~/}" ;; esac
-for f in "$pi_dir/models.json" "$pi_dir/settings.json" "$HOME/.config/opencode/opencode.json" "$HOME/.aider.conf.yml" \
+for f in "$pi_dir/models.json" "$pi_dir/settings.json" "$pi_dir/mcp.json" "$HOME/.config/opencode/opencode.json" "$HOME/.aider.conf.yml" \
          "$HOME/.continue/config.yaml" "$HOME/open-webui.env" "$HOME/.config/litellm/halo.yaml" \
          "$HOME/.codex/config.toml" "$HOME/.qwen/settings.json"; do
   if [ -f "$f" ] && grep -q 'halo' "$f" 2>/dev/null; then
@@ -339,6 +339,14 @@ fi
 if command -v claude >/dev/null 2>&1 && claude mcp get halo >/dev/null 2>&1; then
   note "Claude Code still has halo as an MCP server:  claude mcp remove halo   (add --scope user if you added it that way)"
 fi
+made=0
+for d in "$HOME/Pictures/halo" "$HOME/Videos/halo"; do
+  if [ -d "$d" ]; then
+    [ "$made" -eq 1 ] || note "Pictures and clips you made with halo image / halo video; yours to keep or delete:"
+    made=1
+    note "  $d   $(size_of "$d")"
+  fi
+done
 note "Hugging Face cache (models may also be cached here):"
 note "  ~/.cache/huggingface   $(size_of "$HOME/.cache/huggingface")"
 note "Shared with other tools, so removing it is your call."

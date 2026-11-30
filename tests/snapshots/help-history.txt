@@ -14,8 +14,10 @@ The guard unloads models through the router, and tells you with a desktop
 notification, when:
   HALO_GUARD_TEMP_C         the GPU stays above this for HALO_GUARD_SUSTAIN_S
   HALO_GUARD_ON_BATTERY     on battery at or below HALO_GUARD_BATTERY_PCT:
-                            none, unload-heavy, or unload-all
-It never changes power profiles or anything system-wide.
+                            none, unload-heavy (the heavy chat models and
+                            any image or video model), or unload-all
+It waits for in-flight requests and for a picture or clip being made, and
+never changes power profiles or anything system-wide.
 
 Examples
   halo config --set HALO_GUARD_TEMP_C=92

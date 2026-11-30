@@ -64,6 +64,14 @@ ran one GPU dispatch past the kernel's compute timeout and reset the GPU.
 **Upstream.** stable-diffusion.cpp b3319c0 (FLUX.3, LTX-2.5, MiniMax-H3 and
 HyperFlow support).
 
+**Tidying.** The guard's marker for a running job moved from
+`$XDG_RUNTIME_DIR` to `~/.local/share/halo/busy/`, so halo again writes
+nothing outside `$HOME`. The uninstaller lists Pi's `mcp.json` with the
+other client config, and `~/Pictures/halo` and `~/Videos/halo` as yours to
+keep. `halo models clean --yes` no longer prints "Would free" before it
+frees. The README, `halo help` and the app's setup page describe the modes,
+video slots and LoRAs throughout.
+
 ## 3.1 (2026-11-28)
 
 **Inkling 2 Mini on reason.** The reason slot now defaults to

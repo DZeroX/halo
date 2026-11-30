@@ -278,7 +278,8 @@ def models_clean(h: Halo, args: list[str]) -> None:
         else:
             o.line("  %-10s %s" % (S.human_gib(size), rel(f)))
     o.blank()
-    o.note("Would free %s" % S.human_gib(freed))
+    if dry or not h.yes:
+        o.note("Would free %s" % S.human_gib(freed))
     if dry:
         o.note("Dry run; nothing removed.")
         return

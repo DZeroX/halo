@@ -1,12 +1,13 @@
 # halo
 
-One command, and a desktop app, to run a local LLM stack on an AMD Strix Halo
-machine (Ryzen AI Max+ 395 / gfx1151) running CachyOS.
+One command, and a desktop app, to run a local LLM stack, with image and
+video generation, on an AMD Strix Halo machine (Ryzen AI Max+ 395 / gfx1151)
+running CachyOS.
 
 ```
-llama.cpp (Vulkan/RADV) ─┐
-whisper.cpp (speech)    ─┼─>  llama-swap  ->  http://127.0.0.1:8080/v1
-stable-diffusion.cpp    ─┘    (one OpenAI-compatible endpoint; model names are slot names)
+llama.cpp (Vulkan/RADV)            ─┐
+whisper.cpp (speech)               ─┼─>  llama-swap  ->  http://127.0.0.1:8080/v1
+stable-diffusion.cpp (image/video) ─┘    (one OpenAI-compatible endpoint; model names are slot names)
 ```
 
 What it does:
@@ -16,14 +17,18 @@ What it does:
 - **Picks and downloads models**: a curated catalog plus any GGUF repo on
   Hugging Face, with the quant chosen live to fit your memory.
 - **Serves them under stable names** (*slots*: `coder`, `fast`, `reason`, and
-  any you add for embeddings, reranking, speech or images), so changing the
-  model never breaks a client's config.
+  any you add for embeddings, reranking, speech, images or video), so
+  changing the model never breaks a client's config.
+- **Makes pictures and video**: `halo image` and `halo video`, with an
+  uncensored text encoder and LoRAs. The router runs text, image or video,
+  one at a time, so each gets the whole machine.
 - **Tunes them**: speculative decoding (MTP, n-gram, draft models), per-model
   server flags, a memory planner, benchmarks with history.
 - **Connects clients**: config for Pi, OpenCode, Aider, Continue, Open
   WebUI, LiteLLM, Codex CLI, Qwen Code, Claude Code and your shell, put in
   place on request; an MCP server; API keys and access from your network or
-  Tailscale; images to vision models (`HALO_VISION`).
+  Tailscale; images to vision models (`HALO_VISION`); Pi and other agents
+  can make pictures and clips through the MCP server.
 - **Watches the machine**: GPU, power, temperatures and memory, a recorder,
   per-model request and token totals (`halo usage`), and a guard that unloads
   models when the tablet runs hot or on battery.
@@ -42,6 +47,7 @@ What it does:
 - [Using it from other machines](#using-it-from-other-machines)
 - [Getting more out of the hardware](#getting-more-out-of-the-hardware)
 - [More kinds of model](#more-kinds-of-model)
+- [Images and video](#images-and-video)
 - [Profiles](#profiles)
 - [Watching the machine](#watching-the-machine)
 - [Configuring](#configuring)
@@ -101,14 +107,15 @@ packages, does not write to `/etc`, and does not rebuild your initramfs.
 
 | Written | |
 |---|---|
-| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`) and the desktop app; what `setup`/`update` installed (`upstream.installed.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private) |
+| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`) and the desktop app; what `setup`/`update` installed (`upstream.installed.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private); your LoRAs (`loras/<slot>/`); and a marker per running image or video job (`busy/`) that tells the guard not to unload that model |
 | `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600), and `client.env` from `halo export env` |
 | `~/.config/systemd/user/halo-swap.service` | the router, a **user** unit, not a system one |
 | `~/.config/systemd/user/halo-monitor.service` | only after `halo monitor enable`: the telemetry recorder and guard |
 | `~/.local/share/applications/halo.desktop`, `~/.local/share/icons/.../halo.svg` | only after `halo gui --install-desktop` |
 | `~/.config/autostart/halo.desktop` | only after `halo gui --autostart on` |
+| `~/Pictures/halo/`, `~/Videos/halo/` | what `halo image` and `halo video` (and the app, and the MCP tools) make, each with a JSON file recording how; `-o` puts them elsewhere. The uninstaller lists them and leaves them to you |
 | `~/.config/fish/completions/halo.fish` | only if fish is installed: tab completion, from `install.sh` |
-| other programs' config: `~/.pi/agent/models.json` and `settings.json`, `~/.config/opencode/opencode.json`, `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish`, `~/.codex/config.toml`, `~/.qwen/settings.json`, `~/.config/halo/claude-code.env` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
+| other programs' config: `~/.pi/agent/models.json`, `settings.json` and `mcp.json`, `~/.config/opencode/opencode.json`, `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish`, `~/.codex/config.toml`, `~/.qwen/settings.json`, `~/.config/halo/claude-code.env` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
 
 To remove it:
 
@@ -155,7 +162,7 @@ linking it; `bash install.sh` replaces such a stale copy cleanly.
 ```bash
 bash install.sh              # copies halo into ~/.local/share/halo, links ~/.local/bin/halo
 halo setup --with-hf         # builds llama.cpp, installs the service and the Hugging Face CLI
-                             # add --with-whisper / --with-sd to also build speech and image servers
+                             # add --with-whisper / --with-sd to also build speech and image/video servers
 halo doctor                  # read-only check of the machine and the stack
 halo models select           # or keep the defaults
 halo models refresh          # which quant of each model fits your memory
@@ -234,7 +241,7 @@ run when it finishes.
 |---|---|---|
 | Dashboard | router state, start/stop/restart, start at login, what is loaded with load/unload, live GPU busy, power, temperature, GTT, RAM, battery, request totals | `start` `stop` `restart` `enable` `disable` `load` `unload` `state` |
 | Slots | a model drop-down per slot, quant pin, speculative decoding shown per slot, and an Actions menu: resolve, download, compare quants, speculative decoding, server flags, benchmark, chat, remove weights; add or remove slots; the memory plan | `models select` `refresh` `pull` `quants` `spec` `flags` `rm`, `slots`, `plan` |
-| Chat | streaming chat with thinking shown apart, sampling sliders (catalog profile or custom), saved conversations, Markdown export; compare slots side by side; an Images tab for image slots | the router's `/v1/chat/completions` and `/v1/images/generations` (`ask` on the CLI) |
+| Chat | streaming chat with thinking shown apart, sampling sliders (catalog profile or custom), saved conversations, Markdown export; compare slots side by side; an Images tab (size, steps, seed, negative prompt, start from a picture, progress and cancel) and a Video tab with a player; buttons that switch between text, image and video mode | the router's `/v1/chat/completions` and sd-server's job API (`ask`, `image`, `video` and `mode` on the CLI) |
 | Catalog | every model with its numbers, filter, use in a slot, forget your additions | `models options` `models select` `models forget` |
 | Hugging Face Hub | search, discover, upgrades; per-repo quants with fit, the model card, add to a slot | `models search` `discover` `upgrades` `info` `readme` `add` |
 | Activity | every command the app ran, with download progress, speed, ETA, cancel and retry | `models pull --json` progress events |
@@ -272,8 +279,9 @@ package (`halo.cli.COMMANDS`) and fails if any command has no place in the app
 | `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
 | `reason` | Harder problems; thinks at length | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
 
-You can add your own, including embedding, rerank, speech-to-text and image
-slots ([More kinds of model](#more-kinds-of-model)). By default all three chat
+You can add your own, including embedding, rerank and speech-to-text slots
+([More kinds of model](#more-kinds-of-model)) and image and video slots
+([Images and video](#images-and-video)). By default all three chat
 slots are one model, loaded once. See "Speed-first layout" below for why, and
 how the slots still behave differently.
 
@@ -300,9 +308,11 @@ of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
 - **Two models, both resident.** `fast` and `coder` share one Qwen3.6
   `llama-server` (one warm prompt cache, weights stored once, in the first
   such slot's directory); `reason` runs Inkling 2 Mini in a second one.
-  They sit in different swap groups (fast and heavy), so neither unloads the
-  other, and both are preloaded when the service starts when the memory plan
-  says they fit (75 GiB of GTT measured with the image model loaded too).
+  Together they are the router's text mode, so neither unloads the other,
+  and both are preloaded when the service starts when the memory plan says
+  text mode fits. An image or video request swaps them out for the
+  generation model, and the next chat request swaps them back
+  ([Images and video](#images-and-video)).
 - **Slots become request profiles.** A catalog model can publish `sampling`
   presets, and each slot names one with `profile`. llama-swap applies them
   per request name, so the same loaded model answers:
@@ -371,11 +381,11 @@ with the q8_0 cache it runs (5 GiB at f16)
 
 Selecting different models per slot still works exactly as before: a model
 used by one slot, without profiles, gets its own process under the slot name.
-llama-swap then loads and unloads on demand: `coder` and `reason` share the
+llama-swap then loads and unloads on demand: `coder` and `reason` are in the
 `heavy` group, so only one is resident, `fast` can stay loaded alongside
-either, and embedding, rerank, speech and image slots sit in an `aux` group
-that stays loaded beside everything. Idle models unload after
-`HALO_IDLE_TTL` seconds (15 minutes by default).
+either, and embedding, rerank and speech slots sit in an `aux` group that
+stays loaded in every mode. Image and video slots are modes of their own.
+Idle models unload after `HALO_IDLE_TTL` seconds (15 minutes by default).
 
 ### Keeping the catalog current
 
@@ -501,8 +511,11 @@ fork. Edit it freely; `halo setup` saves your version with a timestamp
 actually ships and what they weigh. `halo models refresh` queries the Hub,
 groups files by quantization, sums shards, and picks a quant that fits your
 budget (60% of GTT by default). Models that are not GGUF quant sets — whisper's
-`.bin` files, single-file image models — have their files named in the catalog
-instead and need no lookup.
+`.bin` files, image and video models with their encoder and VAE parts — have
+their files named in the catalog instead and need no lookup. Image and video
+entries also carry their measured time per result (`measured_s`), peak memory
+(`peak_gib`), default size, steps and length (`gen_defaults`), and whether
+their text encoder is abliterated (`uncensored`).
 
 **Two limits shape that choice, and both matter on this hardware.** Decode speed
 is set by how many bytes must be read per parameter, so the quant is a direct
@@ -559,6 +572,7 @@ halo bench-ctx     # compare 32K / 64K / 128K / 256K
 halo bench history # every run, with model, quant and llama.cpp commit
 halo bench sweep coder --apply   # find the fastest ubatch and KV cache type, and keep it
 halo usage         # requests and tokens per model since the router started
+halo image "..."   # a picture; 'halo video "..."' a clip; 'halo mode' which is loaded
 halo enable        # start at login (prints the lingering command); 'halo disable' stops that
 halo update        # rebuild llama.cpp, refresh llama-swap ('--check' first, '--rollback' to undo)
 ```
@@ -588,7 +602,7 @@ halo export fish --write          # OPENAI_* variables for every new fish shell
 
 | Client | Goes in | `--write` |
 |---|---|---|
-| `pi` | `~/.pi/agent/models.json` (or `$PI_CODING_AGENT_DIR`) | merges the `halo` provider, keeping your other providers; makes halo's first chat slot Pi's default model in `settings.json` only if you have none |
+| `pi` | `~/.pi/agent/models.json` (or `$PI_CODING_AGENT_DIR`) | merges the `halo` provider, keeping your other providers; makes halo's first chat slot Pi's default model in `settings.json` only if you have none; registers halo's MCP server in `mcp.json` (so Pi can make pictures and clips) unless one named halo is there |
 | `opencode` | `~/.config/opencode/opencode.json` | merges the `halo` provider; your default model is kept if you have one |
 | `aider` | `~/.aider.conf.yml` | creates it; an existing one is never rewritten, add the printed lines yourself |
 | `continue` | `~/.continue/config.yaml` | creates it; an existing one is never rewritten |
@@ -683,8 +697,11 @@ halo update --check          # anything new? 'halo update --rollback' undoes a b
   of its 24 blocks three times, each pass with its own cache: 8 full and 40
   sliding layer instances, 4.4 GiB at 256K). A drafter adds its weights and
   its own context, and compute buffers grow with `HALO_UBATCH`; measured on
-  this machine the plan lands within a few percent, on the high side. Heavy models swap with each other, so
-  the worst case is one heavy, one fast and every aux model at once.
+  this machine the plan lands within a few percent, on the high side. The
+  router runs one mode at a time, so the plan sizes each on its own: text is
+  one heavy, one fast and every aux model (heavy models swap with each
+  other); image and video are their largest model, at the peak measured for
+  it, plus the small aux models. The worst mode is what has to fit.
 - **Speculative decoding** guesses a few tokens cheaply and has the model
   check them in one pass. `auto` uses MTP layers when a model ships them,
   otherwise the model's catalog drafter (DSpark for `inkling2-mini-unbound`).
@@ -716,13 +733,13 @@ halo slots add embed --kind embedding && halo models select embed nomic-embed-1.
 halo slots add rerank --kind rerank   && halo models select rerank bge-reranker-v2-m3
 halo setup --whisper-only             # builds whisper.cpp's server with Vulkan
 halo slots add ears --kind stt        && halo models select ears whisper-large-v3-turbo
-halo setup --sd-only                  # builds stable-diffusion.cpp's server with Vulkan
-halo slots add paint --kind image     && halo models select paint qwen-image-2.1-turbo
 halo models pull all && halo restart
 ```
 
+Image and video slots have [a section of their own](#images-and-video).
+
 Embedding, rerank and speech slots live in an `aux` group that stays loaded
-beside your chat models. They are served under their slot names at
+beside your chat models, and through image and video mode too. They are served under their slot names at
 `/v1/embeddings`, `/v1/rerank` and `/v1/audio/transcriptions`. `halo slots`
 lists every slot, and `halo slots rm <name>` removes one you added.
 
@@ -853,9 +870,10 @@ halo config --set HALO_GUARD_TEMP_C=92 --set HALO_GUARD_SUSTAIN_S=30
 halo config --set HALO_GUARD_ON_BATTERY=unload-heavy --set HALO_GUARD_BATTERY_PCT=25
 ```
 
+`unload-heavy` unloads the heavy chat models and any image or video model.
 The heat condition must hold for the whole sustain window, and the guard acts
 again only after the GPU cools 5 °C below the limit. It waits for in-flight
-requests, retries an unload the router refused, and never changes power
+requests and for a picture or clip being made, retries an unload the router refused, and never changes power
 profiles or anything else system-wide: it asks the router to unload, or (with
 `HALO_PROFILE_ON_AC`/`HALO_PROFILE_ON_BATTERY`) loads a halo profile and
 restarts the router.
@@ -901,7 +919,7 @@ Every command accepts `--json`, `--yes` and `--quiet`, anywhere on the line.
   `readme`, `quants`, `spec`, `flags <id>`, `clean --dry-run`, `slots`,
   `profile list`/`show`, `apikey list`/`show`, `expose`, `export <client>`,
   `update --check`, `bench history`, `telemetry`, `history`, `monitor status`,
-  `usage`, `ask`.
+  `usage`, `ask`, `image`, `video`, `mode`.
 - Commands that change things print JSON Lines as they go and end with
   `{"ev":"done","rc":N}`; downloads add `download_start`, `progress` and
   `download_end` events, benchmarks `bench_row`, `ctx_start` and `ctx_row`.
@@ -941,7 +959,8 @@ halo models rm coder           # delete one slot's weights (asks; --dry-run prev
 `clean` compares what is on disk against the resolved file list and removes
 the difference, along with directories that no longer match a slot. It skips
 any slot with no resolved list rather than guessing, and keeps draft models in
-use. The app's Disk page previews and asks the same way.
+use and the encoder and VAE parts of image and video models. LoRAs live
+outside the models directory and are never touched. The app's Disk page previews and asks the same way.
 
 The Hugging Face cache under `~/.cache/huggingface` is shown by `disk` but
 never touched, since other tools share it. Clear it with `hf cache rm <repo>`
@@ -988,6 +1007,8 @@ That is a real constraint, not a fatal one:
 | `qwen3.6-35b-opus-abliterated` | ~25 GB | comfortable |
 | `qwen3-coder-next` | ~46-55 GB | fits alone |
 | `qwen3.5-122b` | ~58 GB at 4-bit | needs tuning; untuned budget forces a 2-bit quant |
+| `minimax-h3-image`, `hyperflow-h3-flash` | 41-42 GiB at peak | fits: image and video run alone |
+| `ltx-2.5-distilled` | 51 GiB at peak | fits |
 
 The quant budget defaults to 60% of detected GTT, so `halo models refresh` will
 automatically pick smaller quants on an untuned machine. What you lose is
@@ -1064,6 +1085,18 @@ it will pick larger quants on its own.
   pattern; a hand-edited override that fails validation is dropped, not
   passed on.
 - `KillSignal=SIGINT`; `llama-server` has ignored SIGTERM on some builds.
+- Modes are llama-swap's `matrix` router: one variable per model process and
+  one set per mode (`text`, `image`, `video`), the small aux models in every
+  set. A request outside the current set makes llama-swap evict it. A
+  `# heavy:` comment in the router config lists what `unload-heavy` unloads.
+- sd-server runs image and video as background jobs and cannot report being
+  busy, so halo keeps a marker file fresh in `~/.local/share/halo/busy/` while
+  it polls a job, and the guard reads it. Before polling, halo checks the
+  router's `/running` list: polling through `/upstream` would load a model
+  that another mode just evicted.
+- Image and video servers use `--vae-tiling` where one GPU dispatch would
+  otherwise run past the kernel's compute timeout and reset the GPU
+  (`ErrorDeviceLost`).
 
 ## Catastrophic failure modes
 
@@ -1140,8 +1173,8 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_install.sh` | install, upgrade (catalog backups) and uninstall in a throwaway `HOME` |
 | `test_resolve.py` | quant parsing and choice in `halo-resolve` |
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
-| `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router |
-| `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
+| `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs) |
+| `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, switching modes, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
 | `test_e2e_rollback.sh` | `update`, `update --check` and `update --rollback` with real builds |
 | `test_sweep.sh` | nearly every command and subcommand run for real (a full `setup`, benchmarks, Hub requests, loading models), with your binaries and weights hard-linked into a sandbox |
 

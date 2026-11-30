@@ -5,7 +5,6 @@ rc=0
   SIZE         fast/stale.gguf
   SIZE         orphan
 
-  Would free SIZE
   [ ok ] freed SIZE
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14

@@ -3,8 +3,9 @@ rc=0
 --- stdout
 halo models pull <slot...|all>
 
-Downloads the resolved quant for the slots named, or every selected slot, plus the
-draft model of any slot using one for speculative decoding.
+Downloads the resolved quant for the slots named, or every selected slot,
+plus the draft model of any slot using one for speculative decoding, and
+every part (text encoder, VAE, audio VAE) of an image or video model.
 
 Examples
   halo models pull all

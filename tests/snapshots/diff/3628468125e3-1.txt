@@ -6,8 +6,8 @@ halo thinks in slots - roles you fill, not fixed models:
   coder    where real coding work goes; thinks first
   fast     low-latency edits, tool loops, agent turns; no thinking
   reason   harder problems; thinks at length
-and any you add yourself, including embedding, rerank, speech-to-text and
-image slots ('halo slots add').
+and any you add yourself, including embedding, rerank, speech-to-text,
+image and video slots ('halo slots add').
 
 The API model name is always the slot name, so changing the underlying model
 never breaks your editor config. Slots selecting the same model share one

@@ -67,7 +67,7 @@ halo 3.2 - local LLM stack for AMD Strix Halo on CachyOS
     models quants <slot> Every quant with size, fit and decode speed
     models spec <slot> M Speculative decoding: auto, mtp, ngram-*, draft:<id>
     models flags <id>    Per-model llama-server flags (context, KV cache type)
-    slots add <name>     Your own slots: embedding, rerank, speech, image
+    slots add <name>     Your own slots: embedding, rerank, speech, image, video
     profile save <name>  Snapshots of your setup; 'profile load' switches
     update --check       Updates available? 'update --rollback' undoes one
 

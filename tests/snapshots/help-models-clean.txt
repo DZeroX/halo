@@ -16,6 +16,8 @@ Notes
   'hf download' never removes anything, so switching quants leaves both sets
   on disk. This is what removes the old one.
   A slot with no resolved file list is skipped, not guessed at.
-  Draft models in use (halo models spec) are kept.
-  Deletion is confined to the models directory.
+  Draft models in use (halo models spec) and the parts of image and video
+  models (encoders, VAEs) are kept.
+  Deletion is confined to the models directory; LoRAs live elsewhere
+  (~/.local/share/halo/loras) and are never touched.
 --- stderr

@@ -203,10 +203,12 @@ def _call(h: Halo, method: str, path: str, body: dict[str, Any] | None = None, t
 
 def busy_path(key: str) -> str:
     """A file a generation keeps fresh while its job runs. sd-server cannot
-    say it is busy, so halo guard reads this before unloading a model."""
-    import tempfile
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    return os.path.join(base, "halo-gen", re.sub(r"[^A-Za-z0-9._-]", "_", key))
+    say it is busy, so halo guard reads this before unloading a model. It
+    lives in halo's data directory, as halo-metrics expects: halo writes
+    nothing outside $HOME."""
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    base = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+    return os.path.join(base, "halo", "busy", re.sub(r"[^A-Za-z0-9._-]", "_", key))
 
 
 def mark_busy(key: str, token: str) -> None:

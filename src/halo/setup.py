@@ -420,7 +420,7 @@ def build_whisper(h: Halo) -> None:
 
 
 def build_sd(h: Halo) -> None:
-    h.out.say("Building stable-diffusion.cpp with the Vulkan backend (for image slots)")
+    h.out.say("Building stable-diffusion.cpp with the Vulkan backend (for image and video slots)")
     build_aux(h, "stable-diffusion.cpp", "HALO_SD_REPO", "https://github.com/leejet/stable-diffusion.cpp", "sd-server",
               ["-DSD_VULKAN=ON"], True)
 

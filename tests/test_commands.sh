@@ -242,13 +242,13 @@ expect "results never overwrite each other" "$(find "$sb/out/same/" -maxdepth 1 
 # SIGTERM (an MCP client cancelling its call) cancels the job on the server.
 reset_calls
 env -i PATH="$stub:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" HALO_GTT_GIB=112 \
-  HALO_THREADS=16 HALO_PORT="$port" XDG_RUNTIME_DIR="$sb/run" bash "$halo" image "slow castle" --seed 1 </dev/null >/dev/null 2>&1 &
+  HALO_THREADS=16 HALO_PORT="$port" bash "$halo" image "slow castle" --seed 1 </dev/null >/dev/null 2>&1 &
 gpid=$!
 for _ in $(seq 50); do grep -q 'jobs/' "$state/requests.log" 2>/dev/null && break; sleep 0.1; done
-check "a running job keeps a busy marker for the guard" bash -c "ls '$sb/run/halo-gen/' | grep -q '^paint\.'"
+check "a running job keeps a busy marker for the guard" bash -c "ls '$sb/data/halo/busy/' | grep -q '^paint\.'"
 pkill -TERM -P "$gpid" 2>/dev/null; kill -TERM "$gpid" 2>/dev/null; wait "$gpid" 2>/dev/null
 check "SIGTERM cancels the job on the server" grep -q 'jobs/job[0-9]*/cancel' "$state/requests.log"
-check "and clears the busy marker" bash -c "! ls '$sb/run/halo-gen/' 2>/dev/null | grep -q ."
+check "and clears the busy marker" bash -c "! ls '$sb/data/halo/busy/' 2>/dev/null | grep -q ."
 snap image-bad-size image "x" --size big
 snap image-no-prompt image
 snap image-video-slot image "x" --slot coder

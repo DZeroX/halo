@@ -29,11 +29,11 @@ class SetupPage(Page):
         setup.add(self.with_hf)
         self.with_whisper = QCheckBox("Also build whisper.cpp for speech-to-text slots (--with-whisper)")
         setup.add(self.with_whisper)
-        self.with_sd = QCheckBox("Also build stable-diffusion.cpp for image slots (--with-sd)")
+        self.with_sd = QCheckBox("Also build stable-diffusion.cpp for image and video slots (--with-sd)")
         setup.add(self.with_sd)
         setup.add(W.hbox(W.button("Run setup", self.run_setup, "run-build"),
                          W.button("Build only the checked extras", self.run_extras, "run-build",
-                                  "Add speech or images to an existing setup without rebuilding llama.cpp")))
+                                  "Add speech, images or video to an existing setup without rebuilding llama.cpp")))
         self.add(setup)
 
         update = W.Card("Update")

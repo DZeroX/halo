@@ -2,8 +2,11 @@ $ halo help plan
 rc=0
 halo plan [--ctx N]
 
-Whether the selected models fit in GPU memory together: weights, plus a KV
-cache estimated from each GGUF header at the context it is served with (hybrid
+Whether the selected models fit in GPU memory: weights, plus a KV cache
+estimated from each GGUF header at the context it is served with (hybrid
 models keep a cache on only some layers), plus a compute buffer allowance.
-Heavy models swap with each other, so the worst case is one heavy, one fast
-and every aux model at once. --ctx tries another context size.
+The router runs one mode at a time, so each is sized on its own: text is one
+heavy model, one fast model and the small aux models (heavy models swap with
+each other); image and video are their largest model, at its measured peak
+where the catalog has one, plus the small aux models. The worst mode is what
+has to fit. --ctx tries another context size.

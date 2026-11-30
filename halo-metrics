@@ -31,11 +31,15 @@ Commands:
           HALO_GUARD_TEMP_C        unload when the GPU stays above this
           HALO_GUARD_SUSTAIN_S     for this many seconds (default 30)
           HALO_GUARD_ON_BATTERY    none | unload-heavy | unload-all
+                                   (heavy: the heavy chat models and any
+                                   image or video model)
           HALO_GUARD_BATTERY_PCT   act on battery at or below this level
           HALO_PROFILE_ON_AC       halo profile to load when AC returns
           HALO_PROFILE_ON_BATTERY  halo profile to load when AC goes away
-        Profiles are loaded with `halo profile load`, then a running router
-        is restarted so they apply.
+        It waits for in-flight requests, and for an image or video job
+        (halo keeps a marker fresh in ~/.local/share/halo/busy/ while one
+        runs). Profiles are loaded with `halo profile load`, then a running
+        router is restarted so they apply.
         It never changes power profiles or anything else system-wide: it
         asks the router to unload, or loads a halo profile and restarts the
         router, and tells you with notify-send.
@@ -244,9 +248,8 @@ def router_host():
 def generating(model, fresh=30):
     """Whether a halo image or video job is running on this router process:
     halo keeps a file fresh while it polls the job (sd-server cannot say)."""
-    import tempfile
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    p = os.path.join(base, "halo-gen", re.sub(r"[^A-Za-z0-9._-]", "_", model))
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    p = os.path.join(base, "halo", "busy", re.sub(r"[^A-Za-z0-9._-]", "_", model))
     for f in glob.glob(glob.escape(p) + ".*"):
         try:
             if time.time() - os.path.getmtime(f) < fresh:
