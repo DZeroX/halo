@@ -238,7 +238,7 @@ check "a wrong extension is refused before any job" bash -c "! grep -q 'img_gen'
 h image "a castle" --seed 4 -o "$sb/out/noext" >/dev/null
 check "a name with no extension gets one" test -f "$sb/out/noext.png"
 h image "same second" --seed 4 -o "$sb/out/same/" >/dev/null; h image "same second" --seed 4 -o "$sb/out/same/" >/dev/null
-expect "results never overwrite each other" "$(ls "$sb/out/same/" | grep -c 'png$')" "2"
+expect "results never overwrite each other" "$(find "$sb/out/same/" -maxdepth 1 -name '*.png' | wc -l | tr -d ' ')" "2"
 # SIGTERM (an MCP client cancelling its call) cancels the job on the server.
 reset_calls
 env -i PATH="$stub:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" HALO_GTT_GIB=112 \
