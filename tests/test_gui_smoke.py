@@ -73,6 +73,15 @@ import threading
 seen_requests = []
 gen_jobs = {}
 gen_loaded = []
+seen_gets = []
+gen_cancelled = set()
+# Switches for the chat-fix checks: hold a chat stream or an img_gen answer
+# until released, and fail /running as a stopped router would.
+chat_gate = threading.Event()
+chat_gate.set()
+submit_gate = threading.Event()
+submit_gate.set()
+fake_ctl = {"fail_running": False}
 
 
 class FakeRouter(http.server.BaseHTTPRequestHandler):
@@ -88,9 +97,19 @@ class FakeRouter(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        seen_gets.append(self.path)
         m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/jobs/(job[0-9]+)", self.path)
         if m:
             kind, body = gen_jobs[m.group(1)]
+            if "slow-poll" in body.get("prompt", ""):
+                import time
+                time.sleep(1.0)
+            if m.group(1) in gen_cancelled:
+                self._json({"id": m.group(1), "status": "cancelled"})
+                return
+            if "forever" in body.get("prompt", "") or "slow-poll" in body.get("prompt", ""):
+                self._json({"id": m.group(1), "status": "running", "progress": {"stage": "sampling"}})
+                return
             png = ("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==")
             if kind == "vid_gen":
                 result = {"output_format": body.get("output_format"), "b64_json": "QVZJ"}
@@ -99,6 +118,10 @@ class FakeRouter(http.server.BaseHTTPRequestHandler):
                           "images": [{"b64_json": png}] * int(body.get("batch_count") or 1)}
             self._json({"id": m.group(1), "status": "completed", "result": result,
                         "progress": {"stage": "done", "elapsed_ms": 1200}})
+        elif self.path.startswith("/running") and fake_ctl["fail_running"]:
+            self.send_response(503)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
         elif self.path.startswith("/running"):
             self._json({"running": [{"model": k, "state": "ready"} for k in gen_loaded]})
         elif self.path.startswith("/api/metrics/stats"):
@@ -110,30 +133,66 @@ class FakeRouter(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         seen_requests.append({"path": self.path, "body": body, "auth": self.headers.get("Authorization")})
         m = re.fullmatch(r"/upstream/([^/]+)/sdcpp/v1/(img_gen|vid_gen)", self.path)
+        c = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/jobs/(job[0-9]+)/cancel", self.path)
+        if c:
+            gen_cancelled.add(c.group(1))
+            self._json({})
+            return
         if m:
+            if "slow-submit" in body.get("prompt", ""):
+                submit_gate.wait(15)    # a cold load: no job id yet
             gen_loaded[:] = [m.group(1)]
             m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/(img_gen|vid_gen)", self.path)
             jid = "job%d" % (len(gen_jobs) + 1)
             gen_jobs[jid] = (m.group(1), body)
-            self._json({"id": jid, "status": "queued"})
+            try:
+                self._json({"id": jid, "status": "queued"})
+            except OSError:
+                pass                    # the GUI gave up waiting (cancelled)
             return
         if self.path.startswith("/v1/images/generations"):
             # A real 2x2 PNG, as many times as asked for.
             png = ("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==")
             self._json({"data": [{"b64_json": png}] * int(body.get("n") or 1)})
             return
+        last = ((body.get("messages") or [{}])[-1].get("content") or "") if isinstance(body, dict) else ""
+        if "TOO-LONG" in last:
+            # llama-server's refusal, as an HTTP error with a JSON reason.
+            err = json.dumps({"error": {"code": 400, "type": "exceed_context_size_error",
+                                        "message": "the request exceeds the available context size"}}).encode()
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(err)))
+            self.end_headers()
+            self.wfile.write(err)
+            return
+        if "HOLD0" in last:
+            chat_gate.wait(15)          # nothing streamed until released
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
+        if "THINK-ONLY" in last:
+            try:
+                self.wfile.write(b"data: " + json.dumps(
+                    {"choices": [{"delta": {"reasoning_content": "Hmm, a long thought."}}]}).encode() + b"\n\n")
+                self.wfile.write(b"data: [DONE]\n\n")
+            except OSError:
+                pass
+            return
         chunks = [{"choices": [{"delta": {"reasoning_content": "Let me think."}}]},
                   {"choices": [{"delta": {"content": "Hello "}}]},
                   {"choices": [{"delta": {"content": "from **%s**." % body.get("model")}}]},
                   {"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 4},
                    "timings": {"predicted_per_second": 42.5, "prompt_per_second": 300}}]
-        for c in chunks:
-            self.wfile.write(b"data: " + json.dumps(c).encode() + b"\n\n")
-            self.wfile.flush()
-        self.wfile.write(b"data: [DONE]\n\n")
+        try:
+            for i, c in enumerate(chunks):
+                if i == 2 and "HOLD2" in last:
+                    chat_gate.wait(15)  # mid-answer until released
+                self.wfile.write(b"data: " + json.dumps(c).encode() + b"\n\n")
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+        except OSError:
+            pass                        # the GUI stopped the stream
 
 
 sock = socket.socket()
@@ -522,6 +581,312 @@ try:
           and tab.status.width() > tab.width() * 0.8,
           (tab.status.geometry(), tab.folder_btn.geometry(), tab.width()))
         tab.status.setText(before)
+
+    # --- chat fixes ---
+    print("Chat fixes")
+    from halo import gen as hgen
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QTextCursor
+    win.show_page("chat")
+    chat.tabs.setCurrentIndex(0)
+    ct = chat.chat
+    cdir = os.path.join(data, "chats")
+    first_slot = ct.slot.itemData(0)
+
+    def chat_idle():
+        return wait_for(lambda: ct.stream is None, 10000)
+
+    def asked_for(word):
+        return wait_for(lambda: any(word in json.dumps(r["body"]) for r in seen_requests), 10000)
+
+    def answer_started():
+        return wait_for(lambda: ct.stream is not None and ct.answer.startswith("Hello"), 10000)
+
+    def row_of(f):
+        return next(i for i in range(ct.chats.count()) if ct.chats.item(i).data(Qt.ItemDataRole.UserRole) == f)
+
+    def current_item_file():
+        it = ct.chats.currentItem()
+        return it.data(Qt.ItemDataRole.UserRole) if it is not None and it.isSelected() else None
+
+    # 3: an HTTP error's own reason, not "server replied: Bad Request".
+    ct.new_chat()
+    ct.input.setPlainText("TOO-LONG please")
+    ct.send()
+    chat_idle()
+    t("chat fix 3: an HTTP 400 shows the server's reason", "context size" in ct.stats.text(), ct.stats.text())
+    # 7: no answer takes the question back and gives its text back.
+    t("chat fix 7: a failed send leaves no user turn behind", ct.messages == [], ct.messages)
+    t("chat fix 7: its text is back in the input", ct.input.toPlainText() == "TOO-LONG please",
+      ct.input.toPlainText())
+    ct.input.setPlainText("TOO-LONG again")
+    ct.send()
+    ct.input.setPlainText("typed meanwhile")
+    chat_idle()
+    t("chat fix 7: what you typed meanwhile is kept", ct.input.toPlainText() == "TOO-LONG again\n\ntyped meanwhile",
+      ct.input.toPlainText())
+    ct.input.setPlainText("chat A")
+    ct.send()
+    chat_idle()
+    file_a = ct.current_file
+    chat_gate.clear()
+    ct.input.setPlainText("HOLD0 stop early")
+    ct.send()
+    asked_for("HOLD0 stop early")
+    ct.stop()
+    chat_idle()
+    chat_gate.set()
+    on_disk = json.load(open(os.path.join(cdir, file_a)))["messages"]
+    t("chat fix 7: stop before the first token keeps no dangling turn",
+      [m["role"] for m in ct.messages] == ["user", "assistant"] and
+      [m["role"] for m in on_disk] == ["user", "assistant"], (ct.messages, on_disk))
+    t("chat fix 7: and the stopped question is back to resend", ct.input.toPlainText() == "HOLD0 stop early",
+      ct.input.toPlainText())
+    ct.input.setPlainText("next one")
+    ct.send()
+    chat_idle()
+    roles = [m["role"] for m in seen_requests[-1]["body"]["messages"] if m["role"] != "system"]
+    t("chat fix 7: the next send alternates user and assistant", roles == ["user", "assistant", "user"], roles)
+
+    # 11: the answer belongs to the slot asked, even if the combo changes.
+    chat_gate.clear()
+    ct.slot.setCurrentIndex(0)
+    ct.input.setPlainText("HOLD2 which model")
+    ct.send()
+    answer_started()
+    ct.slot.setCurrentIndex(1)
+    chat_gate.set()
+    chat_idle()
+    saved_a = json.load(open(os.path.join(cdir, file_a)))
+    t("chat fix 11: a mid-stream model switch does not take the credit",
+      ct.messages[-1].get("model") == first_slot and saved_a["slot"] == first_slot,
+      (ct.messages[-1].get("model"), saved_a["slot"], first_slot))
+    ct.slot.setCurrentIndex(0)
+
+    # 6: atomic, private, unique names.
+    ct.new_chat()
+    ct.input.setPlainText("chat B")
+    ct.send()
+    chat_idle()
+    file_b = ct.current_file
+    names = []
+    for word in ("same second one", "same second two"):
+        ct.new_chat()
+        ct.messages = [{"role": "user", "content": word}]
+        ct.save()
+        names.append(ct.current_file)
+    t("chat fix 6: two chats in one second get two files", len(set(names)) == 2 and all(
+        json.load(open(os.path.join(cdir, n)))["messages"][0]["content"] == w
+        for n, w in zip(names, ("same second one", "same second two"))), names)
+    t("chat fix 6: files are private and no temp file is left",
+      all(oct(os.stat(os.path.join(cdir, n)).st_mode)[-3:] == "600" for n in names + [file_a, file_b])
+      and not [f for f in os.listdir(cdir) if f.endswith(".tmp")], os.listdir(cdir))
+    real_fsync = os.fsync
+
+    def no_space(_fd):
+        raise OSError(28, "No space left on device")
+    os.fsync = no_space
+    ct.messages.append({"role": "assistant", "content": "lost on a full disk"})
+    ct.save()
+    os.fsync = real_fsync
+    t("chat fix 6: a failed save keeps the old file whole",
+      json.load(open(os.path.join(cdir, names[1])))["messages"] == [{"role": "user", "content": "same second two"}]
+      and not [f for f in os.listdir(cdir) if f.endswith(".tmp")] and "could not save" in ct.stats.text(),
+      ct.stats.text())
+
+    # 12: a save updates its own line; no re-reading every chat.
+    reloads = []
+    real_load_list = ct.load_list
+    ct.load_list = lambda: reloads.append(1) or real_load_list()
+    ct.new_chat()
+    ct.input.setPlainText("fresh title here")
+    ct.send()
+    chat_idle()
+    ct.load_list = real_load_list
+    t("chat fix 12: saving does not reload the whole list", not reloads and
+      ct.chats.item(0).text() == "fresh title here" and current_item_file() == ct.current_file,
+      (reloads, ct.chats.item(0).text()))
+    exported = []
+    real_save_text = W.save_text
+    W.save_text = lambda parent, text, suggested: exported.append((text, suggested))
+    ct.export()
+    W.save_text = real_save_text
+    t("chat fix 12: export suggests a name from the title and keeps the thinking",
+      exported and exported[0][1] == "fresh-title-here.md" and "<details><summary>Thinking</summary>" in exported[0][0]
+      and "Let me think." in exported[0][0] and "## You\n\nfresh title here" in exported[0][0], exported)
+
+    # 4: the highlight always names the chat on screen.
+    ct.open_chat(row_of(file_a))
+    ct.new_chat()
+    t("chat fix 4: New highlights nothing", ct.chats.currentRow() == -1 and current_item_file() is None,
+      ct.chats.currentRow())
+    ct.chats.setCurrentRow(row_of(file_a))
+    t("chat fix 4: the chat just left opens again with one click", ct.current_file == file_a, ct.current_file)
+    chat_gate.clear()
+    ct.input.setPlainText("HOLD2 switching away")
+    ct.send()
+    answer_started()
+    ct.chats.setCurrentRow(row_of(file_b))
+    chat_gate.set()
+    wait_for(lambda: ct.current_file == file_b, 5000)
+    t("chat fix 4: switching chats mid-stream highlights the chat shown",
+      ct.current_file == file_b and current_item_file() == file_b, (ct.current_file, current_item_file()))
+    t("chat fix 4: and the partial answer went to the first chat",
+      json.load(open(os.path.join(cdir, file_a)))["messages"][-1]["content"].startswith("Hello"))
+
+    # 5: deleting the chat that streams does not bring it back.
+    chat_gate.clear()
+    ct.input.setPlainText("HOLD2 delete me")
+    ct.send()
+    answer_started()
+    ct.delete_chat()
+    chat_gate.set()
+    QTest.qWait(400)
+    t("chat fix 5: a streaming chat stays deleted", not os.path.exists(os.path.join(cdir, file_b))
+      and ct.current_file is None and ct.messages == [] and ct.stream is None
+      and all(ct.chats.item(i).data(Qt.ItemDataRole.UserRole) != file_b for i in range(ct.chats.count())),
+      (os.listdir(cdir), ct.current_file))
+
+    # 8: streaming keeps your scroll position and selection.
+    ct.new_chat()
+    ct.messages = [m for i in range(40) for m in (
+        {"role": "user", "content": "question %d " % i + "word " * 60},
+        {"role": "assistant", "content": "answer %d " % i + "text " * 60, "model": first_slot})]
+    ct.show_messages()
+    chat_gate.clear()
+    ct.input.setPlainText("HOLD2 scrolling")
+    ct.send()
+    answer_started()
+    QTest.qWait(200)
+    bar = ct.view.verticalScrollBar()
+    t("chat fix 8: a new question scrolls to the bottom", bar.maximum() > 0 and bar.value() == bar.maximum(),
+      (bar.value(), bar.maximum()))
+    ct.on_delta("more text ", "")
+    QTest.qWait(200)
+    t("chat fix 8: at the bottom it follows the answer", bar.value() == bar.maximum(), (bar.value(), bar.maximum()))
+    bar.setValue(0)
+    cur = ct.view.textCursor()
+    cur.setPosition(0)
+    cur.setPosition(5, QTextCursor.MoveMode.KeepAnchor)
+    ct.view.setTextCursor(cur)
+    doc_before = ct.view.document()
+    for _ in range(3):
+        ct.on_delta("and more ", "")
+        QTest.qWait(150)
+    t("chat fix 8: scrolled up, it stays put", bar.value() == 0, bar.value())
+    t("chat fix 8: a selection survives the live updates", ct.view.textCursor().hasSelection()
+      and ct.view.document() is doc_before, ct.view.textCursor().selectedText())
+    t("chat fix 8: only the tail changes", "and more and more and more" in ct.view.toPlainText()
+      and ct.view.toPlainText().startswith("You"), ct.view.toPlainText()[:40])
+    chat_gate.set()
+    chat_idle()
+
+    # 9: Compare shows thinking, uses Max tokens, can stop, renders throttled.
+    cmp = chat.compare
+    chat.tabs.setCurrentIndex(1)
+    for n, cb in cmp.checks.items():
+        cb.setChecked(n in ("coder", "fast"))
+    cmp.prompt.setPlainText("THINK-ONLY compare")
+    cmp.run()
+    wait_for(lambda: cmp.stream is None and cmp.go.isEnabled(), 10000)
+    pane = cmp.panes["coder"]
+    t("chat fix 9: compare shows the thinking", "long thought" in pane["view"].toPlainText()
+      and "no answer" in pane["stat"].text(), (pane["view"].toPlainText(), pane["stat"].text()))
+    t("chat fix 9: compare asks for the Sampling max tokens",
+      seen_requests[-1]["body"]["max_tokens"] == ct.sampling.max_tokens.value(), seen_requests[-1]["body"])
+    cmp.prompt.setPlainText("TOO-LONG compare")
+    cmp.run()
+    wait_for(lambda: cmp.stream is None and cmp.go.isEnabled(), 10000)
+    t("chat fix 3: compare shows the server's reason too", "context size" in cmp.panes["coder"]["stat"].text(),
+      cmp.panes["coder"]["stat"].text())
+    chat_gate.clear()
+    cmp.prompt.setPlainText("HOLD2 compare")
+    cmp.run()
+    wait_for(lambda: cmp.stream is not None and cmp.panes["coder"]["text"], 10000)
+    renders = []
+    real_render = cmp._render
+    cmp._render = lambda p: renders.append(1) or real_render(p)
+    for _ in range(60):
+        cmp.stream.delta.emit("x", "")
+    QTest.qWait(250)
+    cmp._render = real_render
+    t("chat fix 9: compare renders at most every 80 ms, not per token", 1 <= len(renders) <= 3, len(renders))
+    t("chat fix 9: compare has a Stop", cmp.stop_btn.isEnabled())
+    cmp.stop()
+    wait_for(lambda: cmp.stream is None, 5000)
+    chat_gate.set()
+    t("chat fix 9: Stop ends the run and skips the rest", cmp.stream is None and cmp.go.isEnabled()
+      and not cmp.queue and cmp.panes["fast"]["stat"].text() == "skipped" and not cmp.stop_btn.isEnabled(),
+      cmp.panes["fast"]["stat"].text())
+
+    # 1, 2, 10: the Images tab always reaches an end.
+    im = chat.images
+    chat.tabs.setCurrentWidget(im)
+    chat.refresh()
+
+    def busy_file():
+        return hgen.busy_path(im.job_key) + "." + im.job_token
+
+    def gen_idle(ms=15000):
+        return wait_for(lambda: im.job is None, ms)
+
+    submit_gate.clear()
+    im.prompt.setPlainText("slow-submit fox")
+    im.generate()
+    asked_for("slow-submit fox")
+    t("chat fix 1: waiting for the model to take the job", im.job == "pending")
+    im.cancel()
+    t("chat fix 1: cancel before the job id ends at once", gen_idle(3000) and im.status.text() == "cancelled"
+      and im.go.isEnabled() and not im.stop_btn.isEnabled() and not os.path.exists(busy_file()),
+      im.status.text())
+    submit_gate.set()
+
+    marks = []
+    real_mark = hgen.mark_busy
+    im.prompt.setPlainText("forever fox")
+    im.generate()
+    wait_for(lambda: im.job not in (None, "pending") and "sampling" in im.status.text(), 10000)
+    fake_ctl["fail_running"] = True
+    wait_for(lambda: not im.polling, 3000)    # a poll already past /running may still succeed
+    hgen.mark_busy = lambda *a: marks.append(a)
+    ok = gen_idle(15000)
+    fake_ctl["fail_running"] = False
+    hgen.mark_busy = real_mark
+    t("chat fix 2: a router that stops answering ends the job", ok and "lost the job" in im.status.text(),
+      im.status.text())
+    t("chat fix 2: failed polls do not keep the busy marker fresh", not marks and not os.path.exists(busy_file()),
+      marks)
+
+    im.prompt.setPlainText("forever fox two")
+    im.generate()
+    wait_for(lambda: im.job not in (None, "pending") and "sampling" in im.status.text(), 10000)
+    fake_ctl["fail_running"] = True
+    im.cancel()
+    ok = gen_idle(5000)
+    fake_ctl["fail_running"] = False
+    t("chat fix 2: cancel when the router does not answer still ends", ok and im.status.text().startswith("cancelled"),
+      im.status.text())
+
+    im.prompt.setPlainText("forever fox three")
+    im.generate()
+    wait_for(lambda: im.job not in (None, "pending") and "sampling" in im.status.text(), 10000)
+    im.cancel()
+    t("chat fix 1: cancelling a running job ends as the server reports",
+      gen_idle(8000) and im.status.text().startswith("cancelled"), im.status.text())
+
+    im.timer.setInterval(100)
+    im.prompt.setPlainText("slow-poll fox")
+    gets_before = len(seen_gets)
+    im.generate()
+    wait_for(lambda: im.job not in (None, "pending"), 10000)
+    QTest.qWait(2500)
+    jid = im.job
+    polls = [g for g in seen_gets[gets_before:] if g.endswith("/jobs/%s" % jid)]
+    t("chat fix 10: one poll at a time", 1 <= len(polls) <= 4, len(polls))
+    im.cancel()
+    gen_idle(8000)
+    im.timer.setInterval(1000)
+    t("chat fix 10: and it still ends", im.job is None, im.status.text())
 
     # Setup: the extras build only what is ticked, without rebuilding llama.cpp.
     setup = win.pages["setup"]
