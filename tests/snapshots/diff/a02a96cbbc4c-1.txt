@@ -1,8 +1,8 @@
 $ halo plan
 rc=0
-  MODEL                  GROUP  CONTEXT   WEIGHTS   KV        TOTAL     
+  MODEL                        GROUP  CONTEXT   WEIGHTS   KV        TOTAL     
   qwen3.6-35b-opus-abliterated fast   128K      0B        ?         1.5G      not downloaded
-  inkling2-mini-unbound  heavy  128K      481M      ?         2.0G      not downloaded
+  inkling2-mini-unbound        heavy  128K      481M      ?         2.0G      not downloaded
 
   [ ok ] worst case 3.5G of 112 GiB GTT; 108.5G to spare
   One mode runs at a time: text (one heavy, one fast and the aux models), image or video.

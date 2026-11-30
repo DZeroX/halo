@@ -476,6 +476,22 @@ check "modes config validates" validate
 out=$(run plan --json)
 expect "plan has a text and an image mode" "$(jq -r '.modes | keys | join(",")' <<<"$out")" "image,text"
 expect "the worst case is the larger mode" "$(jq -r '(.worst_case == ([.modes[]] | max))' <<<"$out")" "true"
+out=$(run plan)
+expect "an image row has no context or KV cache" "$(awk '$1 == "paint" {print $3, $5}' <<<"$out")" "- -"
+check "a chat row keeps its context" bash -c "awk '\$2 == \"fast\" || \$2 == \"heavy\" {print \$3}' <<<'$out' | grep -q 'K$'"
+# Every row's GROUP starts under the header's, even past a 22-character name
+# (a model shared by two slots is listed under its id).
+was=$(run models list --json | jq -r '.slots[] | select(.slot == "fast" or .slot == "coder") | "--set \(.slot)=\(.selected)"')
+run models select --set fast=qwen3.6-35b-opus-abliterated --set coder=qwen3.6-35b-opus-abliterated >/dev/null
+out=$(run plan)
+# shellcheck disable=SC2086  # $was is a list of --set arguments
+run models select $was >/dev/null
+expect "model names longer than the column stay aligned" "$(python3 -c '
+import sys
+rows = sys.stdin.read().split("\n\n")[0].splitlines()
+col = rows[0].index("GROUP")
+names = [r.split()[0] for r in rows[1:]]
+print(max(map(len, names)) > 22, all(r[col - 1] == " " and r[col] != " " for r in rows[1:]))' <<<"$out")" "True True"
 
 echo "Image models in parts (diffusion model, text encoder, VAE)"
 stage "$SHARED" coder/q.gguf paint/minimax_h3_image_pruned-Q8_0.gguf paint/qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf \

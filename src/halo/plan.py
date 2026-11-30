@@ -284,11 +284,16 @@ def cmd_plan(h: Halo, args: list[str]) -> None:
     if h.json:
         o.line(jsonfmt.pretty(doc))
         return
-    fmt = "  %-22s %-6s %-9s %-9s %-9s %-9s %s"
+    # The name column fits the longest model name, so long ids stay aligned.
+    width = max([22] + [len(k["key"]) for k in doc["keys"]])
+    fmt = "  %-" + str(width) + "s %-6s %-9s %-9s %-9s %-9s %s"
     o.line(fmt % ("MODEL", "GROUP", "CONTEXT", "WEIGHTS", "KV", "TOTAL", ""))
     for k in doc["keys"]:
-        kv = "-" if k["mode"] != "text" else "?" if k["kv"] is None else S.human_gib(int(k["kv"]))
-        o.line(fmt % (k["key"], k["group"] if k["mode"] == "text" else k["mode"], "%dK" % (k["ctx"] // 1024), S.human_gib(k["weights"]), kv,
+        text = k["mode"] == "text"
+        # Image and video models have no context window or KV cache.
+        kv = "-" if not text else "?" if k["kv"] is None else S.human_gib(int(k["kv"]))
+        ctx = "%dK" % (k["ctx"] // 1024) if text else "-"
+        o.line(fmt % (k["key"], k["group"] if text else k["mode"], ctx, S.human_gib(k["weights"]), kv,
                       S.human_gib(int(k["total"])), "" if k["downloaded"] else "not downloaded"))
     o.blank()
     if len(doc["modes"]) > 1:
