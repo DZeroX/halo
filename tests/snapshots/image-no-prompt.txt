@@ -3,4 +3,4 @@ rc=2
 --- stdout
 
 --- stderr
-error: usage: halo image <prompt> [--slot S] [--size WxH] [--steps N] [--cfg X] [--seed N] [--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE] [-o PATH]
+error: usage: halo image <prompt> [--slot S] [--size WxH] [--steps N] [--cfg X] [--seed N] [--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE] [--lora NAME[:W]] [-o PATH]

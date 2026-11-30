@@ -226,6 +226,10 @@ def gen_args(a, kind):
         v = str_arg(a, key)
         if v:
             args += [flag, v]
+    for r in a.get("lora") or []:
+        if not isinstance(r, str) or not re.fullmatch(r"[A-Za-z0-9._/ -]{1,200}(:[0-9.]{1,6})?", r) or ".." in r:
+            raise ToolError("lora must be a list of NAME or NAME:WEIGHT")
+        args += ["--lora", r]
     if kind == "image":
         n = int_arg(a, "n", 1, 8)
         if n:
@@ -277,6 +281,8 @@ GEN_COMMON = {
     "seed": {"type": "integer", "minimum": 0, "description": "repeat a result with the same seed"},
     "negative": {"type": "string", "description": "what to avoid"},
     "out": {"type": "string", "description": "file or directory to save to (default ~/Pictures/halo or ~/Videos/halo)"},
+    "lora": {"type": "array", "items": {"type": "string"},
+             "description": "LoRAs from the slot's LoRA folder, as NAME or NAME:WEIGHT"},
 }
 GEN_OUT = {"type": "object", "properties": {"files": {"type": "array", "items": {"type": "string"}},
                                             "seed": {"type": "integer"}, "model": {"type": "string"}},

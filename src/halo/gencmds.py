@@ -11,16 +11,16 @@ from . import slots as S
 from .context import Halo
 
 IMAGE_USAGE = ("usage: halo image <prompt> [--slot S] [--size WxH] [--steps N] [--cfg X] [--seed N] "
-               "[--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE] [-o PATH]")
+               "[--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE] [--lora NAME[:W]] [-o PATH]")
 VIDEO_USAGE = ("usage: halo video <prompt> [--slot S] [--size WxH] [--seconds S|--frames N] [--fps N] "
                "[--steps N] [--cfg X] [--seed N] [--negative TEXT] [--image FIRST] [--end-image LAST] "
-               "[--no-audio] [-o PATH]")
+               "[--no-audio] [--lora NAME[:W]] [-o PATH]")
 
 VALUE_OPTS = {
     "image": {"--slot", "--size", "--steps", "--cfg", "--seed", "--negative", "-n", "--image", "--strength",
-              "--ref", "-o", "--out"},
+              "--ref", "--lora", "-o", "--out"},
     "video": {"--slot", "--size", "--seconds", "--frames", "--fps", "--steps", "--cfg", "--seed", "--negative",
-              "--image", "--end-image", "-o", "--out"},
+              "--image", "--end-image", "--lora", "-o", "--out"},
 }
 NUMBER = {"--steps": r"[1-9][0-9]{0,2}", "--seed": r"-1|[0-9]{1,10}", "-n": r"[1-8]", "--frames": r"[1-9][0-9]{0,3}",
           "--fps": r"[1-9][0-9]?", "--cfg": r"[0-9]+(\.[0-9]+)?", "--strength": r"0(\.[0-9]+)?|1(\.0+)?",
@@ -32,7 +32,7 @@ def parse(h: Halo, kind: str, args: list[str]) -> tuple[dict[str, Any], str, str
     from .gen import GenError, parse_size
     o = h.out
     usage = IMAGE_USAGE if kind == "image" else VIDEO_USAGE
-    opts: dict[str, Any] = {"ref": []}
+    opts: dict[str, Any] = {"ref": [], "lora": []}
     slot, out = "", ""
     words: list[str] = []
     i = 0
@@ -56,6 +56,8 @@ def parse(h: Halo, kind: str, args: list[str]) -> tuple[dict[str, Any], str, str
                     raise o.usage(str(e)) from None
             elif a == "--ref":
                 opts["ref"].append(v)
+            elif a == "--lora":
+                opts["lora"].append(v)
             else:
                 key = {"-n": "n", "--negative": "negative", "--end-image": "end_image"}.get(a, a[2:])
                 opts[key] = v

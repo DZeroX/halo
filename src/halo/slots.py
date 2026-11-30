@@ -557,6 +557,12 @@ def apikey_first(h: Halo) -> str:
     return ""
 
 
+def lora_dir(h: Halo, slot: str) -> str:
+    """Where an image or video slot's LoRAs go. Outside models/, so
+    'models clean' never takes them for leftovers."""
+    return os.path.join(h.data_dir, "loras", slot)
+
+
 def slot_server(h: Halo, slot: str) -> str:
     k = slot_kind(h, slot)
     return {"stt": "whisper-server", "image": "sd-server", "video": "sd-server"}.get(k, "")

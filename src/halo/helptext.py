@@ -835,7 +835,8 @@ and restart first.
 """,
     'image': """\
 {B}halo image <prompt> [--slot S] [--size WxH] [--steps N] [--cfg X] [--seed N]{R}
-{B}           [--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE] [-o PATH]{R}
+{B}           [--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE]{R}
+{B}           [--lora NAME[:WEIGHT]] [-o PATH]{R}
 
 Makes pictures with your image slot's model and saves each as a PNG with a
 JSON file beside it recording the prompt, seed, model and settings. Files go
@@ -849,6 +850,11 @@ slot later switches back. --image starts from a picture (img2img; --strength
 0-1 says how far to move from it), --ref gives reference pictures to models
 that edit (repeatable). -n makes up to 8 at once. --json prints the files.
 
+--lora applies a LoRA from ~/.local/share/halo/loras/<slot>/ (repeatable;
+the extension may be left out, WEIGHT defaults to 1). LoRAs add styles,
+characters or content the model was not trained on; use ones made for the
+slot's model.
+
 {B}Examples{R}
   halo image "a lighthouse in a storm, oil painting"
   halo image "a red fox in snow" --size 1344x768 -n 4 -o ~/fox/
@@ -858,13 +864,14 @@ that edit (repeatable). -n makes up to 8 at once. --json prints the files.
     'video': """\
 {B}halo video <prompt> [--slot S] [--size WxH] [--seconds S|--frames N] [--fps N]{R}
 {B}           [--steps N] [--cfg X] [--seed N] [--negative TEXT] [--image FIRST]{R}
-{B}           [--end-image LAST] [--no-audio] [-o PATH]{R}
+{B}           [--end-image LAST] [--no-audio] [--lora NAME[:WEIGHT]] [-o PATH]{R}
 
 Makes a clip with your video slot's model, with a soundtrack when the model
 makes one (describe the sound in the prompt). Clips with sound are AVI;
 --no-audio writes a silent WebM. Files go to ~/Videos/halo with a JSON file
 beside each, unless -o names a file or a directory. --image animates a
-picture (the first frame); --end-image sets the last one. Length and size
+picture (the first frame); --end-image sets the last one. --lora works as
+for images, from the video slot's LoRA folder. Length and size
 default to the model's settings from the catalog; a few seconds of video
 take minutes, and progress shows while it works.
 

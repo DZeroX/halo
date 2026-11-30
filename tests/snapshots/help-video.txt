@@ -3,13 +3,14 @@ rc=0
 --- stdout
 halo video <prompt> [--slot S] [--size WxH] [--seconds S|--frames N] [--fps N]
            [--steps N] [--cfg X] [--seed N] [--negative TEXT] [--image FIRST]
-           [--end-image LAST] [--no-audio] [-o PATH]
+           [--end-image LAST] [--no-audio] [--lora NAME[:WEIGHT]] [-o PATH]
 
 Makes a clip with your video slot's model, with a soundtrack when the model
 makes one (describe the sound in the prompt). Clips with sound are AVI;
 --no-audio writes a silent WebM. Files go to ~/Videos/halo with a JSON file
 beside each, unless -o names a file or a directory. --image animates a
-picture (the first frame); --end-image sets the last one. Length and size
+picture (the first frame); --end-image sets the last one. --lora works as
+for images, from the video slot's LoRA folder. Length and size
 default to the model's settings from the catalog; a few seconds of video
 take minutes, and progress shows while it works.
 

@@ -76,11 +76,43 @@ def b64_file(path: str) -> str:
         raise GenError("cannot read %s: %s" % (path, e.strerror)) from None
 
 
+LORA_EXT = (".safetensors", ".gguf", ".sft", ".ckpt", ".pt")
+
+
+def loras(h: Halo, slot: str) -> list[str]:
+    """The LoRA files in a slot's LoRA directory, as sd-server names them."""
+    d = S.lora_dir(h, slot)
+    found = []
+    for root, _dirs, files in os.walk(d):
+        for f in files:
+            if f.lower().endswith(LORA_EXT):
+                found.append(os.path.relpath(os.path.join(root, f), d))
+    return sorted(found)
+
+
+def lora_spec(h: Halo, slot: str, spec: str) -> dict[str, Any]:
+    """NAME[:WEIGHT] -> sd-server's {path, multiplier}. NAME may leave out
+    the extension."""
+    name, _, w = spec.partition(":") if not os.path.isabs(spec) else (spec, "", "")
+    try:
+        weight = float(w) if w else 1.0
+    except ValueError:
+        raise GenError("a LoRA is NAME or NAME:WEIGHT, got '%s'" % spec) from None
+    have = loras(h, slot)
+    pick = next((f for f in have if f == name), None) or next(
+        (f for f in have if os.path.splitext(f)[0] == name), None)
+    if pick is None:
+        where = S.lora_dir(h, slot)
+        raise GenError("no LoRA '%s' in %s%s" % (name, where, " (it has: %s)" % ", ".join(have) if have else
+                                                 "; put LoRA files there"))
+    return {"path": pick, "multiplier": weight}
+
+
 def build_body(h: Halo, slot: str, opts: dict[str, Any]) -> dict[str, Any]:
     """The sd-server job body for a request. opts keys: prompt, negative,
     width, height, steps, cfg, seed, n, frames, seconds, fps, audio, image
     (init/first frame path), end_image (last frame path), ref (list of
-    reference image paths), strength."""
+    reference image paths), strength, lora (list of NAME[:WEIGHT])."""
     kind = S.slot_kind(h, slot)
     d = defaults(h, slot)
     prompt = (opts.get("prompt") or "").strip()
@@ -113,6 +145,8 @@ def build_body(h: Halo, slot: str, opts: dict[str, Any]) -> dict[str, Any]:
             body["strength"] = float(opts.get("strength") or 0.75)
     if opts.get("ref"):
         body["ref_images"] = [b64_file(p) for p in opts["ref"]]
+    if opts.get("lora"):
+        body["lora"] = [lora_spec(h, slot, x) for x in opts["lora"]]
     if kind == "video":
         fps = int(opts.get("fps") or d.get("fps") or 24)
         if opts.get("seconds"):
@@ -291,7 +325,7 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             "negative": body.get("negative_prompt"), "seed": body["seed"], "width": body["width"],
             "height": body["height"], "steps": (body.get("sample_params") or {}).get("sample_steps"),
             "cfg": ((body.get("sample_params") or {}).get("guidance") or {}).get("txt_cfg"),
-            "frames": body.get("video_frames"), "fps": body.get("fps"),
+            "frames": body.get("video_frames"), "fps": body.get("fps"), "lora": body.get("lora"),
             "seconds": round((job.get("progress") or {}).get("elapsed_ms", 0) / 1000, 1),
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     paths = []

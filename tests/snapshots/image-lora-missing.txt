@@ -1,0 +1,8 @@
+$ halo image a cat --seed 2 --lora nope
+rc=1
+--- stdout
+
+--- stderr
+error: no LoRA 'nope' in SB/data/halo/loras/paint (it has: ink.safetensors, styles/ink.safetensors)
+--- router
+GET /running

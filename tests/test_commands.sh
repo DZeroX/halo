@@ -221,6 +221,9 @@ SNAP_FILTER="sed -E s/\"seed\":.[0-9]+/\"seed\":N/g" snap image-json --json imag
 check "image -o names the file" test -f "$sb/out/cat.png"
 check "image -o names the sidecar" test -f "$sb/out/cat.json"
 snap image-fail image "this will fail" --seed 1 -o "$sb/out/f.png"
+mkdir -p "$sb/data/halo/loras/paint/styles" && : >"$sb/data/halo/loras/paint/styles/ink.safetensors" && : >"$sb/data/halo/loras/paint/ink.safetensors"
+snap image-lora image "a cat" --seed 2 --lora ink:0.8 --lora styles/ink.safetensors -o "$sb/out/l.png"
+snap image-lora-missing image "a cat" --seed 2 --lora nope
 snap image-bad-size image "x" --size big
 snap image-no-prompt image
 snap image-video-slot image "x" --slot coder

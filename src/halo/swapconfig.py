@@ -176,6 +176,7 @@ def render(h: Halo) -> str:
             w("      %s\n" % m_model)
             w("      --listen-ip 127.0.0.1\n")
             w("      --listen-port ${PORT}\n")
+            w("      --lora-model-dir '%s'\n" % S.sq(S.lora_dir(h, slot)))
             w("      --threads %s%s%s\n" % (o_thr or threads, m_flags, e_extra))
             w('    proxy: "http://127.0.0.1:${PORT}"\n')
             w('    checkEndpoint: "/v1/models"\n')

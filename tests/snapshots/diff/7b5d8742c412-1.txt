@@ -1,7 +1,8 @@
 $ halo help image
 rc=0
 halo image <prompt> [--slot S] [--size WxH] [--steps N] [--cfg X] [--seed N]
-           [--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE] [-o PATH]
+           [--negative TEXT] [-n N] [--image FILE [--strength X]] [--ref FILE]
+           [--lora NAME[:WEIGHT]] [-o PATH]
 
 Makes pictures with your image slot's model and saves each as a PNG with a
 JSON file beside it recording the prompt, seed, model and settings. Files go
@@ -14,6 +15,11 @@ picture unloads your chat models and loads the image model; asking a chat
 slot later switches back. --image starts from a picture (img2img; --strength
 0-1 says how far to move from it), --ref gives reference pictures to models
 that edit (repeatable). -n makes up to 8 at once. --json prints the files.
+
+--lora applies a LoRA from ~/.local/share/halo/loras/<slot>/ (repeatable;
+the extension may be left out, WEIGHT defaults to 1). LoRAs add styles,
+characters or content the model was not trained on; use ones made for the
+slot's model.
 
 Examples
   halo image "a lighthouse in a storm, oil painting"
