@@ -4,9 +4,10 @@ rc=0
   "terms": [
     "Devstral-Small-2",
     "Inkling-2-Mini-Unbound",
+    "LTX-2.5",
     "Laguna-S",
+    "MiniMax-H3-Image",
     "Nemotron-3.5-Lightning",
-    "Qwen-Image-2.1-Turbo",
     "Qwen3-Coder-Next",
     "Qwen3.5-122B",
     "Qwen3.5-122B-A10B-Heretic-MTP",
@@ -24,6 +25,7 @@ rc=0
     "gemma-4-26B",
     "gemma-4-31B",
     "granite-4.0",
+    "hyperflow-h3-flash",
     "nomic-embed",
     "qwen3-embedding"
   ],

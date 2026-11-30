@@ -175,11 +175,11 @@ out=$(TEST_PATH="$sb/failbin:$PATH" run models pull coder --json); rc=$?
 expect "a failed download fails the pull" "$rc" "1"
 check "and says so" jqe 'select(.ev == "error") | .msg | test("did not complete")' "$out"
 
-echo "Pull downloads each part of an image model from its own repo"
+echo "Pull downloads each part of a video model from its own repo"
 stage "$SHARED"
-run slots add paint --kind image >/dev/null
-run models select paint qwen-image-2.1-turbo >/dev/null
-run models refresh paint >/dev/null
+run slots add film --kind video >/dev/null
+run models select film hyperflow-h3-flash >/dev/null
+run models refresh film >/dev/null
 mkdir -p "$sb/partbin"
 cat >"$sb/partbin/hf" <<'STUB'
 #!/usr/bin/env bash
@@ -193,14 +193,15 @@ echo "$repo ${files[*]}" >>"$(dirname "$0")/calls"
 for f in "${files[@]}"; do mkdir -p "$dir/$(dirname "$f")"; : >"$dir/$f"; done
 STUB
 chmod +x "$sb/partbin/hf"
-TEST_PATH="$sb/partbin:$PATH" run models pull paint >/dev/null; rc=$?
+TEST_PATH="$sb/partbin:$PATH" run models pull film >/dev/null; rc=$?
 expect "parts pull succeeds" "$rc" "0"
-expect "one download per repo" "$(sort "$sb/partbin/calls" | tr '\n' ';')" \
-  "Comfy-Org/Qwen-Image-2.1 vae/qwen_image_2.1_vae_bf16.safetensors;Qwen/Qwen3-VL-8B-Instruct-GGUF Qwen3VL-8B-Instruct-Q8_0.gguf;unsloth/Qwen-Image-2.1-Turbo-GGUF qwen-image-2.1-turbo-Q8_0.gguf;"
-check "the VAE landed in the slot directory" test -f "$sb/data/halo/models/paint/vae/qwen_image_2.1_vae_bf16.safetensors"
-rm "$sb/data/halo/models/paint/Qwen3VL-8B-Instruct-Q8_0.gguf"
-TEST_PATH="$sb/partbin:$PATH" run models pull paint >/dev/null
-check "a missing part is fetched on the next pull" test -f "$sb/data/halo/models/paint/Qwen3VL-8B-Instruct-Q8_0.gguf"
+expect "one download per repo, both VAEs from the same one" "$(sort "$sb/partbin/calls" | tr '\n' ';')" \
+  "Comfy-Org/MiniMax-H3 vae/minimax_h3_video_vae_fp16.safetensors vae/minimax_h3_audio_vae_fp32.safetensors;eraiko/Qwen3-VL-32B-Ultra-Heretic-Minimax-H3-GGUF qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf;VideoRebirthAI/hyperflow-h3-flash fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q8_0.gguf;"
+check "the audio VAE landed in the slot directory" test -f "$sb/data/halo/models/film/vae/minimax_h3_audio_vae_fp32.safetensors"
+expect "and the slot is ready" "$(run models list --json | jq -r '.slots[] | select(.slot == "film") | .status')" "downloaded"
+rm "$sb/data/halo/models/film/qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf"
+TEST_PATH="$sb/partbin:$PATH" run models pull film >/dev/null
+check "a missing part is fetched on the next pull" test -f "$sb/data/halo/models/film/qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf"
 
 echo "Errors are events too"
 out=$(run models rm nope --json); rc=$?

@@ -5,7 +5,7 @@ rc=0
   kept Pi's default model (other/m)
   [ ok ] added halo's MCP server (generate_image, generate_video, ask_slot) to ~/.pi/agent/mcp.json
 --- files
-cfg/halo/models.json 6e7187b10cbb7997
+cfg/halo/models.json aefb2bc2cb170ff5
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
 cfg/halo/slots.conf 95e39509905bcef2

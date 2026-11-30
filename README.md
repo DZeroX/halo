@@ -470,9 +470,11 @@ head; run it alone) · `qwen3.8-flash-next-abliterated-unsloth` (huihui-ai,
 **For slots you add** — embeddings: `nomic-embed-1.5` (768 dimensions, tiny),
 `qwen3-embedding-0.6b` (multilingual, 32K) · rerank: `bge-reranker-v2-m3` ·
 speech to text: `whisper-large-v3-turbo`, `whisper-base-en` (small, for
-testing) · images: `qwen-image-2.1-turbo` (Qwen-Image-2.1 Turbo, 8 steps,
-1024×1024 in ~43 s; 16 GB in three parts), `sdxl-turbo`, `sd-turbo` (512×512 in
-a few seconds) · speculative decoding drafts:
+testing) · images: `minimax-h3-image` (MiniMax-H3-Image, 1024×1024 in ~21 s,
+abliterated encoder; 44 GB in three parts), `sd-turbo` (512×512 in a few
+seconds, for testing) · video: `hyperflow-h3-flash` (MiniMax-H3 distilled to 4
+steps, 5 s with sound in ~6 min, abliterated encoder; 41 GB in four parts),
+`ltx-2.5-distilled` (~3.4 min per 5 s clip; 51 GB) · speculative decoding drafts:
 `qwen3-0.6b-draft` (for Qwen3-tokenizer models)
 
 Options marked "NEEDS FORK" will not load on the stock Vulkan build, and
@@ -737,8 +739,8 @@ served.
 
 ```bash
 halo setup --sd-only                  # stable-diffusion.cpp's server, with Vulkan
-halo slots add image --kind image     && halo models select image IMAGE_DEFAULT
-halo slots add video --kind video     && halo models select video VIDEO_DEFAULT
+halo slots add image --kind image     && halo models select image minimax-h3-image
+halo slots add video --kind video     && halo models select video hyperflow-h3-flash
 halo models pull image video && halo restart
 
 halo image "a lighthouse in a storm, oil painting"          # ~/Pictures/halo/*.png
@@ -770,7 +772,43 @@ also have sd-server's job API at
 app's Chat page has Images and Video tabs, and halo's MCP server has
 `generate_image` and `generate_video` tools that Pi and other agents can use.
 
-GEN_MODELS_NOTE
+**Which models, and why.** Every candidate was timed on this machine (Strix
+Halo, Vulkan/RADV, stable-diffusion.cpp), each with the whole machine:
+
+| Images, 1024×1024 | Per image | Peak GTT |
+|---|---|---|
+| **MiniMax-H3-Image** (Q8_0, 6 steps) | **21 s** | 41 GiB |
+| Z-Image-Turbo (Q8_0, 8 steps) | 36 s | 13 GiB |
+| Qwen-Image-2.1-Turbo (Q8_0, 8 steps; the old default) | 45 s | 24 GiB |
+| FLUX.3 Image Klein (Q8_0, 16 steps) | 55 s | 12 GiB |
+| Krea 2 Turbo (Q8_0, 8 steps) | 66 s | 22 GiB |
+
+| Video, 5 s at 768×432, 24 fps, with sound | Per clip | Peak GTT |
+|---|---|---|
+| LTX-2.5 distilled (Q8_0, 8 steps, tiled VAE) | 3.4 min | 51 GiB |
+| **HyperFlow H3 Flash** (Q8_0, 4 steps) | **5.8 min** | 42 GiB |
+| HyperFlow H3 Flash (6 steps) | 7.9 min | 42 GiB |
+| MiniMax-H3 (Q4_K_M, 20 steps) | 27 min | 41 GiB |
+
+MiniMax-H3-Image was the fastest and is the second-ranked open-weights image
+model on Artificial Analysis's board; its Q4 quant is no faster than Q8 here.
+For video, HyperFlow keeps the open board's leader (MiniMax-H3) at a quarter of
+its time; LTX-2.5 is faster still but follows prompts less closely and has no
+uncensored text encoder.
+
+**Uncensored.** Both MiniMax models use the Ultra-Heretic abliteration of
+their Qwen3-VL-32B text encoder, so the encoder does not soften prompts (its
+pictures stay closest to the stock encoder's of the abliterations tried).
+That is as far as abliteration goes: the diffusion weights are not
+abliterated, so content a model never learned needs a LoRA. Put LoRA files in
+`~/.local/share/halo/loras/<slot>/` and add `--lora NAME[:WEIGHT]`.
+
+**One GPU dispatch, one timeout.** The kernel resets the GPU when a single
+compute dispatch runs past its timeout. LTX-2.5's VAE decoding a whole 5 s
+clip did, so its catalog entry decodes in tiles (`--vae-tiling
+--temporal-tiling`). A model of your own that fails with "ErrorDeviceLost"
+probably needs the same.
+
 
 ## Profiles
 

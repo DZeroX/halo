@@ -783,7 +783,8 @@ class GenTab(QWidget):
         if not self.job:
             self.go.setEnabled(bool(names))
         self.note.setText("" if names else (
-            "No %s slot yet. On the Slots page: Add slot… → %s generation, pick a model and download it; then "
+            "No %s slot yet. On the Slots page: Add slot… → %s generation, pick a model (minimax-h3-image for "
+            "pictures, hyperflow-h3-flash for video) and download it; then "
             "Setup → build stable-diffusion.cpp (halo setup --sd-only)." % (self.KIND, self.KIND.capitalize())))
         self.check_server()
 

@@ -478,30 +478,62 @@ expect "plan has a text and an image mode" "$(jq -r '.modes | keys | join(",")' 
 expect "the worst case is the larger mode" "$(jq -r '(.worst_case == ([.modes[]] | max))' <<<"$out")" "true"
 
 echo "Image models in parts (diffusion model, text encoder, VAE)"
-stage "$SHARED" coder/q.gguf paint/qwen-image-2.1-turbo-Q8_0.gguf paint/Qwen3VL-8B-Instruct-Q8_0.gguf \
-  paint/vae/qwen_image_2.1_vae_bf16.safetensors paint/old-leftover.gguf
+stage "$SHARED" coder/q.gguf paint/minimax_h3_image_pruned-Q8_0.gguf paint/qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf \
+  paint/vae/minimax_h3_image_vae_fp16.safetensors paint/old-leftover.gguf
 run slots add paint --kind image >/dev/null
-run models select paint qwen-image-2.1-turbo >/dev/null
+run models select paint minimax-h3-image >/dev/null
 out=$(run models refresh paint --json)
 check "parts model resolves from the catalog" jqe 'select(.ev == "ok") | .msg | test("fixed files")' "$out"
 expect "resolved.json records the parts" \
-  "$(jq -r '."qwen-image-2.1-turbo".parts | map(.role + "=" + .file) | join(",")' "$sb/cfg/halo/resolved.json")" \
-  "llm=Qwen3VL-8B-Instruct-Q8_0.gguf,vae=vae/qwen_image_2.1_vae_bf16.safetensors"
+  "$(jq -r '."minimax-h3-image".parts | map(.role + "=" + .file) | join(",")' "$sb/cfg/halo/resolved.json")" \
+  "llm=qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf,vae=vae/minimax_h3_image_vae_fp16.safetensors"
 run _regen
-check "the diffusion model goes to --diffusion-model" has "--diffusion-model '$sb/data/halo/models/paint/qwen-image-2.1-turbo-Q8_0.gguf'"
-check "the text encoder goes to --llm" has "--llm '$sb/data/halo/models/paint/Qwen3VL-8B-Instruct-Q8_0.gguf'"
-check "the VAE goes to --vae" has "--vae '$sb/data/halo/models/paint/vae/qwen_image_2.1_vae_bf16.safetensors'"
+check "the diffusion model goes to --diffusion-model" has "--diffusion-model '$sb/data/halo/models/paint/minimax_h3_image_pruned-Q8_0.gguf'"
+check "the text encoder goes to --llm" has "--llm '$sb/data/halo/models/paint/qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf'"
+check "the VAE goes to --vae" has "--vae '$sb/data/halo/models/paint/vae/minimax_h3_image_vae_fp16.safetensors'"
 check "no --model for a parts model" bash -c "! grep -q -- \"--model '$sb/data/halo/models/paint\" '$sb/cfg/halo/llama-swap.yaml'"
-check "turbo schedule from the catalog" has "--sigmas qwen-image-2.1-turbo --steps 8 --cfg-scale 1.0"
+check "schedule from the catalog" has "--steps 6 --cfg-scale 1.0 --sampling-method euler --sigmas minimax-h3-image"
 check "parts config validates" validate
 out=$(run models clean --dry-run --json)
 expect "clean keeps the text encoder and drops only the leftover" \
   "$(jq -r '[.doomed[].path] | join(",")' <<<"$out")" "paint/old-leftover.gguf"
-rm "$sb/data/halo/models/paint/vae/qwen_image_2.1_vae_bf16.safetensors"
+rm "$sb/data/halo/models/paint/vae/minimax_h3_image_vae_fp16.safetensors"
 run _regen
 check "a missing part keeps the slot out of the router" bash -c "! grep -q 'diffusion-model' '$sb/cfg/halo/llama-swap.yaml'"
 out=$(run models list --json)
 expect "and the slot is not ready" "$(jq -r '.slots[] | select(.slot == "paint") | .status' <<<"$out")" "not pulled"
+
+echo "Video slots"
+stage "$SHARED" coder/q.gguf film/fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q8_0.gguf \
+  film/qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf film/vae/minimax_h3_video_vae_fp16.safetensors \
+  film/vae/minimax_h3_audio_vae_fp32.safetensors
+run slots add film --kind video >/dev/null
+expect "video slots go in aux" "$(run slots --json | jq -r '.slots[] | select(.name == "film") | .group')" "aux"
+run models select film hyperflow-h3-flash >/dev/null
+run models refresh film >/dev/null
+run _regen
+check "sd-server serves video too" has "/bin/sd-server"
+check "a model in a subfolder is found" has "--diffusion-model '$sb/data/halo/models/film/fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q8_0.gguf'"
+check "the audio VAE goes to --audio-vae" has "--audio-vae '$sb/data/halo/models/film/vae/minimax_h3_audio_vae_fp32.safetensors'"
+check "4-step schedule from the catalog" has "--sigmas hyperflow-h3-flash-4"
+check "a video mode of its own" grep -q '^          video: ' "$sb/cfg/halo/llama-swap.yaml"
+check "video config validates" validate
+golden video-kind
+out=$(run models list)
+check "models list shows seconds per clip" grep -q "s/clip" <<<"$out"
+out=$(run plan --json)
+expect "the plan uses the measured peak for video" \
+  "$(jq -r '.keys[] | select(.key == "film") | (.total >= 42 * 1073741824)' <<<"$out")" "true"
+out=$(run export continue --json | jq -r .content)
+check "continue skips video slots" bash -c "! grep -q 'model: film' <<<'$out'"
+for f in distilled/ltx-2.5-22b-distilled-Q8_0.gguf text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors \
+         vae/ltx-2.5-video-vae-conv-bf16.safetensors vae/ltx-2.5-audio-vae-bf16.safetensors; do
+  mkdir -p "$(dirname "$sb/data/halo/models/film/$f")" && : >"$sb/data/halo/models/film/$f"
+done
+run models select film ltx-2.5-distilled >/dev/null
+run models refresh film >/dev/null
+run _regen
+check "LTX decodes in tiles" has "--vae-tiling --temporal-tiling"
 
 echo "Memory plan"
 stage "$SHARED" coder/q.gguf

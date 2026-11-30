@@ -11,11 +11,12 @@ the chat models and gives it the whole machine. Speech needs whisper.cpp
 (halo setup --whisper-only), images and video need stable-diffusion.cpp
 (halo setup --sd-only). The catalog has models for each
 kind (nomic-embed-1.5, qwen3-embedding-0.6b, bge-reranker-v2-m3,
-whisper-large-v3-turbo, whisper-base-en, sd-turbo, sdxl-turbo,
-qwen-image-2.1-turbo).
+whisper-large-v3-turbo, whisper-base-en, minimax-h3-image, sd-turbo,
+hyperflow-h3-flash, ltx-2.5-distilled).
 
 Examples
   halo slots add embed --kind embedding
   halo models select embed nomic-embed-1.5 && halo models pull embed
   halo slots add ears --kind stt && halo models select ears whisper-large-v3-turbo
-  halo slots add paint --kind image && halo models select paint sdxl-turbo
+  halo slots add image --kind image && halo models select image minimax-h3-image
+  halo slots add video --kind video && halo models select video hyperflow-h3-flash

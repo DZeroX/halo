@@ -4,7 +4,7 @@ error: config.env in SB/evil.tar.gz sets something other than halo settings
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 82a7e89df2ac9025
-cfg/halo/models.json 6e7187b10cbb7997
+cfg/halo/models.json aefb2bc2cb170ff5
 cfg/halo/profiles/Three/config.env 7ef70bfa8efed59a
 cfg/halo/profiles/Three/meta.json c6deb775c0c422fb
 cfg/halo/profiles/Three/slots.conf 86acbf694891bc4b
