@@ -511,6 +511,17 @@ try:
     t("the Video tab has no slot yet and says how to add one", chat.video.slot.count() == 0
       and "No video slot" in chat.video.note.text(), chat.video.note.text())
     t("mode buttons are there", set(chat.mode_btns) == {"text", "image", "video"})
+    # A long status gets its own full-width line, not a narrow column beside the buttons.
+    for tab in (chat.video, chat.images):
+        chat.tabs.setCurrentWidget(tab)
+        before = tab.status.text()
+        tab.status.setText("1 file(s) in 331s, seed 1729384756: %s" % os.path.join(sb, "home", "Videos", "halo"))
+        QTest.qWait(200)
+        t("%s: the status line is below the buttons, full width" % tab.KIND,
+          tab.status.y() > tab.folder_btn.y() + tab.folder_btn.height() // 2
+          and tab.status.width() > tab.width() * 0.8,
+          (tab.status.geometry(), tab.folder_btn.geometry(), tab.width()))
+        tab.status.setText(before)
 
     # Setup: the extras build only what is ticked, without rebuilding llama.cpp.
     setup = win.pages["setup"]

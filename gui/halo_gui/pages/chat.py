@@ -711,8 +711,11 @@ class GenTab(QWidget):
         self.setup_btn = W.button("Open Setup", lambda: self.ctx.go("setup"), "system-software-update")
         self.setup_btn.setVisible(False)
         self.folder_btn = W.button("Open folder", self.open_folder, "folder-open")
+        lay.addLayout(W.hbox(self.go, self.stop_btn, self.input_btn, self.folder_btn, self.setup_btn))
+        # Progress and results get a full-width line of their own: beside the
+        # buttons they wrapped into a narrow column.
         self.status = W.dim_label("")
-        lay.addLayout(W.hbox(self.go, self.stop_btn, self.input_btn, self.folder_btn, self.setup_btn, self.status))
+        lay.addWidget(self.status)
         self.slot.currentIndexChanged.connect(lambda _i: self.check_server())
         self.build_output(lay)
         self.files = []
