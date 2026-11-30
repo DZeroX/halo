@@ -3,7 +3,7 @@ rc=1
   backup: ~/.config/opencode/opencode.json.halo-backup-TS
 error: ~/.config/opencode/opencode.json is not plain JSON (comments?); add the halo provider yourself
 --- files
-cfg/halo/models.json aefb2bc2cb170ff5
+cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
 cfg/halo/slots.conf 95e39509905bcef2

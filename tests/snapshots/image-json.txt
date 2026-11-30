@@ -15,4 +15,5 @@ rc=0
 --- router
 GET /running
 POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a cat", "width": 1024, "height": 1024, "seed":N, "output_format": "png"}
+GET /running
 GET /upstream/paint/sdcpp/v1/jobs/job2

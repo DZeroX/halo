@@ -27,6 +27,10 @@ class GenError(Exception):
     pass
 
 
+class Unloaded(GenError):
+    """The job's model was unloaded under it."""
+
+
 EXT = {"png": "png", "jpeg": "jpg", "webp": "webp", "webm": "webm", "avi": "avi"}
 
 
@@ -183,7 +187,8 @@ def _call(h: Halo, method: str, path: str, body: dict[str, Any] | None = None, t
     except OSError as e:
         raise GenError("the router did not answer (%s). Start it with: halo start" % e) from None
     try:
-        doc = json.loads(data.decode("utf-8", "replace")) if data else {}
+        # strict=False: llama-swap's /running can carry raw control characters.
+        doc = json.loads(data.decode("utf-8", "replace"), strict=False) if data else {}
     except ValueError:
         doc = {}
     if status >= 400:
@@ -235,11 +240,30 @@ def submit(h: Halo, slot: str, body: dict[str, Any]) -> str:
     return jid
 
 
+def loaded(h: Halo, slot: str) -> bool | None:
+    """Whether the router still has the slot's process; None when it cannot
+    say. A request through /upstream would load it again, so a job whose
+    model was unloaded must not be polled there."""
+    try:
+        doc = _call(h, "GET", "/running", timeout=10)
+    except GenError:
+        return None
+    running = doc.get("running")
+    if not isinstance(running, list):
+        return None
+    key = S.swap_key(h, slot)
+    return any(isinstance(r, dict) and r.get("model") == key for r in running)
+
+
 def status(h: Halo, slot: str, jid: str) -> dict[str, Any]:
+    if loaded(h, slot) is False:
+        raise Unloaded(slot)
     return _call(h, "GET", "%s/jobs/%s" % (upstream(h, slot), jid), timeout=120)
 
 
 def cancel(h: Halo, slot: str, jid: str) -> None:
+    if loaded(h, slot) is False:
+        return
     try:
         _call(h, "POST", "%s/jobs/%s/cancel" % (upstream(h, slot), jid), {}, timeout=30)
     except GenError:
@@ -274,6 +298,9 @@ def run(h: Halo, slot: str, body: dict[str, Any], on_progress: Callable[[dict[st
                 raise GenError("cancelled")
             try:
                 st = status(h, slot, jid)
+            except Unloaded:
+                raise GenError("lost the job: a request for a model of another mode unloaded the %s model. Try "
+                               "again when nothing else needs the GPU" % slot) from None
             except GenError as e:
                 # sd-server works on a job in the background, so the router sees
                 # no request in flight: a request for a model of another mode

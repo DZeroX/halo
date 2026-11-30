@@ -8,4 +8,5 @@ SB/out/STAMP-a-red-fox-in-snow-2.png
 --- router
 GET /running
 POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a red fox in snow", "width": 512, "height": 512, "seed":N, "sample_params": {"sample_steps": 4}, "batch_count": 2, "output_format": "png"}
+GET /running
 GET /upstream/paint/sdcpp/v1/jobs/job1

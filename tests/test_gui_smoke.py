@@ -72,6 +72,7 @@ import threading
 
 seen_requests = []
 gen_jobs = {}
+gen_loaded = []
 
 
 class FakeRouter(http.server.BaseHTTPRequestHandler):
@@ -99,7 +100,7 @@ class FakeRouter(http.server.BaseHTTPRequestHandler):
             self._json({"id": m.group(1), "status": "completed", "result": result,
                         "progress": {"stage": "done", "elapsed_ms": 1200}})
         elif self.path.startswith("/running"):
-            self._json({"running": []})
+            self._json({"running": [{"model": k, "state": "ready"} for k in gen_loaded]})
         elif self.path.startswith("/api/metrics/stats"):
             self._json({"total_requests": len(seen_requests)})
         else:
@@ -108,8 +109,10 @@ class FakeRouter(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         seen_requests.append({"path": self.path, "body": body, "auth": self.headers.get("Authorization")})
-        m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/(img_gen|vid_gen)", self.path)
+        m = re.fullmatch(r"/upstream/([^/]+)/sdcpp/v1/(img_gen|vid_gen)", self.path)
         if m:
+            gen_loaded[:] = [m.group(1)]
+            m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/(img_gen|vid_gen)", self.path)
             jid = "job%d" % (len(gen_jobs) + 1)
             gen_jobs[jid] = (m.group(1), body)
             self._json({"id": jid, "status": "queued"})

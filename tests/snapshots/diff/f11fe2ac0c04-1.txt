@@ -1100,7 +1100,7 @@ rc=0
       "swebench": null,
       "swebench_source": null,
       "needs_fork": false,
-      "note": "HyperFlow H3 Flash: MiniMax-H3 (first among open-weights models on Artificial Analysis's text-to-video board) distilled to a 14B model that samples in 4 steps. Video and stereo sound together; describe the sound in the prompt. Measured here: about 6 minutes per 5 s clip at 768x432 (24 fps, with sound), against 27 minutes for the full MiniMax-H3 and 3.4 minutes for LTX-2.5 distilled; 4 steps look as good as 6 and are 27% faster. Same Ultra-Heretic abliterated text encoder as minimax-h3-image. Four parts, each from its repo. Needs halo setup --sd-only and a slot of kind video.",
+      "note": "HyperFlow H3 Flash: MiniMax-H3 (first among open-weights models on Artificial Analysis's text-to-video board) distilled to a 14B model that samples in 4 steps. Video and stereo sound together; describe the sound in the prompt. Measured here: 5.5 minutes per 5 s clip at 768x432 (24 fps, with sound), against 27 minutes for the full MiniMax-H3 and 3.4 minutes for LTX-2.5 distilled; 4 steps look as good as 6 and are 27% faster. Same Ultra-Heretic abliterated text encoder as minimax-h3-image. Four parts, each from its repo. Needs halo setup --sd-only and a slot of kind video.",
       "discover": [
         "hyperflow-h3-flash"
       ],
@@ -1124,7 +1124,7 @@ rc=0
       "bytes": 41387671080,
       "quant": "Q8_0",
       "args": "--sampling-method euler --cfg-scale 1 --sigmas hyperflow-h3-flash-4",
-      "measured_s": 351,
+      "measured_s": 330,
       "peak_gib": 42.1,
       "uncensored": true,
       "gen_defaults": {

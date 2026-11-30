@@ -21,6 +21,7 @@ import sys
 HOST, PORT, STATE = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 
 JOBS = {}
+LOADED = []  # models a generation request loaded, as llama-swap would
 PNG = base64.b64encode(b"PNGDATA").decode()
 AVI = base64.b64encode(b"AVIDATA").decode()
 
@@ -63,7 +64,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/running":
             f = os.path.join(STATE, "running.json")
-            running = json.load(open(f)) if os.path.exists(f) else []
+            running = json.load(open(f)) if os.path.exists(f) else [{"model": m, "state": "ready"} for m in LOADED]
             return self.reply({"running": running})
         if path == "/api/metrics/stats":
             return self.reply({"total_requests": 3, "total_input_tokens": 120, "total_output_tokens": 45})
@@ -95,8 +96,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         log("POST %s %s" % (self.path, raw.decode(errors="replace")))
         if self.path.startswith("/api/models/unload/"):
             return self.reply(b"OK", ctype="text/plain")
-        m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/(img_gen|vid_gen)", self.path)
+        m = re.fullmatch(r"/upstream/([^/]+)/sdcpp/v1/(img_gen|vid_gen)", self.path)
         if m:
+            if m.group(1) not in LOADED:
+                LOADED[:] = [m.group(1)]
+            m = re.fullmatch(r"/upstream/[^/]+/sdcpp/v1/(img_gen|vid_gen)", self.path)
             body = json.loads(raw or b"{}")
             jid = "job%d" % (len(JOBS) + 1)
             JOBS[jid] = (m.group(1), body)

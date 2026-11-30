@@ -14,4 +14,5 @@ isError=false
 --- router
 GET /running
 POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a lighthouse", "width": 512, "height": 512, "seed": 5, "output_format": "png"}
-GET /upstream/paint/sdcpp/v1/jobs/job5
+GET /running
+GET /upstream/paint/sdcpp/v1/jobs/job6

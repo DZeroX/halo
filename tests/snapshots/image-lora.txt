@@ -7,4 +7,5 @@ SB/out/l.png
 --- router
 GET /running
 POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a cat", "width": 1024, "height": 1024, "seed": 2, "lora": [{"path": "ink.safetensors", "multiplier": 0.8}, {"path": "styles/ink.safetensors", "multiplier": 1.0}], "output_format": "png"}
+GET /running
 GET /upstream/paint/sdcpp/v1/jobs/job4

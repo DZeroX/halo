@@ -3,7 +3,7 @@ rc=1
 error: not a known slot: 'nosuch'  (valid: coder fast reason)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/models.json aefb2bc2cb170ff5
+cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 8e4928f1db713e00
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

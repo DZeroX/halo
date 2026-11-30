@@ -473,7 +473,7 @@ speech to text: `whisper-large-v3-turbo`, `whisper-base-en` (small, for
 testing) · images: `minimax-h3-image` (MiniMax-H3-Image, 1024×1024 in ~21 s,
 abliterated encoder; 44 GB in three parts), `sd-turbo` (512×512 in a few
 seconds, for testing) · video: `hyperflow-h3-flash` (MiniMax-H3 distilled to 4
-steps, 5 s with sound in ~6 min, abliterated encoder; 41 GB in four parts),
+steps, 5 s with sound in ~5.5 min, abliterated encoder; 41 GB in four parts),
 `ltx-2.5-distilled` (~3.4 min per 5 s clip; 51 GB) · speculative decoding drafts:
 `qwen3-0.6b-draft` (for Qwen3-tokenizer models)
 
@@ -786,7 +786,7 @@ Halo, Vulkan/RADV, stable-diffusion.cpp), each with the whole machine:
 | Video, 5 s at 768×432, 24 fps, with sound | Per clip | Peak GTT |
 |---|---|---|
 | LTX-2.5 distilled (Q8_0, 8 steps, tiled VAE) | 3.4 min | 51 GiB |
-| **HyperFlow H3 Flash** (Q8_0, 4 steps) | **5.8 min** | 42 GiB |
+| **HyperFlow H3 Flash** (Q8_0, 4 steps) | **5.5 min** | 42 GiB |
 | HyperFlow H3 Flash (6 steps) | 7.9 min | 42 GiB |
 | MiniMax-H3 (Q4_K_M, 20 steps) | 27 min | 41 GiB |
 

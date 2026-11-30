@@ -1,7 +1,7 @@
 $ halo mode
 rc=0
 --- stdout
-idle
+image
 --- stderr
 
 --- router

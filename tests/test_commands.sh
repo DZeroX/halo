@@ -224,6 +224,12 @@ snap image-fail image "this will fail" --seed 1 -o "$sb/out/f.png"
 mkdir -p "$sb/data/halo/loras/paint/styles" && : >"$sb/data/halo/loras/paint/styles/ink.safetensors" && : >"$sb/data/halo/loras/paint/ink.safetensors"
 snap image-lora image "a cat" --seed 2 --lora ink:0.8 --lora styles/ink.safetensors -o "$sb/out/l.png"
 snap image-lora-missing image "a cat" --seed 2 --lora nope
+# Another mode's request unloaded the model mid-job: say so, and never poll
+# through /upstream, which would load it back.
+printf '[{"model":"qwen3.6-35b","state":"ready"}]' >"$state/running.json"
+snap image-lost image "a castle" --seed 4 -o "$sb/out/c.png"
+check "a lost job is not polled" bash -c "! grep -q 'jobs/' '$state/requests.log'"
+rm -f "$state/running.json"
 snap image-bad-size image "x" --size big
 snap image-no-prompt image
 snap image-video-slot image "x" --slot coder

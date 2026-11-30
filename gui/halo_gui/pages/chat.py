@@ -890,6 +890,16 @@ class GenTab(QWidget):
         from halo import gen
         gen.mark_busy(self.job_key)
 
+        def check_running(doc):
+            # Polling through /upstream would load the model again: after another
+            # mode unloaded it, stop instead.
+            running = doc.get("running") if isinstance(doc, dict) else None
+            if isinstance(running, list) and not any(isinstance(r, dict) and r.get("model") == self.job_key
+                                                     for r in running):
+                return self.finish("lost the job: a request for a model of another mode unloaded the %s model"
+                                   % self.job_slot)
+            self.ctx.router.get("%s/jobs/%s" % (self.base, self.job), got, lambda e: None, timeout=30000)
+
         def got(st):
             if not isinstance(st, dict) or not self.job:
                 return
@@ -911,7 +921,7 @@ class GenTab(QWidget):
                 return self.finish("%s: %s" % (s, err.get("message") or err.get("code") or "no reason given"))
             self.status.setText("%s  (%.0fs)" % (gen.progress_text(st), time.time() - self.started))
 
-        self.ctx.router.get("%s/jobs/%s" % (self.base, self.job), got, lambda e: None, timeout=30000)
+        self.ctx.router.get("/running", check_running, lambda e: None, timeout=10000)
 
     def cancel(self):
         self.cancelled = True

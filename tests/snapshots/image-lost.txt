@@ -1,0 +1,10 @@
+$ halo image a castle --seed 4 -o SB/out/c.png
+rc=1
+--- stdout
+
+--- stderr
+error: lost the job: a request for a model of another mode unloaded the paint model. Try again when nothing else needs the GPU
+--- router
+GET /running
+POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a castle", "width": 1024, "height": 1024, "seed": 4, "output_format": "png"}
+GET /running

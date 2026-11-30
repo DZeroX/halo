@@ -5,7 +5,7 @@ error: HALO_QUANT_coder: unknown quant bogus (one of: BF16, F16, F32, UD-Q8_K_XL
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 5117e452fcbfdba3
 cfg/halo/llama-swap.yaml 3c193010636a1185
-cfg/halo/models.json aefb2bc2cb170ff5
+cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14

@@ -287,7 +287,7 @@ def cmd_plan(h: Halo, args: list[str]) -> None:
     fmt = "  %-22s %-6s %-9s %-9s %-9s %-9s %s"
     o.line(fmt % ("MODEL", "GROUP", "CONTEXT", "WEIGHTS", "KV", "TOTAL", ""))
     for k in doc["keys"]:
-        kv = "?" if k["kv"] is None else S.human_gib(int(k["kv"]))
+        kv = "-" if k["mode"] != "text" else "?" if k["kv"] is None else S.human_gib(int(k["kv"]))
         o.line(fmt % (k["key"], k["group"] if k["mode"] == "text" else k["mode"], "%dK" % (k["ctx"] // 1024), S.human_gib(k["weights"]), kv,
                       S.human_gib(int(k["total"])), "" if k["downloaded"] else "not downloaded"))
     o.blank()
