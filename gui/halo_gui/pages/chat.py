@@ -15,6 +15,7 @@ import re
 import time
 
 from PyQt6.QtCore import QByteArray, QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QTextCursor
 from PyQt6.QtNetwork import QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -55,6 +56,7 @@ class Stream(QObject):
         self.first = None
         self.reply = None
         self.finished_ok = False
+        self.err_body = b""
 
     def start(self):
         req = self.router.request("/v1/chat/completions", timeout=0)
@@ -67,7 +69,19 @@ class Stream(QObject):
         if self.reply is not None:
             self.reply.abort()
 
+    def _http_status(self):
+        status = self.reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute) if self.reply else None
+        try:
+            return int(status or 0)
+        except (TypeError, ValueError):
+            return 0
+
     def _read(self):
+        if self._http_status() >= 400:
+            # An error page, not a stream: keep it whole for _finished, which
+            # shows the server's reason ("context size exceeded").
+            self.err_body += bytes(self.reply.readAll())
+            return
         self.buf += bytes(self.reply.readAll())
         while b"\n" in self.buf:
             line, self.buf = self.buf.split(b"\n", 1)
@@ -100,12 +114,16 @@ class Stream(QObject):
     def _finished(self):
         if self.reply.error() not in (QNetworkReply.NetworkError.NoError,
                                       QNetworkReply.NetworkError.OperationCanceledError):
-            body = bytes(self.reply.readAll()).decode("utf-8", "replace")
+            # readyRead may already have taken (part of) the error body.
+            body = (self.err_body + bytes(self.reply.readAll())).decode("utf-8", "replace").strip()
+            msg = body
             try:
-                msg = json.loads(body).get("error", {}).get("message") or body
-            except (ValueError, AttributeError):
-                msg = body or self.reply.errorString()
-            self.stats["error"] = msg or self.reply.errorString()
+                doc = json.loads(body)
+                err = doc.get("error") if isinstance(doc, dict) else None
+                msg = (err.get("message") if isinstance(err, dict) else err) or body
+            except ValueError:
+                pass
+            self.stats["error"] = str(msg)[:2000] if msg else self.reply.errorString()
         elif self.reply.error() == QNetworkReply.NetworkError.OperationCanceledError:
             self.stats["stopped"] = True
         self.stats["ttft"] = (self.first - self.started) if self.first else None
@@ -355,6 +373,12 @@ class ChatTab(QWidget):
         self.stream = None
         self.answer = ""
         self.reasoning = ""
+        self.stream_slot = None      # the slot the answer in progress comes from
+        self.chat_slot = None        # the slot this chat is saved with
+        self._sent = None            # the question the answer in progress is for
+        self._discard = False        # the chat was deleted while it streamed
+        self._live_start = None      # where the streamed answer starts in the view
+        self._titles = {}            # file -> ((mtime_ns, size), title)
         self.load_list()
 
     def eventFilter(self, obj, ev):
@@ -407,23 +431,63 @@ class ChatTab(QWidget):
         self.chats.blockSignals(True)
         self.chats.clear()
         for f in files:
-            try:
-                with open(os.path.join(d, f), encoding="utf-8") as fh:
-                    title = json.load(fh).get("title") or f
-            except (OSError, ValueError):
+            title = self._title(d, f)
+            if title is None:
                 continue
             item = QListWidgetItem(title)
             item.setData(Qt.ItemDataRole.UserRole, f)
             self.chats.addItem(item)
-            if f == self.current_file:
-                self.chats.setCurrentItem(item)
+        self.chats.blockSignals(False)
+        self._select_current()
+
+    def _title(self, d, f):
+        """A chat's title, parsed again only when its file changed."""
+        path = os.path.join(d, f)
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        stamp = (st.st_mtime_ns, st.st_size)
+        hit = self._titles.get(f)
+        if hit and hit[0] == stamp:
+            return hit[1]
+        try:
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            title = (doc.get("title") if isinstance(doc, dict) else None) or f
+        except (OSError, ValueError):
+            return None
+        self._titles[f] = (stamp, title)
+        return title
+
+    def _item(self, f):
+        for i in range(self.chats.count()):
+            if self.chats.item(i).data(Qt.ItemDataRole.UserRole) == f:
+                return self.chats.item(i)
+        return None
+
+    def _select_current(self):
+        """The highlight always names the chat on screen (none for a new one)."""
+        self.chats.blockSignals(True)
+        item = self._item(self.current_file) if self.current_file else None
+        if item is not None:
+            self.chats.setCurrentItem(item)
+        else:
+            self.chats.setCurrentRow(-1)
+            self.chats.clearSelection()
         self.chats.blockSignals(False)
 
     def new_chat(self):
-        self.stop()
+        if self.stream:
+            # Stopping saves what has arrived to the chat it belongs to; only
+            # then start afresh (abort may report back at once or later).
+            self.stream.done.connect(lambda _st: self.new_chat())
+            self.stream.stop()
+            return
         self.messages = []
         self.current_file = None
-        self.chats.clearSelection()
+        self.chat_slot = None
+        self._select_current()
         self.show_messages()
 
     def open_chat(self, row):
@@ -443,13 +507,16 @@ class ChatTab(QWidget):
             with open(os.path.join(paths.chats_dir(), f), encoding="utf-8") as fh:
                 d = json.load(fh)
         except (OSError, ValueError):
+            self._select_current()
             return
         self.current_file = f
         self.messages = d.get("messages") or []
+        self.chat_slot = d.get("slot")
         if d.get("slot"):
             i = self.slot.findData(d["slot"])
             if i >= 0:
                 self.slot.setCurrentIndex(i)
+        self._select_current()
         self.show_messages()
 
     def save(self):
@@ -458,36 +525,105 @@ class ChatTab(QWidget):
         d = paths.chats_dir()
         os.makedirs(d, mode=0o700, exist_ok=True)
         os.chmod(d, 0o700)
-        if not self.current_file:
-            self.current_file = time.strftime("%Y%m%d-%H%M%S") + ".json"
         first = next((m["content"] for m in self.messages if m["role"] == "user"), "chat")
         title = re.sub(r"\s+", " ", first).strip()[:60]
-        path = os.path.join(d, self.current_file)
-        with open(path, "w", encoding="utf-8") as fh:
-            json.dump({"title": title, "slot": self.slot.currentData(), "messages": self.messages}, fh, indent=1)
-        os.chmod(path, 0o600)
-        self.load_list()
+        doc = {"title": title, "slot": self.chat_slot or self.slot.currentData(), "messages": self.messages}
+        data = json.dumps(doc, indent=1).encode("utf-8")
+        # Atomic and private from the first byte: a crash or a full disk
+        # leaves the old file, never half a chat.
+        tmp = os.path.join(d, ".%s-%d.tmp" % (self.current_file or "new", os.getpid()))
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                view = memoryview(data)
+                while view:
+                    view = view[os.write(fd, view):]
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            if self.current_file:
+                os.replace(tmp, os.path.join(d, self.current_file))
+            else:
+                # A new name nobody has: link() refuses an existing one, so
+                # two chats in one second never overwrite each other.
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                n = 1
+                while True:
+                    name = stamp + ("_%d" % n if n > 1 else "") + ".json"
+                    try:
+                        os.link(tmp, os.path.join(d, name))
+                        break
+                    except FileExistsError:
+                        n += 1
+                os.unlink(tmp)
+                self.current_file = name
+        except OSError as e:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            self.stats.setText("could not save the chat: %s" % e)
+            return
+        # Only this chat's line changes: no re-reading every chat.
+        item = self._item(self.current_file)
+        if item is None:
+            item = QListWidgetItem(title)
+            item.setData(Qt.ItemDataRole.UserRole, self.current_file)
+            self.chats.blockSignals(True)
+            self.chats.insertItem(0, item)
+            self.chats.blockSignals(False)
+        item.setText(title)
+        try:
+            st = os.stat(os.path.join(d, self.current_file))
+            self._titles[self.current_file] = ((st.st_mtime_ns, st.st_size), title)
+        except OSError:
+            pass
+        self._select_current()
 
     def delete_chat(self):
         item = self.chats.currentItem()
         if not item:
             return
+        f = item.data(Qt.ItemDataRole.UserRole)
         if W.confirm(self, "Delete chat", "Delete '%s'?" % item.text()):
+            if f == self.current_file:
+                # Stop first, and without saving: a save after the delete
+                # would bring the chat back.
+                if self.stream:
+                    self._discard = True
+                    self.stream.stop()
+                self.messages = []
+                self.current_file = None
+                self.chat_slot = None
             try:
-                os.remove(os.path.join(paths.chats_dir(), item.data(Qt.ItemDataRole.UserRole)))
+                os.remove(os.path.join(paths.chats_dir(), f))
             except OSError:
                 pass
-            self.new_chat()
-            self.load_list()
+            self._titles.pop(f, None)
+            item = self._item(f)
+            if item is not None:
+                self.chats.blockSignals(True)
+                self.chats.takeItem(self.chats.row(item))
+                self.chats.blockSignals(False)
+            if self.current_file is None:
+                self.new_chat()
+            else:
+                self._select_current()
 
     def export(self):
         if not self.messages:
             return
         md = []
         for m in self.messages:
-            md.append("## %s\n\n%s\n" % ("You" if m["role"] == "user" else m.get("model") or "Assistant",
-                                         m["content"]))
-        W.save_text(self, "\n".join(md), "chat.md")
+            reasoning = (m.get("reasoning") or "").strip() if m["role"] != "user" else ""
+            think = ""
+            if reasoning:
+                think = "<details><summary>Thinking</summary>\n\n%s\n\n</details>\n\n" % reasoning
+            md.append("## %s\n\n%s%s\n" % ("You" if m["role"] == "user" else m.get("model") or "Assistant",
+                                           think, m["content"]))
+        first = next((m["content"] for m in self.messages if m["role"] == "user"), "")
+        name = re.sub(r"[^A-Za-z0-9]+", "-", first).strip("-")[:50].rstrip("-").lower() or "chat"
+        W.save_text(self, "\n".join(md), name + ".md")
 
     # -- sending -------------------------------------------------------------------
     def send(self):
@@ -498,7 +634,8 @@ class ChatTab(QWidget):
                 self.stats.setText("No chat model is selected and downloaded.")
             return
         self.input.clear()
-        self.messages.append({"role": "user", "content": text})
+        self._sent = {"role": "user", "content": text}
+        self.messages.append(self._sent)
         msgs = []
         system = self.sampling.system.toPlainText().strip()
         if system:
@@ -507,6 +644,10 @@ class ChatTab(QWidget):
         custom = self.sampling.mode.currentData() == "custom"
         body = self.sampling.body(target_for(self.ctx.store, slot, custom), msgs)
         self.answer, self.reasoning = "", ""
+        # The answer belongs to the slot asked, whatever the combo says later.
+        self.stream_slot = slot
+        self.chat_slot = slot
+        self._discard = False
         self.stream = Stream(self.ctx.router, body, self)
         self.stream.delta.connect(self.on_delta)
         self.stream.done.connect(self.on_done)
@@ -514,7 +655,7 @@ class ChatTab(QWidget):
         self.send_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.stats.setText("Waiting for %s… (a cold model takes a while to load)" % slot)
-        self.show_messages()
+        self.show_messages(follow=True)
 
     def stop(self):
         if self.stream:
@@ -532,36 +673,83 @@ class ChatTab(QWidget):
 
     def _flush(self):
         self._render_queued = False
-        self.show_messages(live=True)
+        if self.stream and self._live_start is not None:
+            self._render_tail()
+        else:
+            self.show_messages()
 
     def on_done(self, st):
-        if self.answer or self.reasoning:
-            self.messages.append({"role": "assistant", "content": self.answer, "reasoning": self.reasoning,
-                                  "model": self.slot.currentData(), "stats": stats_line(st)})
+        sent, self._sent = self._sent, None
         self.stream = None
         self.send_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.stats.setText(stats_line(st))
+        if self._discard:
+            # The chat was deleted while it streamed: nothing to keep.
+            self._discard = False
+            self.answer, self.reasoning = "", ""
+            self.show_messages()
+            return
+        if self.answer or self.reasoning:
+            self.messages.append({"role": "assistant", "content": self.answer, "reasoning": self.reasoning,
+                                  "model": self.stream_slot, "stats": stats_line(st)})
+        elif sent is not None and self.messages and self.messages[-1] is sent:
+            # No answer at all (an error, or stopped before the first token):
+            # take the question back, so the next send does not carry two
+            # user turns in a row, and give its text back to edit or resend.
+            self.messages.pop()
+            typed = self.input.toPlainText()
+            if not typed.strip():
+                self.input.setPlainText(sent["content"])
+            elif sent["content"] not in typed:
+                self.input.setPlainText(sent["content"] + "\n\n" + typed)
         self.answer, self.reasoning = "", ""
         self.show_messages()
         self.save()
 
-    def show_messages(self, live=False):
-        msgs = list(self.messages)
-        if live or self.stream:
-            msgs.append({"role": "assistant", "content": self.answer, "reasoning": self.reasoning,
-                         "model": self.slot.currentData(), "live": True})
-        # Finished messages never change: render each once. Only the answer
-        # being streamed is rendered again, so a long chat stays smooth.
-        parts = [message_html(m["role"], m.get("content") or "", m.get("reasoning") or "", m.get("model") or "",
-                              m.get("stats") or "", bool(m.get("live")))
-                 if m.get("live") else
-                 cached_message_html(m["role"], m.get("content") or "", m.get("reasoning") or "",
-                                     m.get("model") or "", m.get("stats") or "")
-                 for m in msgs]
-        self.view.setHtml("".join(parts))
+    def _live_html(self):
+        return message_html("assistant", self.answer, self.reasoning, self.stream_slot or "", "", True)
+
+    def _scroll_state(self):
         bar = self.view.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        return bar, bar.value(), bar.value() >= bar.maximum() - 4
+
+    def _scroll_back(self, state, follow=False):
+        bar, value, at_bottom = state
+        # Follow the answer only when you were already at the bottom; else
+        # stay where you scrolled to.
+        bar.setValue(bar.maximum() if follow or at_bottom else min(value, bar.maximum()))
+
+    def show_messages(self, live=False, follow=False):
+        state = self._scroll_state()
+        # Finished messages never change: render each once.
+        parts = [cached_message_html(m["role"], m.get("content") or "", m.get("reasoning") or "",
+                                     m.get("model") or "", m.get("stats") or "")
+                 for m in self.messages]
+        self.view.setHtml("".join(parts))
+        self._live_start = None
+        if live or self.stream:
+            # The answer being streamed goes after a mark; later updates
+            # replace only what follows it, so the finished part keeps its
+            # layout and your selection.
+            cur = QTextCursor(self.view.document())
+            cur.movePosition(QTextCursor.MoveOperation.End)
+            if self.messages:
+                cur.insertBlock()
+            self._live_start = cur.position()
+            cur.insertHtml(self._live_html())
+        self._scroll_back(state, follow)
+
+    def _render_tail(self):
+        state = self._scroll_state()
+        cur = QTextCursor(self.view.document())
+        cur.setPosition(self._live_start)
+        cur.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+        cur.beginEditBlock()
+        cur.removeSelectedText()
+        cur.insertHtml(self._live_html())
+        cur.endEditBlock()
+        self._scroll_back(state)
 
 
 class CompareTab(QWidget):
@@ -584,12 +772,16 @@ class CompareTab(QWidget):
         self.checks = {}
         lay.addLayout(self.pick)
         self.go = W.button("Compare", self.run, "media-playback-start")
-        lay.addLayout(W.hbox(self.go))
+        self.stop_btn = W.button("Stop", self.stop, "process-stop")
+        self.stop_btn.setEnabled(False)
+        lay.addLayout(W.hbox(self.go, self.stop_btn))
         self.panes_box = QHBoxLayout()
         lay.addLayout(self.panes_box, 1)
         self.queue = []
         self.panes = {}
         self.stream = None
+        self._dirty = []
+        self._render_queued = False
 
     def fill_slots(self):
         names = [s["slot"] for s in self.ctx.store.slots()
@@ -613,6 +805,7 @@ class CompareTab(QWidget):
         slots = [n for n, cb in self.checks.items() if cb.isChecked()]
         if not text or not slots or self.stream:
             return
+        self._dirty = []
         while self.panes_box.count():
             w = self.panes_box.takeAt(0).widget()
             if w:
@@ -626,35 +819,95 @@ class CompareTab(QWidget):
             bl.addWidget(view, 1)
             bl.addWidget(stat)
             self.panes_box.addWidget(box)
-            self.panes[n] = {"view": view, "stat": stat, "text": ""}
+            self.panes[n] = {"view": view, "stat": stat, "text": "", "reasoning": "", "running": False}
         self.queue = list(slots)
         self.text = text
         self.go.setEnabled(False)
+        self.stop_btn.setEnabled(True)
         self.next()
+
+    def stop(self):
+        """Skip the slots still queued and end the answer in progress."""
+        for slot in self.queue:
+            p = self.panes.get(slot)
+            if p:
+                p["stat"].setText("skipped")
+        self.queue = []
+        if self.stream:
+            self.stream.stop()
+
+    def max_tokens(self):
+        # The Chat tab's Sampling value: a thinking model spends much of it
+        # reasoning, so a small fixed budget left panes empty.
+        sampling = getattr(getattr(self.page, "chat", None), "sampling", None)
+        return sampling.max_tokens.value() if sampling is not None else 8192
 
     def next(self):
         if not self.queue:
             self.stream = None
             self.go.setEnabled(True)
+            self.stop_btn.setEnabled(False)
             return
         slot = self.queue.pop(0)
         pane = self.panes[slot]
+        pane["running"] = True
         pane["stat"].setText("running…")
-        body = {"model": slot, "stream": True, "max_tokens": 2048, "stream_options": {"include_usage": True},
+        body = {"model": slot, "stream": True, "max_tokens": self.max_tokens(),
+                "stream_options": {"include_usage": True},
                 "messages": [{"role": "user", "content": self.text}]}
         self.stream = Stream(self.ctx.router, body, self)
 
-        def delta(content, _reasoning, p=pane):
+        def delta(content, reasoning, p=pane):
             p["text"] += content
-            p["view"].setMarkdown(p["text"])
+            p["reasoning"] += reasoning
+            self._queue_render(p)
 
         def done(st, p=pane):
-            p["stat"].setText(stats_line(st))
+            p["running"] = False
+            self._render(p)
+            line = stats_line(st)
+            if not p["text"] and not st.get("error"):
+                line += " · no answer" + (" (it used the budget thinking; raise Max tokens)"
+                                         if p["reasoning"] else "")
+            p["stat"].setText(line)
             self.next()
 
         self.stream.delta.connect(delta)
         self.stream.done.connect(done)
         self.stream.start()
+
+    def _queue_render(self, pane):
+        # Like the Chat tab: at most one render per 80 ms, not one per token.
+        if pane not in self._dirty:
+            self._dirty.append(pane)
+        if not self._render_queued:
+            self._render_queued = True
+            QTimer.singleShot(80, self._flush)
+
+    def _flush(self):
+        self._render_queued = False
+        dirty, self._dirty = self._dirty, []
+        for p in dirty:
+            if any(p is q for q in self.panes.values()):
+                self._render(p)
+
+    def _render(self, p):
+        try:
+            if p["running"] and p["reasoning"] and not p["text"]:
+                p["stat"].setText("thinking… %d chars" % len(p["reasoning"]))
+            elif p["running"]:
+                p["stat"].setText("running…")
+            # Thinking shows greyed above the answer, as in the Chat tab.
+            think = ""
+            if p["reasoning"]:
+                think = ("<div style='color:gray; border-left: 3px solid gray; padding-left: 6px'>"
+                         "<i>Thinking</i><br>%s</div>" % html.escape(p["reasoning"]).replace("\n", "<br>"))
+            bar = p["view"].verticalScrollBar()
+            value, at_bottom = bar.value(), bar.value() >= bar.maximum() - 4
+            p["view"].setHtml(think + (render_markdown_html(p["text"]) if p["text"] else ""))
+            bar.setValue(bar.maximum() if at_bottom else min(value, bar.maximum()))
+        except RuntimeError:
+            pass   # the pane went away with a new comparison
 
 
 class GenTab(QWidget):
@@ -678,6 +931,10 @@ class GenTab(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.poll)
+        self.polling = False         # a poll is on its way
+        self.poll_seq = 0
+        self.fails = 0
+        self.submit_reply = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         self.slot = QComboBox()
@@ -875,34 +1132,64 @@ class GenTab(QWidget):
         endpoint = "vid_gen" if self.KIND == "video" else "img_gen"
 
         def submitted(d):
+            if self.job != "pending":
+                return  # ended meanwhile
             jid = d.get("id") if isinstance(d, dict) else None
             if not jid:
-                return self.finish("error: the server did not return a job")
+                return self.finish("cancelled" if self.cancelled else "error: the server did not return a job")
             self.job = jid
-            if self.cancelled:
-                self.cancel()
-                return
+            self.fails = 0
             self.timer.start()
+            if self.cancelled:
+                # Cancelled while the answer was on its way: cancel the job on
+                # the server; polling sees it end.
+                self.cancel()
+
+        def submit_failed(e):
+            if self.job == "pending":
+                self.finish("cancelled" if self.cancelled else "error: %s" % e)
 
         self.job = "pending"
-        self.ctx.router.post("%s/%s" % (self.base, endpoint), self.body, submitted,
-                             lambda e: self.finish("error: %s" % e), timeout=1800000)
+        self.fails = 0
+        self.submit_reply = self.ctx.router.post("%s/%s" % (self.base, endpoint), self.body, submitted,
+                                                 submit_failed, timeout=1800000)
+
+    # Polls in a row that may fail (router restarting, a slow answer) before
+    # the job counts as lost.
+    MAX_FAILS = 5
 
     def poll(self):
-        if not self.job or self.job == "pending":
+        if not self.job or self.job == "pending" or self.polling:
             return
         from halo import gen
-        gen.mark_busy(self.job_key, self.job_token)
         jid = self.job
+        # One poll at a time: a finished job's answer carries the whole
+        # result, which must not be fetched and parsed twice.
+        self.poll_seq += 1
+        seq = self.poll_seq
+        self.polling = True
+
+        def release():
+            if self.poll_seq == seq:
+                self.polling = False
+
+        def failed(e):
+            release()
+            if self.job != jid:
+                return
+            self.fails += 1
+            if self.fails >= self.MAX_FAILS or not self.ctx.store.active:
+                self.finish("lost the job: the router stopped answering (%s)" % e)
 
         def check_running(doc):
             if self.job != jid:
-                return  # a late answer about a job that has ended
+                return release()  # a late answer about a job that has ended
             # Polling through /upstream would load the model again: after another
             # mode unloaded it, stop instead.
             running = doc.get("running") if isinstance(doc, dict) else None
             if isinstance(running, list) and not any(isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") in ("ready", "starting")
                                                      for r in running):
+                release()
                 return self.finish("lost the job: a request for a model of another mode unloaded the %s model"
                                    % self.job_slot)
             self.ctx.router.get("%s/jobs/%s" % (self.base, jid), got, job_error, timeout=30000)
@@ -911,11 +1198,17 @@ class GenTab(QWidget):
             # 404/410: sd-server no longer has the job (restarted, or reloaded
             # between two polls). Anything else may pass; the next poll retries.
             if self.job == jid and ("HTTP 404" in str(e) or "HTTP 410" in str(e)):
-                self.finish("lost the job: the %s model was restarted while it worked" % self.job_slot)
+                release()
+                return self.finish("lost the job: the %s model was restarted while it worked" % self.job_slot)
+            failed(e)
 
         def got(st):
+            release()
             if not isinstance(st, dict) or self.job != jid or st.get("id", jid) != jid:
                 return
+            self.fails = 0
+            # Only a job that answered is kept marked busy.
+            gen.mark_busy(self.job_key, self.job_token)
             s = st.get("status")
             if s == "completed":
                 self.timer.stop()
@@ -932,29 +1225,51 @@ class GenTab(QWidget):
                 self.timer.stop()
                 err = st.get("error") or {}
                 return self.finish("%s: %s" % (s, err.get("message") or err.get("code") or "no reason given"))
-            self.status.setText("%s  (%.0fs)" % (gen.progress_text(st), time.time() - self.started))
+            self.status.setText("%s%s  (%.0fs)" % ("cancelling… " if self.cancelled else "",
+                                                   gen.progress_text(st), time.time() - self.started))
 
-        self.ctx.router.get("/running", check_running, lambda e: None, timeout=10000)
+        self.ctx.router.get("/running", check_running, failed, timeout=10000)
 
     def cancel(self):
         self.cancelled = True
         jid = self.job
-        if jid and jid != "pending":
+        self.status.setText("cancelling…")
+        if jid == "pending":
+            # Still waiting for the model to load and take the request: no job
+            # exists yet, so dropping the request is the whole cancel.
+            reply = getattr(self, "submit_reply", None)
+            try:
+                if reply is not None and reply.isRunning():
+                    reply.abort()   # its error handler ends the job as cancelled
+            except RuntimeError:
+                pass                # already gone; the answer handler ends it
+            return
+        if jid:
             def maybe_cancel(doc):
+                if self.job != jid:
+                    return
                 # Through /upstream only while the model is still there: asking an
                 # unloaded one would load it again.
                 running = doc.get("running") if isinstance(doc, dict) else None
                 if isinstance(running, list) and any(isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") in ("ready", "starting")
                                                      for r in running):
+                    # Polling goes on and sees the job end as cancelled.
+                    self.timer.start()
                     self.ctx.router.post("%s/jobs/%s/cancel" % (self.base, jid), {}, lambda _d: None,
-                                         lambda _e: None)
-                elif self.job == jid:
+                                         cancel_failed)
+                else:
                     self.finish("cancelled (the model was already unloaded)")
-            self.ctx.router.get("/running", maybe_cancel, lambda _e: None, timeout=10000)
-        self.status.setText("cancelling…")
+
+            def cancel_failed(e):
+                if self.job == jid:
+                    self.finish("cancelled (the server did not confirm: %s)" % e)
+
+            self.ctx.router.get("/running", maybe_cancel, cancel_failed, timeout=10000)
 
     def finish(self, text):
         self.timer.stop()
+        self.polling = False
+        self.poll_seq += 1          # late poll answers no longer count
         if getattr(self, "job_key", None):
             from halo import gen
             gen.clear_busy(self.job_key, self.job_token)
