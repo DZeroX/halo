@@ -148,7 +148,13 @@ class QuantsDialog(W.Dialog):
         lay.addLayout(W.hbox(self.pin, None))
         lay.addWidget(buttons)
         self.rows = []
-        ctx.cli.read(["models", "quants", slot], self.render, lambda j: self.info.setText(j.error_text()))
+        ctx.cli.read(["models", "quants", slot], self.render, self.failed)
+
+    def failed(self, job):
+        from PyQt6 import sip
+        if sip.isdeleted(self):
+            return               # closed before the Hub answered
+        self.info.setText(job.error_text())
 
     def render(self, d):
         from PyQt6 import sip

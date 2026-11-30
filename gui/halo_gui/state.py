@@ -11,6 +11,15 @@ import time
 from PyQt6.QtCore import QFileSystemWatcher, QObject, QTimer, pyqtSignal
 
 from . import core, paths
+from .cli import debug
+
+# After this many in-process failures in a row, a read uses only the halo
+# command instead of trying both every time.
+CORE_MAX_FAILS = 3
+
+# Commands that build or replace llama.cpp or llama-swap: the cached version
+# facts are read again after them.
+VERSION_COMMANDS = ("setup", "update")
 
 # A read still pending after this long is treated as lost, so one hung read
 # can never stop the window from refreshing again.
@@ -34,6 +43,8 @@ class StateStore(QObject):
         self.config = None
         self._pending = {}
         self._gen = {}
+        self._core_fails = {}       # key -> in-process failures in a row
+        self._no_core = set()       # keys read only through the command now
         self._debounce = QTimer(self, singleShot=True, interval=400)
         self._debounce.timeout.connect(self.refresh_all)
         self._timer = QTimer(self, interval=5000)
@@ -44,7 +55,13 @@ class StateStore(QObject):
         self._watch()
         self._watcher.fileChanged.connect(self._on_fs)
         self._watcher.directoryChanged.connect(self._on_fs)
-        cli.job_finished.connect(lambda job: self._debounce.start() if job.queued else None)
+        cli.job_finished.connect(self._on_job_finished)
+
+    def _on_job_finished(self, job):
+        if job.args and job.args[0] in VERSION_COMMANDS:
+            core.invalidate_version()    # llama.cpp or llama-swap may be new
+        if job.queued:
+            self._debounce.start()
 
     def _watch(self):
         cfg = paths.config_dir()
@@ -86,16 +103,30 @@ class StateStore(QObject):
             signal.emit(doc)
 
         def bad_job(job):
+            if gen != self._gen.get(key):
+                return               # a newer read is under way; this one is stale
             self._pending[key] = None
             self.error.emit("halo %s: %s" % (" ".join(args), job.error_text() or "exit %s" % job.rc))
 
+        def core_ok(doc):
+            self._core_fails[key] = 0
+            ok(doc)
+
         def bad_text(text):
-            # The in-process read failed: fall back to the command.
-            self._pending[key] = None
+            # The in-process read failed: fall back to the command, and after
+            # a few failures in a row, use only the command from then on.
+            if gen != self._gen.get(key):
+                return
+            n = self._core_fails[key] = self._core_fails.get(key, 0) + 1
+            debug("in-process read of %s failed (%d in a row):\n%s" % (key, n, text.rstrip()))
+            if n >= CORE_MAX_FAILS:
+                self._no_core.add(key)
+                debug("reading %s with `halo %s --json` from now on" % (key, " ".join(args)))
+            self._pending[key] = time.monotonic()
             self.cli.read(args, ok, bad_job)
 
-        if core.core() is not None:
-            core.run_async(fn, ok, bad_text)
+        if core.core() is not None and key not in self._no_core:
+            core.run_async(fn, core_ok, bad_text)
         else:
             self.cli.read(args, ok, bad_job)
 

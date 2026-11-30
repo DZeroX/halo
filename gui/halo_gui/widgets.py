@@ -178,8 +178,25 @@ def cell(text, data=None, align=None, color=None, tip=None):
     return item
 
 
+def row_key(t, r):
+    """What identifies row r: its first cell's data, else that cell's text."""
+    item = t.item(r, 0) if r >= 0 else None
+    if item is None:
+        return None
+    data = item.data(Qt.ItemDataRole.UserRole)
+    return data if data is not None else item.text()
+
+
 def fill_table(t, rows):
-    """rows: lists of cell() items or plain values."""
+    """rows: lists of cell() items or plain values.
+
+    The selected record stays selected: rows are written unsorted and a
+    sorted table sorts again, so the same row number can be another record.
+    The selection follows the first column's key (cell data, else text) and
+    is cleared when that record is gone, so a button acting on the selected
+    row never acts on a different one. A table that sorts keeps sorting."""
+    sorting = t.isSortingEnabled()
+    key = row_key(t, t.currentRow())
     t.setSortingEnabled(False)
     t.setRowCount(len(rows))
     for r, row in enumerate(rows):
@@ -188,6 +205,16 @@ def fill_table(t, rows):
                 t.setCellWidget(r, c, v)
             else:
                 t.setItem(r, c, v if isinstance(v, QTableWidgetItem) else cell(v))
+    if sorting:
+        t.setSortingEnabled(True)
+    if key is None:
+        return
+    found = next((r for r in range(t.rowCount()) if row_key(t, r) == key), -1)
+    if found < 0:
+        t.clearSelection()
+        t.setCurrentCell(-1, -1)
+    elif found != t.currentRow():
+        t.selectRow(found)
 
 
 # --- charts --------------------------------------------------------------------

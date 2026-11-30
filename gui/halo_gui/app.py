@@ -3,7 +3,7 @@
 import os
 import sys
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QEvent, QLockFile, QSize, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
@@ -60,8 +60,18 @@ def app_icon():
     return QIcon(path) if os.path.exists(path) else QIcon.fromTheme("applications-science")
 
 
+_status_icons = {}
+
+
 def status_icon(color, busy=False):
-    """The app icon with a coloured status dot."""
+    """The app icon with a coloured status dot (rendered once per look)."""
+    key = (color, bool(busy))
+    if key not in _status_icons:
+        _status_icons[key] = _render_status_icon(color, busy)
+    return _status_icons[key]
+
+
+def _render_status_icon(color, busy):
     base = app_icon().pixmap(QSize(64, 64))
     pm = QPixmap(base)
     p = QPainter(pm)
@@ -87,31 +97,56 @@ class Ctx:
         self.window = None
         self.quitting = False
 
-    def run(self, args, title=None, queued=True, on_done=None, quiet=False):
-        """Run a halo command. Failures are reported unless the caller handles them."""
+    def stopping(self, job=None):
+        """True once the app quits: jobs it stopped call nobody back."""
+        return self.quitting or self.cli.shutting_down or bool(job is not None and job.shutdown)
+
+    def run(self, args, title=None, queued=True, on_done=None, quiet=False, on_job=None):
+        """Run a halo command. Failures are reported unless the caller handles them.
+
+        A confirmation (exit 3), "Run when free" (exit 75) or "Run again"
+        runs a new Job. on_job(job) is called with the first one and with
+        each that replaces it, so a page showing its output can follow;
+        on_done(job) is called once, with the run that settled it."""
 
         def finished(job):
+            if self.stopping(job):
+                return                 # stopped by the quit: no dialogs, no page callbacks
             if job.rc == EXIT_CONFIRM and job.state != "cancelled":
                 # halo wanted a yes we did not give; ask the person, then retry.
-                if W.confirm(self.window, job.title, job.error_text().replace(" -- confirmation needed; "
-                                                                                "re-run with --yes", "")):
-                    self.run(job.args + ["--yes"], job.title, job.queued, on_done, quiet)
+                yes = W.confirm(self.window, job.title, job.error_text().replace(" -- confirmation needed; "
+                                                                                 "re-run with --yes", ""))
+                if self.stopping():
+                    return
+                if yes:
+                    self.run(job.args + ["--yes"], job.title, job.queued, on_done, quiet, on_job)
                 elif on_done:
                     on_done(job)       # declined: let the page refresh to what is really there
                 return
             if job.state == "busy":
-                # Another halo command holds the lock; the window offers to run
-                # this when it is free, and that run reports back here.
+                # Another halo command holds the lock. Run this when it is
+                # free (that run reports back here), or, declined, let the
+                # caller refresh to what is really there.
+                yes = bool(self.window) and self.window.ask_run_when_free(job)
+                if self.stopping():
+                    return
+                if yes:
+                    self.cli.retry_when_free(job, self.store)
+                elif on_done:
+                    on_done(job)
                 return
             if on_done:
                 on_done(job)
             elif job.state == "failed" and not quiet and self.window:
-                self.window.job_failed(job)
+                # After the signal has been handled, never inside it.
+                QTimer.singleShot(0, lambda: None if self.stopping() else self.window.job_failed(job))
 
         job = self.cli.run(args, title=title, queued=queued, on_done=finished, quiet=quiet)
         # Retries ("Run again", "Run when free") come back through here, with
-        # the same confirmation, on_done and error handling.
-        job.dispatch = lambda new_args: self.run(new_args, title, queued, on_done, quiet)
+        # the same confirmation, on_done, on_job and error handling.
+        job.dispatch = lambda new_args: self.run(new_args, title, queued, on_done, quiet, on_job)
+        if on_job:
+            on_job(job)
         return job
 
     def quit(self):
@@ -123,10 +158,13 @@ class Ctx:
                              "stops them; a download resumes the next time you start it." % names,
                              ok_text="Stop them and quit"):
                 return
-        self.cli.shutdown()
-        # Qt 6 sends every window a close event on quit; the window lets it
-        # through instead of hiding to the tray and saying "still running".
+        # Set first: Qt 6 sends every window a close event on quit, which must
+        # not hide to the tray and say "still running"; and the jobs shutdown()
+        # stops must not open dialogs or notify on their way out.
         self.quitting = True
+        if self.window:
+            self.window.hide()         # nothing on screen looks frozen while halo stops
+        self.cli.shutdown()
         QApplication.quit()
 
     def go(self, page_id, **kw):
@@ -202,12 +240,16 @@ class MainWindow(QMainWindow):
 
         ctx.store.state_changed.connect(self.on_state)
         ctx.store.error.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
-        ctx.cli.busy.connect(self.on_busy)
+        # A job that hits the lock is asked about by Ctx.run, which knows
+        # the caller to report back to when the person declines.
         ctx.cli.job_added.connect(lambda _j: self.update_job_status())
         ctx.cli.job_finished.connect(self.on_job_finished)
+        # Ticks the running job's time in the status bar; runs only while a
+        # job is running or queued and the window is up (update_job_status).
         self.job_timer = QTimer(self, interval=1000)
         self.job_timer.timeout.connect(self.update_job_status)
-        self.job_timer.start()
+        self.on_screen = False      # what the current page was last told (on_show / on_hide)
+        self._filtered = None       # the QWindow whose expose events are watched
         self.nav.setCurrentRow(0)
 
     # -- navigation ------------------------------------------------------------
@@ -284,6 +326,11 @@ class MainWindow(QMainWindow):
             else:
                 pending = sum(1 for j in self.ctx.cli.jobs if j.state == "queued")
                 self.sb_job.setText("%d queued" % pending if pending else "")
+        ticking = self.on_screen and (job is not None or any(j.state == "queued" for j in self.ctx.cli.jobs))
+        if ticking and not self.job_timer.isActive():
+            self.job_timer.start()
+        elif not ticking and self.job_timer.isActive():
+            self.job_timer.stop()
 
     def job_failed(self, job):
         msg = job.error_text() or "exited with code %s" % job.rc
@@ -302,17 +349,17 @@ class MainWindow(QMainWindow):
         if wanted:
             self.show_page("activity")
 
-    def on_busy(self, job):
+    def ask_run_when_free(self, job):
+        """A job hit another halo command's lock: run it when that finishes?"""
         lock = (self.ctx.store.state or {}).get("lock") or {}
         who = "halo %s (pid %s)" % (lock.get("command"), lock.get("pid")) if lock.get("held") else \
             "another halo command"
-        if W.confirm(self, "halo is busy", "%s could not start: %s is running. Run it when that finishes?" % (
-                job.title, who), danger=False, ok_text="Run when free"):
-            self.ctx.cli.retry_when_free(job, self.ctx.store)
+        return W.confirm(self, "halo is busy", "%s could not start: %s is running. Run it when that finishes?" % (
+            job.title, who), danger=False, ok_text="Run when free")
 
     def on_job_finished(self, job):
         self.update_job_status()
-        if job.quiet or not job.queued:
+        if job.quiet or not job.queued or self.ctx.stopping(job):
             return
         long_job = job.elapsed > 20 or job.progress is not None
         if long_job and (not self.isVisible() or not self.isActiveWindow()):
@@ -320,29 +367,56 @@ class MainWindow(QMainWindow):
             self.tray.notify(job.title, "finished" if ok else "failed: %s" % job.error_text(), ok)
 
     # -- window lifecycle ---------------------------------------------------------
+    def is_on_screen(self):
+        """Shown, not minimised, and exposed. Plasma on Wayland may minimise
+        a window without telling it (no state change, no hide event); the
+        compositor then stops exposing it, which Qt does report."""
+        if not self.isVisible() or self.isMinimized():
+            return False
+        handle = self.windowHandle()
+        return handle is None or handle.isExposed()
+
     def update_intervals(self):
-        """Poll fast while the window is on screen, slowly from the tray."""
-        visible = self.isVisible() and not self.isMinimized()
+        """Poll fast while the window is on screen, slowly from the tray, and
+        tell the current page when it goes off screen or comes back, so log
+        followers and charts run only while someone can see them."""
+        visible = self.is_on_screen()
         self.ctx.store.set_interval(5000 if visible else 30000)
         self.ctx.router.set_interval(2000 if visible else 10000)
         self.ctx.telemetry.set_interval(1000 if visible else 10000)
+        if visible != self.on_screen:
+            self.on_screen = visible
+            if self.current:
+                if visible:
+                    self.current.on_show()
+                else:
+                    # Minimised, covered or in the tray: pages stop their
+                    # followers (the log stream, for one).
+                    self.current.on_hide()
+        self.update_job_status()
 
     def changeEvent(self, ev):
         super().changeEvent(ev)
-        self.update_intervals()
+        if ev.type() in (QEvent.Type.WindowStateChange, QEvent.Type.ActivationChange):
+            self.update_intervals()
+
+    def eventFilter(self, obj, ev):
+        if obj is self._filtered and ev.type() == QEvent.Type.Expose:
+            # Exposed or not any more; Qt has updated isExposed() already.
+            QTimer.singleShot(0, self.update_intervals)
+        return super().eventFilter(obj, ev)
 
     def showEvent(self, ev):
         super().showEvent(ev)
+        handle = self.windowHandle()
+        if handle is not None and handle is not self._filtered:
+            handle.installEventFilter(self)
+            self._filtered = handle
         self.update_intervals()
-        if self.current and not ev.spontaneous():
-            self.current.on_show()
 
     def hideEvent(self, ev):
         super().hideEvent(ev)
         self.update_intervals()
-        # In the tray, pages stop their followers (the log stream, for one).
-        if self.current and not ev.spontaneous():
-            self.current.on_hide()
 
     def closeEvent(self, ev):
         if self.ctx.quitting:
@@ -364,16 +438,18 @@ class Tray:
         self.available = QSystemTrayIcon.isSystemTrayAvailable()
         self.icon = None
         self.hinted = False
+        self.look = ("#7f8c8d", False)      # (colour, busy) the icon shows
+        self.tip = "halo"
+        self.last_failed = False
         if not self.available:
             return
-        self.icon = QSystemTrayIcon(status_icon("#7f8c8d"))
-        self.icon.setToolTip("halo")
+        self.icon = QSystemTrayIcon(status_icon(*self.look))
+        self.icon.setToolTip(self.tip)
         self.menu = QMenu()
         self.menu.aboutToShow.connect(self.build_menu)
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(self.activated)
         self.icon.show()
-        self.last_failed = False
         ctx.store.state_changed.connect(self.on_state)
         ctx.router.running_changed.connect(lambda _r: self.on_state(ctx.store.state or {}))
         ctx.telemetry.sampled.connect(self.on_sample)
@@ -408,7 +484,10 @@ class Tray:
             color = "#27ae60" if loaded else "#3daee9"
         else:
             color = "#7f8c8d"
-        self.icon.setIcon(status_icon(color, busy))
+        # Most refreshes change nothing; a new icon only when the look does.
+        if (color, busy) != self.look:
+            self.look = (color, busy)
+            self.icon.setIcon(status_icon(color, busy))
         if svc.get("failed") and not self.last_failed:
             self.notify("halo router failed", "The router stopped with an error. Open Logs for details.", False)
         self.last_failed = bool(svc.get("failed"))
@@ -420,9 +499,12 @@ class Tray:
         st = self.ctx.store.state or {}
         svc = st.get("service") or {}
         loaded = ", ".join(self.ctx.router.loaded_keys()) or "nothing loaded"
-        self.icon.setToolTip("halo — %s\n%s\nGPU %s%% · %.1f W · %.0f °C · GTT %s" % (
+        tip = "halo — %s\n%s\nGPU %s%% · %.1f W · %.0f °C · GTT %s" % (
             "running" if svc.get("active") else "stopped", loaded if svc.get("active") else "",
-            g.get("busy_pct", "?"), g.get("power_w") or 0, g.get("temp_c") or 0, W.human_bytes(g.get("gtt_used"))))
+            g.get("busy_pct", "?"), g.get("power_w") or 0, g.get("temp_c") or 0, W.human_bytes(g.get("gtt_used")))
+        if tip != self.tip:
+            self.tip = tip
+            self.icon.setToolTip(tip)
 
     def build_menu(self):
         m = self.menu
@@ -501,21 +583,91 @@ def quit_running():
     return 0
 
 
+def show_message(page):
+    """The line a second launch sends: "show <page> <token>".
+
+    The page may be empty. The token is the XDG activation token this launch
+    got from the desktop (Plasma's launcher sets XDG_ACTIVATION_TOKEN): on
+    Wayland the compositor lets only a window holding one take the focus."""
+    token = os.environ.get("XDG_ACTIVATION_TOKEN", "").strip()
+    msg = "show %s" % (page or "")
+    return msg + " " + token if token and " " not in token else msg
+
+
+def instance_lock():
+    """Held while a launch decides whether it is the first: two launches at
+    once must not both remove the other's socket and listen."""
+    base = os.environ.get("XDG_RUNTIME_DIR") or ""
+    if not os.path.isdir(base):
+        import tempfile
+        base = tempfile.gettempdir()
+    return QLockFile(os.path.join(base, instance_name() + ".lock"))
+
+
 def single_instance(page):
     """Return a server if this is the first instance; otherwise poke it and return None."""
-    if send_to_running("show %s" % (page or "")):
-        return None
-    name = instance_name()
-    QLocalServer.removeServer(name)
-    server = QLocalServer()
-    server.listen(name)
-    return server
+    from .cli import debug
+    lock = instance_lock()
+    # A crashed launch's lock is stale once its pid is gone; QLockFile sees that.
+    locked = lock.tryLock(5000)
+    if not locked:
+        debug("instance lock busy; going on without it")
+    try:
+        if send_to_running(show_message(page)):
+            return None
+        name = instance_name()
+        # Nobody answered, so a socket left behind is a dead instance's.
+        QLocalServer.removeServer(name)
+        server = QLocalServer()
+        if not server.listen(name):
+            # Lost a race after all (without the lock): the winner takes it.
+            if send_to_running(show_message(page)):
+                return None
+            sys.stderr.write("halo gui: cannot listen on %s: %s; a second launch will open another window\n"
+                             % (name, server.errorString()))
+        return server
+    finally:
+        if locked:
+            lock.unlock()
+
+
+def serve(server, handle):
+    """Read each connection's line without blocking, then hand it to
+    handle(text) and free the connection."""
+
+    def accept():
+        while server.hasPendingConnections():
+            conn = server.nextPendingConnection()
+            if conn is None:
+                break
+            buf = bytearray()
+            done = []
+
+            def finish(c=conn, b=buf, d=done):
+                if not d:
+                    d.append(True)
+                    text = bytes(b).decode("utf-8", "replace")
+                    c.deleteLater()
+                    if text.strip():
+                        handle(text)
+
+            def read(c=conn, b=buf):
+                b.extend(bytes(c.readAll()))
+                if b"\n" in b:
+                    finish()
+
+            conn.readyRead.connect(read)
+            conn.disconnected.connect(lambda c=conn, b=buf: (b.extend(bytes(c.readAll())), finish()))
+            read()           # it may have arrived before the connect
+
+    server.newConnection.connect(accept)
+    return accept
 
 
 def on_message(ctx, text):
-    """Act on a line from another launch: "show [page]" or "quit"."""
+    """Act on a line from another launch: "show [page] [token]" or "quit"."""
     from .cli import debug
-    msg = text.split()
+    msg = text.strip().split(" ")
     window = ctx.window
     if msg[:1] == ["quit"]:
         debug("another launch asked to quit")
@@ -525,6 +677,10 @@ def on_message(ctx, text):
         ctx.quit()
         return
     page = msg[1] if len(msg) > 1 else None
+    token = msg[2] if len(msg) > 2 else ""
+    if token:
+        # Qt's Wayland backend activates with this token, then forgets it.
+        os.environ["XDG_ACTIVATION_TOKEN"] = token
     debug("second launch asked for", page or "the window")
     if page:
         window.show_page(page)
@@ -542,21 +698,30 @@ def install_excepthook():
     """Report errors in slots instead of letting PyQt6 abort the process."""
     import traceback
 
-    shown = []
+    seen = set()        # each distinct error is shown once; a timer slot that keeps failing
+    showing = []        # would otherwise reopen the box on every tick
 
     def hook(kind, value, tb):
         text = "".join(traceback.format_exception(kind, value, tb))
         sys.stderr.write(text)
         app = QApplication.instance()
-        if app and not shown:
-            shown.append(True)
-            box = QMessageBox(QMessageBox.Icon.Critical, "halo GUI error",
-                              "Something went wrong in the halo GUI. halo itself is unaffected.")
-            box.setDetailedText(text)
-            box.exec()
-            shown.clear()
+        if app and not showing and text not in seen:
+            seen.add(text)
+            showing.append(True)
+            try:
+                error_box(text)
+            finally:
+                showing.clear()
 
     sys.excepthook = hook
+    return hook
+
+
+def error_box(text):
+    box = QMessageBox(QMessageBox.Icon.Critical, "halo GUI error",
+                      "Something went wrong in the halo GUI. halo itself is unaffected.")
+    box.setDetailedText(text)
+    box.exec()
 
 
 def main(args):
@@ -583,15 +748,17 @@ def main(args):
     tray = Tray(ctx)
     window = MainWindow(ctx, tray)
 
-    def on_connection():
-        conn = server.nextPendingConnection()
-        conn.waitForReadyRead(300)
-        on_message(ctx, bytes(conn.readAll()).decode())
+    # Out of the socket's signal before acting: "quit" may ask a question.
+    serve(server, lambda text: QTimer.singleShot(0, lambda: on_message(ctx, text)))
 
-    server.newConnection.connect(on_connection)
-    # Anything still running when Qt quits for another reason (session end)
-    # is stopped cleanly rather than SIGKILLed when the objects go away.
-    app.aboutToQuit.connect(cli.shutdown)
+    def about_to_quit():
+        # Anything still running when Qt quits for another reason (session
+        # end) is stopped cleanly rather than SIGKILLed when the objects go
+        # away. After ctx.quit this does nothing: shutdown() runs once.
+        ctx.quitting = True
+        cli.shutdown()
+
+    app.aboutToQuit.connect(about_to_quit)
     store.refresh_all()
     if args.tray and tray.available:
         window.update_intervals()

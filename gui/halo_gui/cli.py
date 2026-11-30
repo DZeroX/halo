@@ -66,7 +66,9 @@ class Job(QObject):
         self.stream = stream and not raw
         self.raw = raw              # plain text out, no --json (help pages)
         self.text = ""
-        self.state = "queued"       # queued, running, done, failed, cancelled, busy
+        # queued, running, done, failed, cancelled, busy (hit another command's
+        # lock), waiting (busy, and runs again once the lock is free)
+        self.state = "queued"
         self.rc = None
         self.doc = None
         # Bounded: a log follower streams for hours.
@@ -80,7 +82,10 @@ class Job(QObject):
         self.started = None
         self.ended = None
         self.proc = None
+        self.pgid = None            # its process group (setsid makes it the pid), for the final SIGKILL
+        self.shutdown = False       # stopped because the app quits: no callbacks, no dialogs
         self._buf = b""
+        self._ebuf = b""
         self._out = b""
         self._last_progress = None
 
@@ -104,10 +109,20 @@ class Job(QObject):
         self.proc.finished.connect(self._on_finished)
         self.proc.errorOccurred.connect(self._on_error)
         self.proc.start()
+        # QProcess's child is never a process group leader, so setsid does
+        # not fork: it makes the process its own group, pid == pgid.
+        self.pgid = int(self.proc.processId()) or None
         debug("start", self.id, self.args)
         self.changed.emit()
 
     def cancel(self):
+        if self.state == "waiting":
+            # It finished once already (busy) and only waits for the lock:
+            # finish again as cancelled, so its caller and the CLI let go.
+            self.state = "cancelled"
+            self.changed.emit()
+            self.finished.emit(self)
+            return
         if self.state == "queued":
             self.state = "cancelled"
             self.ended = time.time()
@@ -133,7 +148,7 @@ class Job(QObject):
 
     @property
     def running(self):
-        return self.state in ("queued", "running")
+        return self.state in ("queued", "running", "waiting")
 
     @property
     def elapsed(self):
@@ -191,8 +206,16 @@ class Job(QObject):
         self.progress = (done, total)
 
     def _on_stderr(self):
-        text = bytes(self.proc.readAllStandardError()).decode("utf-8", "replace")
-        for line in text.splitlines():
+        # Whole lines only: a read can end in the middle of one.
+        self._ebuf += bytes(self.proc.readAllStandardError())
+        if b"\n" not in self._ebuf:
+            return
+        text, self._ebuf = self._ebuf.rsplit(b"\n", 1)
+        self._stderr_lines(text)
+
+    def _stderr_lines(self, data):
+        for line in data.decode("utf-8", "replace").splitlines():
+            line = line.rstrip("\r")
             if line.strip():
                 self.stderr.append(line)
                 if self.stream:
@@ -208,6 +231,9 @@ class Job(QObject):
         if self._buf:
             self._line(self._buf.decode("utf-8", "replace"))
             self._buf = b""
+        if self._ebuf:
+            self._stderr_lines(self._ebuf)
+            self._ebuf = b""
         if status == QProcess.ExitStatus.CrashExit and self.state != "cancelled":
             code = code or 1
         self._finish(code)
@@ -254,7 +280,8 @@ class HaloCli(QObject):
         self._queue = []
         self._current = None
         self._readers = set()
-        self._waiting = []               # jobs to retry when the lock frees
+        self._waiting = {}               # job -> its state_changed handler: retried when the lock frees
+        self.shutting_down = False       # set by shutdown(): finished jobs call nobody back
 
     # -- reads ---------------------------------------------------------------
     # A read command (state, a Hub search, a model card) that has not
@@ -269,7 +296,9 @@ class HaloCli(QObject):
 
         def done(j):
             self._readers.discard(j)
-            if j.rc == 0 and j.doc is not None:
+            if self.shutting_down:
+                pass                     # stopped by the quit: nobody is waiting for it
+            elif j.rc == 0 and j.doc is not None:
                 if callback:
                     callback(j.doc)
             elif error:
@@ -288,7 +317,8 @@ class HaloCli(QObject):
 
         def done(j):
             self._readers.discard(j)
-            callback(j.text, j)
+            if not self.shutting_down:
+                callback(j.text, j)
             j.deleteLater()
 
         job.finished.connect(done)
@@ -302,12 +332,15 @@ class HaloCli(QObject):
         queued=True puts it in line behind other changes (halo would refuse a
         second locked command anyway). queued=False starts it now: benchmarks,
         log followers, doctor.
+
+        on_done(job) runs after the queue has moved on, so a dialog it opens
+        never holds up the next command (or leaves this one shown as working).
         """
         job = Job(args, title=title, queued=queued, stream=True, parent=self)
         job.quiet = quiet          # helpers (log followers, dry runs) stay off the Activity page
+        job.finished.connect(self._on_job_finished)
         if on_done:
             job.finished.connect(lambda j: on_done(j))
-        job.finished.connect(self._on_job_finished)
         self.jobs.append(job)
         self.job_added.emit(job)
         if queued:
@@ -321,7 +354,7 @@ class HaloCli(QObject):
         return self._current
 
     def _pump(self):
-        if self._current is not None:
+        if self._current is not None or self.shutting_down:
             return
         while self._queue:
             job = self._queue.pop(0)
@@ -332,18 +365,21 @@ class HaloCli(QObject):
             return
 
     def _on_job_finished(self, job):
+        # Bookkeeping first: the next queued command starts before anyone
+        # (the status bar, a page, a dialog) hears about this one.
         if job is self._current:
             self._current = None
+        self._stop_waiting(self._waiting.pop(job, None))
+        self._pump()
+        self.job_finished.emit(job)
         if job.state == "busy":
             self.busy.emit(job)
-        self.job_finished.emit(job)
         if job.quiet and job in self.jobs:
             # Helpers (log followers, dry runs, doctor) are not listed on the
             # Activity page; drop them so they do not pile up. The page that
             # started one keeps it alive as long as it holds a reference.
             self.jobs.remove(job)
             job.setParent(None)
-        self._pump()
 
     def retry(self, job, keep_yes=False):
         """Run a finished job again.
@@ -358,25 +394,45 @@ class HaloCli(QObject):
         return self.run(args, title=job.title, queued=job.queued, quiet=job.quiet)
 
     def retry_when_free(self, job, state_store):
-        """Re-queue a job that hit the lock once the other command finishes."""
-        self._waiting.append(job)
-        timer = QTimer(self)
-        timer.setInterval(2000)
+        """Re-queue a job that hit the lock once the other command finishes.
 
-        def poll():
-            lock = (state_store.state or {}).get("lock") or {}
-            if not lock.get("held"):
-                timer.stop()
-                timer.deleteLater()
-                if job in self._waiting:
-                    self._waiting.remove(job)
-                    # Already confirmed; it only waited for the lock.
-                    self.retry(job, keep_yes=True)
-            else:
-                state_store.refresh()
+        No polling: halo's lock file is watched, so the store reports the
+        moment it is released (and its own timer is the fallback). Meanwhile
+        the job is "waiting": listed as pending, and Cancel drops it."""
+        if job in self._waiting or self.shutting_down:
+            return
+        job.state = "waiting"
+        job.changed.emit()
 
-        timer.timeout.connect(poll)
-        timer.start()
+        def check(st):
+            if job.state != "waiting":
+                self._stop_waiting(self._waiting.pop(job, None))
+                return
+            if ((st or {}).get("lock") or {}).get("held"):
+                return
+            self._stop_waiting(self._waiting.pop(job, None))
+            job.state = "busy"           # replaced by the new run
+            job.changed.emit()
+            # Already confirmed; it only waited for the lock.
+            self.retry(job, keep_yes=True)
+
+        self._waiting[job] = (state_store, check)
+        state_store.state_changed.connect(check)
+        # The lock was held a moment ago; read again rather than trust a
+        # state from before the busy run.
+        state_store.refresh()
+
+    @staticmethod
+    def _stop_waiting(entry):
+        if entry:
+            store, check = entry
+            try:
+                store.state_changed.disconnect(check)
+            except TypeError:
+                pass
+
+    def waiting(self):
+        return list(self._waiting)
 
     def clear_finished(self):
         for j in self.jobs:
@@ -385,22 +441,40 @@ class HaloCli(QObject):
         self.jobs = [j for j in self.jobs if j.running]
 
     def pending(self):
-        """Commands that change things and have not finished: running or queued."""
+        """Commands that change things and have not finished: running, queued,
+        or waiting for another command's lock."""
         return [j for j in self.jobs if j.queued and j.running]
 
     def shutdown(self, wait_ms=8000):
         """Stop everything still running, the way Cancel does: SIGTERM to each
         process group, so halo's exit hook runs and a download's hf process
-        and progress sampler stop with it. Queued jobs that never started are
-        dropped. The app asks before quitting with changes in progress."""
-        import time as _t
-        for job in list(self.jobs) + list(self._readers):
-            if job.state == "queued":
+        and progress sampler stop with it. Queued and waiting jobs are dropped.
+        Whatever has not ended after wait_ms gets SIGKILL, the whole group.
+        Jobs stopped here call nobody back. Safe to call twice; the second
+        call does nothing. The app asks before quitting with changes in
+        progress."""
+        if self.shutting_down:
+            return
+        self.shutting_down = True
+        jobs = list(self.jobs) + list(self._readers)
+        for job in jobs:
+            if job.running:
+                job.shutdown = True
                 job.cancel()
-            elif job.running:
-                job.cancel()
-        deadline = _t.time() + wait_ms / 1000
-        for job in list(self.jobs):
-            if job.proc is not None:
-                left = max(0, int((deadline - _t.time()) * 1000))
+        deadline = time.monotonic() + wait_ms / 1000
+        for job in jobs:
+            if job.proc is not None and job.proc.state() != QProcess.ProcessState.NotRunning:
+                left = max(0, int((deadline - time.monotonic()) * 1000))
                 job.proc.waitForFinished(left)
+        # A QTimer cannot escalate while this blocks, and QProcess's own
+        # cleanup kills only the group leader: SIGKILL every group still
+        # there (halo that ignored SIGTERM, or the hf and sampler it left).
+        for job in jobs:
+            if job.shutdown and job.pgid:
+                try:
+                    os.killpg(job.pgid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+        for job in jobs:
+            if job.proc is not None and job.proc.state() != QProcess.ProcessState.NotRunning:
+                job.proc.waitForFinished(1000)
