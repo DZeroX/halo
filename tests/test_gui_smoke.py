@@ -689,6 +689,19 @@ try:
     t("quit message quits", quits == [1], quits)
     ctx.quit = real_quit
 
+    # Qt 6 closes windows on quit: that close must not hide to the tray and
+    # notify "still running".
+    hints = []
+    real_hint = tray.hint_once
+    tray.hint_once = lambda: hints.append(1)
+    from PyQt6.QtGui import QCloseEvent
+    ev = QCloseEvent()
+    ctx.quitting = True
+    win.closeEvent(ev)
+    t("closing while quitting is accepted", ev.isAccepted() and not hints, (ev.isAccepted(), hints))
+    ctx.quitting = False
+    tray.hint_once = real_hint
+
     # A confirming --yes goes before "--"; a note that reads "--yes" stays the note.
     from halo_gui.cli import split_yes
     t("trailing --yes becomes the global option", split_yes(["models", "clean", "--yes"]) == (True, ["models", "clean"]))

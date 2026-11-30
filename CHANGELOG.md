@@ -66,7 +66,10 @@ running app to quit, and still confirms first if a download or other change is
 in progress. The menu entry that `halo gui --install-desktop` writes now has a
 "Quit halo GUI" action, so right-clicking halo in the launcher or on the
 taskbar closes it. Run `--install-desktop` again to pick up the action. The app
-also has a new icon.
+also has a new icon, and `--install-desktop` tells Plasma to reload icons so the
+menu shows it without logging out. Quitting no longer pops up "halo is still
+running": Qt 6 closes every window on quit, and the window took that close
+for "hide to the tray".
 
 **Upstream.** stable-diffusion.cpp b3319c0 (FLUX.3, LTX-2.5, MiniMax-H3 and
 HyperFlow support).

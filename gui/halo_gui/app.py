@@ -85,6 +85,7 @@ class Ctx:
         self.router = router
         self.telemetry = telemetry
         self.window = None
+        self.quitting = False
 
     def run(self, args, title=None, queued=True, on_done=None, quiet=False):
         """Run a halo command. Failures are reported unless the caller handles them."""
@@ -123,6 +124,9 @@ class Ctx:
                              ok_text="Stop them and quit"):
                 return
         self.cli.shutdown()
+        # Qt 6 sends every window a close event on quit; the window lets it
+        # through instead of hiding to the tray and saying "still running".
+        self.quitting = True
         QApplication.quit()
 
     def go(self, page_id, **kw):
@@ -341,7 +345,9 @@ class MainWindow(QMainWindow):
             self.current.on_hide()
 
     def closeEvent(self, ev):
-        if self.tray.available:
+        if self.ctx.quitting:
+            ev.accept()
+        elif self.tray.available:
             self.tray.hint_once()
             ev.ignore()
             self.hide()

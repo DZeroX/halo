@@ -37,7 +37,20 @@ def install_icon():
     dest = os.path.join(data_home(), "icons", "hicolor", "scalable", "apps", "halo.svg")
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     shutil.copyfile(paths.resource("halo.svg"), dest)
+    icons_changed()
     return "halo"
+
+
+def icons_changed():
+    """Tell running KDE apps (the Plasma menu, the taskbar) to reload icons.
+
+    They cache icon lookups, so an icon installed after Plasma started stays
+    blank in the menu until this signal or the next login. Best effort."""
+    import subprocess
+    if shutil.which("dbus-send") and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        subprocess.run(["dbus-send", "--session", "--type=signal", "/KIconLoader",
+                        "org.kde.KIconLoader.iconChanged", "int32:0"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
 
 
 def write_entry(path, extra=""):
