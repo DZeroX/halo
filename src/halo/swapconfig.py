@@ -283,7 +283,11 @@ def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], he
     names = {k: "m%d" % (i + 1) for i, k in enumerate(keys)}
     gen: dict[str, list[str]] = {m: [k for k in keys if mode_of(h, key_slots[k]) == m] for m in S.GEN_KINDS}
     in_gen = {k for m in S.GEN_KINDS for k in gen[m]}
-    always = [k for k in aux if k not in in_gen]
+    # Only the small helper kinds stay loaded in every mode; a chat model in
+    # the aux group is part of text mode, which keeps it resident there.
+    always = [k for k in aux if k not in in_gen and mode_of(h, key_slots[k]) == "text"
+              and not any(S.slot_kind(h, s) == "chat" for s in key_slots[k])]
+    text_aux = [k for k in aux if k not in in_gen and k not in always]
 
     def alt(members: list[str]) -> list[str]:
         members = [k for k in members if k not in in_gen]
@@ -297,7 +301,7 @@ def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], he
         return " & ".join(terms + [names[k] for k in always])
 
     sets: list[tuple[str, str]] = []
-    text = alt(heavy) + alt(fast)
+    text = alt(heavy) + alt(fast) + [names[k] for k in text_aux]
     if text or always:
         sets.append(("text", expr(text)))
     for m in S.GEN_KINDS:

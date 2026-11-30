@@ -245,22 +245,26 @@ def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> d
             except ValueError:
                 pass
         row["mode"] = mode
+        row["kind"] = kind
         row["total"] = jsonfmt.num(total)
         keys.append(row)
     gtt = h.gtt_gib * 1073741824
     # The router runs one mode at a time. Text: one heavy, one fast and the
     # small aux models; image or video: the largest such model and the aux.
     text = [k for k in keys if k["mode"] == "text"]
-    aux = sum(k["total"] for k in text if k["group"] == "aux")
+    # The small helpers (embedding, rerank, speech) stay in every mode; a chat
+    # model in the aux group only in text mode.
+    helpers = sum(k["total"] for k in text if k["group"] == "aux" and k["kind"] != "chat")
+    chat_aux = sum(k["total"] for k in text if k["group"] == "aux" and k["kind"] == "chat")
     modes: dict[str, Any] = {}
     if text:
         heavy = max([k["total"] for k in text if k["group"] == "heavy"], default=0)
         fast = max([k["total"] for k in text if k["group"] == "fast"], default=0)
-        modes["text"] = jsonfmt.num(heavy + fast + aux)
+        modes["text"] = jsonfmt.num(heavy + fast + helpers + chat_aux)
     for m in S.GEN_KINDS:
         gen = [k["total"] for k in keys if k["mode"] == m]
         if gen:
-            modes[m] = jsonfmt.num(max(gen) + aux)
+            modes[m] = jsonfmt.num(max(gen) + helpers)
     worst = jsonfmt.num(max(modes.values(), default=0))
     return {"keys": keys, "gtt": gtt, "modes": modes, "worst_case": worst, "headroom": jsonfmt.num(gtt - worst),
             "fits": worst <= gtt, "note": NOTE}

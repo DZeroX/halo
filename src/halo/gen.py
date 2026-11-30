@@ -198,22 +198,34 @@ def progress_text(st: dict[str, Any]) -> str:
 
 def run(h: Halo, slot: str, body: dict[str, Any], on_progress: Callable[[dict[str, Any]], None] | None = None,
         should_cancel: Callable[[], bool] | None = None, poll: float = 1.0) -> dict[str, Any]:
-    """Submit and wait. Returns the finished job document."""
+    """Submit and wait. Returns the finished job document. Ctrl-C cancels
+    the job on the server too."""
     jid = submit(h, slot, body)
-    while True:
-        if should_cancel and should_cancel():
-            cancel(h, slot, jid)
-            raise GenError("cancelled")
-        st = status(h, slot, jid)
-        if on_progress:
-            on_progress(st)
-        s = st.get("status")
-        if s == "completed":
-            return st
-        if s in ("failed", "cancelled"):
-            err = st.get("error") or {}
-            raise GenError("generation %s: %s" % (s, err.get("message") or err.get("code") or "no reason given"))
-        time.sleep(poll)
+    try:
+        while True:
+            if should_cancel and should_cancel():
+                cancel(h, slot, jid)
+                raise GenError("cancelled")
+            try:
+                st = status(h, slot, jid)
+            except GenError as e:
+                # sd-server works on a job in the background, so the router sees
+                # no request in flight: a request for a model of another mode
+                # unloads it mid-job, and the job is gone with it.
+                raise GenError("lost the job (%s). Most likely a request for a model of another mode unloaded "
+                               "the %s model; try again when nothing else needs the GPU" % (e, slot)) from None
+            if on_progress:
+                on_progress(st)
+            s = st.get("status")
+            if s == "completed":
+                return st
+            if s in ("failed", "cancelled"):
+                err = st.get("error") or {}
+                raise GenError("generation %s: %s" % (s, err.get("message") or err.get("code") or "no reason given"))
+            time.sleep(poll)
+    except KeyboardInterrupt:
+        cancel(h, slot, jid)
+        raise
 
 
 def output_dir(h: Halo, kind: str) -> str:

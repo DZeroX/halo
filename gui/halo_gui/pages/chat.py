@@ -777,7 +777,7 @@ class GenTab(QWidget):
 
     def fill_slots(self):
         names = [s["slot"] for s in self.ctx.store.slots() if not s.get("empty") and s.get("kind") == self.KIND]
-        if names != [self.slot.itemText(i) for i in range(self.slot.count())]:
+        if names != [self.slot.itemText(i) for i in range(self.slot.count())] and not self.job:
             self.slot.clear()
             self.slot.addItems(names)
         if not self.job:
@@ -858,6 +858,7 @@ class GenTab(QWidget):
             self.status.setText("error: %s" % e)
             return
         self.cancelled = False
+        self.job_slot = slot
         self.go.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.started = time.time()
@@ -883,7 +884,7 @@ class GenTab(QWidget):
     def poll(self):
         if not self.job or self.job == "pending":
             return
-        h, gen = self.halo()
+        from halo import gen
 
         def got(st):
             if not isinstance(st, dict) or not self.job:
@@ -891,8 +892,9 @@ class GenTab(QWidget):
             s = st.get("status")
             if s == "completed":
                 self.timer.stop()
+                h, _gen = self.halo()
                 try:
-                    files = gen.save(h, self.slot.currentText(), self.body, st)
+                    files = gen.save(h, self.job_slot, self.body, st)
                 except (gen.GenError, OSError) as e:
                     return self.finish("error: %s" % e)
                 self.files = files

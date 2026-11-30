@@ -448,6 +448,33 @@ jq '(.models[] | select(.id == "sd-turbo") | .args) = "--steps 4; rm -rf /"' "$s
 run _regen
 check "unsafe catalog args never reach the command" bash -c "! grep -q 'rm -rf' '$sb/cfg/halo/llama-swap.yaml'"
 
+echo "Modes: text, image and video one at a time"
+stage "$SHARED" coder/q.gguf paint/sd_turbo-f16-q8_0.gguf embed/nomic.gguf side/q.gguf
+run slots add paint --kind image >/dev/null
+run slots add embed --kind embedding >/dev/null
+run slots add side --kind chat --group aux >/dev/null
+run models select paint sd-turbo >/dev/null
+run models select embed nomic-embed-1.5 >/dev/null
+run models select side granite-4-small >/dev/null
+run models refresh paint >/dev/null
+jq '. + {"nomic-embed-1.5": {quant: "Q8_0", bytes: 1, files: ["nomic.gguf"]},
+        "granite-4-small": {quant: "Q8_0", bytes: 1, files: ["q.gguf"]}}' "$sb/cfg/halo/resolved.json" >"$sb/r" \
+  && mv "$sb/r" "$sb/cfg/halo/resolved.json"
+run _regen
+sets=$(sed -n '/^        sets:/,/^$/p' "$sb/cfg/halo/llama-swap.yaml")
+var() { sed -n "s/^          \(m[0-9]*\): \"$1\"\$/\1/p" "$sb/cfg/halo/llama-swap.yaml"; }
+img=$(grep '^          image:' <<<"$sets")
+txt=$(grep '^          text:' <<<"$sets")
+check "image mode keeps the embedding model" grep -qw "$(var embed)" <<<"$img"
+check "image mode has no chat model" bash -c "! grep -qw '$(var qwen3.6-35b)' <<<'$img'"
+check "not even a chat model in the aux group" bash -c "[ -n '$(var side)' ] && ! grep -qw '$(var side)' <<<'$img'"
+check "text mode has both chat models and the embedding model" bash -c \
+  "grep -qw '$(var qwen3.6-35b)' <<<'$txt' && grep -qw '$(var side)' <<<'$txt' && grep -qw '$(var embed)' <<<'$txt'"
+check "modes config validates" validate
+out=$(run plan --json)
+expect "plan has a text and an image mode" "$(jq -r '.modes | keys | join(",")' <<<"$out")" "image,text"
+expect "the worst case is the larger mode" "$(jq -r '(.worst_case == ([.modes[]] | max))' <<<"$out")" "true"
+
 echo "Image models in parts (diffusion model, text encoder, VAE)"
 stage "$SHARED" coder/q.gguf paint/qwen-image-2.1-turbo-Q8_0.gguf paint/Qwen3VL-8B-Instruct-Q8_0.gguf \
   paint/vae/qwen_image_2.1_vae_bf16.safetensors paint/old-leftover.gguf

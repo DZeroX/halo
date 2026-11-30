@@ -15,6 +15,7 @@ rc=0
       "kv_layers": 0,
       "layers": 0,
       "mode": "text",
+      "kind": "chat",
       "total": 1610612737
     }
   ],

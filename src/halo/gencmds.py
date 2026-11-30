@@ -108,8 +108,7 @@ def _generate(h: Halo, kind: str, args: list[str]) -> None:
     except KeyboardInterrupt:
         if tty:
             sys.stderr.write("\n")
-        raise o.die("interrupted; the server finishes the job on its own (halo unload %s stops it)" % (
-            slot or kind)) from None
+        raise o.die("interrupted; the job was cancelled") from None
     if tty and last[0]:
         sys.stderr.write("\r\033[K")
     if h.json:
