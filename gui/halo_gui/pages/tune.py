@@ -21,15 +21,28 @@ class TunePage(Page):
 
     def on_show(self):
         if not self.loaded:
-            self.ctx.cli.read(["tune"], self.render)
+            self.ctx.cli.read(["tune"], self.render, self.failed)
 
-    def render(self, doc):
-        self.loaded = True
+    def clear(self):
         lay = self.items_box.layout_
         while lay.count():
             w = lay.takeAt(0).widget()
             if w:
                 w.deleteLater()
+        return lay
+
+    def failed(self, job):
+        # Say why the page is empty; the next visit tries again.
+        lay = self.clear()
+        msg = W.dim_label("Could not read the tuning report (halo tune): %s" % (
+            job.error_text() or "exit %s" % job.rc))
+        msg.setObjectName("tune-error")
+        lay.addWidget(msg)
+        lay.addWidget(W.button("Try again", self.on_show, "view-refresh"))
+
+    def render(self, doc):
+        self.loaded = True
+        lay = self.clear()
         lay.addWidget(W.dim_label("Detected GTT right now: %s GiB." % doc.get("gtt_gib")))
         for it in doc.get("items") or []:
             card = W.Card(it["title"])

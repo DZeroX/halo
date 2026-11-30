@@ -2,6 +2,7 @@ import collections
 import time
 
 from PyQt6.QtCore import QTimer
+from PyQt6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import QCheckBox, QComboBox, QSpinBox, QTabWidget, QVBoxLayout, QWidget
 
 from .. import widgets as W
@@ -75,6 +76,9 @@ class LogsPage(Page):
 
     def on_show(self):
         self.restart()
+        # The stream starts with llama-swap's buffered history: start from an
+        # empty view so that history is not shown twice.
+        self.live.clear()
         self.ctx.router.follow_logs(True)
 
     def on_hide(self):
@@ -110,21 +114,50 @@ class LogsPage(Page):
         self.show_line(ev)
 
     def redraw(self):
-        self.view.clear()
-        for ev in self.received:
-            self.show_line(ev)
+        """Show the received lines again under the current level and filter,
+        in one pass: one document edit, not one append per line."""
+        self._filter_timer.stop()
+        want, f = self.level.currentIndex(), self.filter.text().lower()
+        lines = [x for x in (self.format_line(ev, want, f) for ev in self.received) if x]
+        self.view.setUpdatesEnabled(False)
+        try:
+            self.view.clear()
+            if not any(color for _t, color in lines):
+                if lines:
+                    self.view.setPlainText("\n".join(t for t, _c in lines))
+            else:
+                cur = QTextCursor(self.view.document())
+                cur.beginEditBlock()
+                plain = QTextCharFormat()
+                for i, (text, color) in enumerate(lines):
+                    if i:
+                        cur.insertBlock()
+                    fmt = plain
+                    if color is not None:
+                        fmt = QTextCharFormat()
+                        fmt.setForeground(QColor(color))
+                    cur.insertText(text, fmt)
+                cur.endEditBlock()
+        finally:
+            self.view.setUpdatesEnabled(True)
+        bar = self.view.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def format_line(self, ev, want, f):
+        """(text, color) for a received line, or None when filtered out."""
+        prio = ev.get("prio", 6)
+        if (want == 1 and prio > 4) or (want == 2 and prio > 3):
+            return None
+        msg = ev.get("msg", "")
+        if f and f not in msg.lower():
+            return None
+        ts = time.strftime("%b %d %H:%M:%S ", time.localtime(ev["ts"])) if ev.get("ts") else ""
+        return ts + msg, PRIO_COLOR.get(prio)
 
     def show_line(self, ev):
-        prio = ev.get("prio", 6)
-        want = self.level.currentIndex()
-        if (want == 1 and prio > 4) or (want == 2 and prio > 3):
-            return
-        msg = ev.get("msg", "")
-        f = self.filter.text().lower()
-        if f and f not in msg.lower():
-            return
-        ts = time.strftime("%b %d %H:%M:%S ", time.localtime(ev["ts"])) if ev.get("ts") else ""
-        self.view.add(ts + msg, PRIO_COLOR.get(prio))
+        line = self.format_line(ev, self.level.currentIndex(), self.filter.text().lower())
+        if line:
+            self.view.add(*line)
 
     def load_requests(self):
         if not self.ctx.store.active:

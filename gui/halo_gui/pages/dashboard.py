@@ -112,16 +112,26 @@ class DashboardPage(Page):
                                 if lock.get("held") else "")
 
         # Models: one row per swap key, with the slots it serves.
-        while self.models_box.count():
-            item = self.models_box.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
         loaded = {m.get("model"): m.get("state") for m in self.ctx.router.running}
         keys = {}
         for s in st.get("slots") or []:
             if s.get("empty"):
                 continue
             keys.setdefault(s.get("swap_key"), []).append(s)
+        # Rebuild the rows (and their Unload / Load now buttons) only when
+        # what they show changed: the 5-second poll must not swallow a click
+        # or move the focus.
+        fp = (bool(active), tuple(
+            (key, tuple(s["slot"] for s in slots), slots[0].get("selected"), slots[0].get("quant"),
+             slots[0].get("bytes"), slots[0].get("status"), loaded.get(key))
+            for key, slots in keys.items()))
+        if fp == getattr(self, "_models_fp", None):
+            return
+        self._models_fp = fp
+        while self.models_box.count():
+            item = self.models_box.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
         if not keys:
             self.models_box.addWidget(W.dim_label("No models selected. Choose some on the Slots page."))
         for key, slots in keys.items():

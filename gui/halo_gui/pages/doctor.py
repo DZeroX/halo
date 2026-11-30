@@ -24,6 +24,7 @@ class DoctorPage(Page):
         self.add(self.tree, 1)
         self.events = []
         self.ran = False
+        self.job = None
 
     def on_show(self):
         if not self.ran:
@@ -31,12 +32,22 @@ class DoctorPage(Page):
 
     def run(self):
         self.ran = True
+        self.stop()
         self.tree.clear()
         self.events = []
         self.section = None
+        self.summary.setText("Running…")
         job = self.ctx.run(["doctor"], "Doctor", queued=False, quiet=True)
-        job.message.connect(self.on_event)
-        job.finished.connect(lambda j: self.done())
+        self.job = job
+        # Only the newest run reports here: a run replaced by "Run again"
+        # may still flush lines or finish, and must not mix into this one.
+        job.message.connect(lambda ev, j=job: self.on_event(ev) if j is self.job else None)
+        job.finished.connect(lambda j: self.done() if j is self.job else None)
+
+    def stop(self):
+        old, self.job = self.job, None
+        if old is not None and old.running:
+            old.cancel()
 
     def on_event(self, ev):
         kind, msg = ev.get("ev"), ev.get("msg", "")

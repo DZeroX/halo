@@ -59,12 +59,26 @@ class BenchPage(Page):
 
     def fill_slots(self, want=None):
         current = want or self.slot.currentText()
-        names = [s["slot"] for s in self.ctx.store.slots() if s.get("status") == "downloaded"]
+        # llama-bench measures text models only: image, video, speech and
+        # embedding slots are not offered.
+        names = [s["slot"] for s in self.ctx.store.slots()
+                 if s.get("status") == "downloaded" and (s.get("kind") or "chat") == "chat"]
         if names != [self.slot.itemText(i) for i in range(self.slot.count())]:
             self.slot.clear()
             self.slot.addItems(names)
         if current in names:
             self.slot.setCurrentText(current)
+        self.slot.setPlaceholderText("no downloaded chat slot" if not names else "")
+        self.slot.setToolTip("" if names else self.NO_SLOT)
+
+    NO_SLOT = ("No chat slot has its model downloaded. Download one on the Slots page; image, video, speech and "
+               "embedding slots cannot be benchmarked.")
+
+    def chosen_slot(self):
+        slot = self.slot.currentText()
+        if not slot:
+            W.info(self, "Benchmarks", self.NO_SLOT)
+        return slot
 
     def loaded(self, slot):
         s = next((x for x in self.ctx.store.slots() if x["slot"] == slot), {})
@@ -89,14 +103,14 @@ class BenchPage(Page):
         self.ctx.run(["unload", slot], "Unload %s" % slot, queued=False, on_done=unloaded)
 
     def run_bench(self):
-        slot = self.slot.currentText()
+        slot = self.chosen_slot()
         if not slot:
             return
         args = ["bench", slot] + (["--save-pp"] if self.save_pp.isChecked() else [])
         self.prepare(slot, lambda: self.start(args, "Benchmark %s" % slot))
 
     def run_ctx(self):
-        slot = self.slot.currentText()
+        slot = self.chosen_slot()
         if not slot:
             return
         sizes = self.sizes.text().split()
