@@ -61,12 +61,9 @@ which now includes image and video models, and the guard waits while a
 generation runs. LTX-2.5's VAE decodes in tiles: decoded whole, a 5 s clip
 ran one GPU dispatch past the kernel's compute timeout and reset the GPU.
 
-**Desktop app: start and quit from the menu.** `halo gui --quit` asks the
-running app to quit, and still confirms first if a download or other change is
-in progress. The menu entry that `halo gui --install-desktop` writes now has a
-"Quit halo GUI" action, so right-clicking halo in the launcher or on the
-taskbar closes it. Run `--install-desktop` again to pick up the action. The app
-also has a new icon, and `--install-desktop` tells Plasma to reload icons so the
+**Desktop app.** `halo gui --quit` asks the running app to quit, and still
+confirms first if a download or other change is in progress. The app has a
+new icon, and `--install-desktop` tells Plasma to reload icons so the
 menu shows it without logging out. Quitting no longer pops up "halo is still
 running": Qt 6 closes every window on quit, and the window took that close
 for "hide to the tray".

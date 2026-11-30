@@ -184,7 +184,7 @@ halo gui                       # needs python-pyqt6
 halo gui --install-desktop     # add it to the application menu
 halo gui --autostart on        # start in the system tray at login
 halo gui --tray                # start hidden in the tray
-halo gui --quit                # quit the running app (or right-click its menu entry → Quit halo GUI)
+halo gui --quit                # quit the running app
 ```
 
 ### Recommended but optional
@@ -263,9 +263,8 @@ loaded, red when it failed; its menu starts, stops and restarts the router,
 switches slot models, loads and unloads, and opens any page. You get a
 notification when a long download or build finishes while the window is
 hidden. Starting `halo gui` again brings the running window forward
-(`halo gui --page slots` opens it on a page), and `halo gui --quit`, or
-"Quit halo GUI" on the menu entry's right-click menu, quits it (asking first
-if a change is still running); `HALO_GUI_DEBUG=1` logs every
+(`halo gui --page slots` opens it on a page), and `halo gui --quit` quits it
+(asking first if a change is still running); `HALO_GUI_DEBUG=1` logs every
 command the app runs to stderr.
 
 A test (`tests/test_gui_smoke.py`) reads the command list from halo's Python

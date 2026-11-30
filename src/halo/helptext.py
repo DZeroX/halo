@@ -1153,8 +1153,7 @@ never changes power profiles or anything system-wide.
 
 The desktop app. Everything it does goes through this CLI, so the same locks,
 checks and confirmations apply. Closing the window keeps it in the system
-tray; quit from the tray menu, the menu entry's right-click "Quit halo GUI",
-or --quit.
+tray; quit from the tray menu or with --quit.
 
   --tray              start hidden in the tray
   --page PAGE         open on a page: dashboard, slots, chat, catalog, hub,

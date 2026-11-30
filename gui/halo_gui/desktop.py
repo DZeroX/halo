@@ -16,12 +16,6 @@ Terminal=false
 Categories=Development;
 Keywords=llm;llama;ai;models;
 StartupWMClass=halo
-Actions=quit;
-
-[Desktop Action quit]
-Name=Quit halo GUI
-Icon=application-exit
-Exec={exec_} gui --quit
 """
 
 
