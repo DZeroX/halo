@@ -6,7 +6,7 @@ rc=0
   Add one with: halo slots add <name> --kind chat|embedding|rerank|stt|image|video
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml cac246517fc1c485
+cfg/halo/llama-swap.yaml 5be6daa95b082896
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json e1715531f04b0b10
 cfg/halo/resolved.json 03825ff1d992d7fd

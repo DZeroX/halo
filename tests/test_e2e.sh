@@ -124,8 +124,18 @@ out=$(curl -s --max-time 900 -H "Authorization: Bearer $key" -H 'Content-Type: a
   "$(url /v1/images/generations)")
 jq -r '.data[0].b64_json // empty' <<<"$out" | base64 -d >"$root/fox.png" 2>/dev/null
 check "image generation returns a PNG" bash -c "file '$root/fox.png' | grep -q 'PNG image data, 512 x 512'"
-expect "aux models stay loaded beside chat" \
-  "$(h status --json | jq '[.running.running[] | select(.state == "ready") | .model] | sort | join(",")')" '"coder,ears,embed,paint,rr"'
+expect "image mode: the chat model unloads, the helpers stay" \
+  "$(h status --json | jq '[.running.running[] | select(.state == "ready") | .model] | sort | join(",")')" '"ears,embed,paint,rr"'
+expect "halo mode says image" "$(h mode)" "image"
+out=$(h image "a lighthouse in a storm" --size 512x512 --seed 3 -o "$root/gen/" --json)
+check "halo image writes a PNG" bash -c "file \"\$(jq -r '.files[0]' <<<'$out')\" | grep -q 'PNG image data, 512 x 512'"
+check "with its sidecar" jqe '.seed == 3' "$(cat "$(jq -r '.files[0]' <<<"$out" | sed 's/png$/json/')")"
+out=$(h ask coder "Reply with exactly the word: pong" --max-tokens 400 --json)
+check "a chat request switches back to text" jqe '.content | ascii_downcase | test("pong")' "$out"
+expect "and the image model unloads" \
+  "$(h status --json | jq '[.running.running[] | select(.state == "ready") | .model] | sort | join(",")')" '"coder,ears,embed,rr"'
+check "halo mode switches ahead of time" h mode image
+expect "halo mode says image again" "$(h mode)" "image"
 
 echo "The GUI's chat client against the real router"
 gui_out=$(cd "$repo/gui" && env QT_QPA_PLATFORM=offscreen XDG_CONFIG_HOME="$root/cfg" HALO_PORT="$port" /usr/bin/python3 - <<'PY'

@@ -1,5 +1,5 @@
 $ halo --version
 rc=0
 --- stdout
-halo 3.1
+halo 3.2
 --- stderr

@@ -4,7 +4,7 @@ error: unknown setting HALO_NOPE (see: halo config --show)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 5117e452fcbfdba3
-cfg/halo/llama-swap.yaml 3c193010636a1185
+cfg/halo/llama-swap.yaml 76d7dfee73abec11
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

@@ -1,5 +1,69 @@
 # Changelog
 
+## 3.2 (2026-11-30)
+
+**Video.** A new slot kind, `video`, served by the same stable-diffusion.cpp
+server as images, with sound. `halo video "prompt"` saves a clip (AVI with
+sound, or WebM with `--no-audio`) to `~/Videos/halo`; `--image` animates a
+picture, `--end-image` sets the last frame, `--seconds` or `--frames` and
+`--fps` set the length. The catalog has `hyperflow-h3-flash` (MiniMax-H3, the
+open-weights leader, distilled to 4 steps: 5.5 min per 5 s clip at 768x432)
+and `ltx-2.5-distilled` (3.4 min, less faithful to prompts).
+
+**Better images.** `minimax-h3-image` replaces `qwen-image-2.1-turbo` as the
+image model: 21 s per 1024x1024 picture against 45 s, and second among
+open-weights models on Artificial Analysis's board. `halo image "prompt"`
+saves PNGs to `~/Pictures/halo` with `--size`, `--steps`, `--seed`,
+`--negative`, `-n`, `--image` (img2img) and `--ref` (editing). Every result
+gets a JSON file beside it recording how it was made. `sdxl-turbo` leaves the
+catalog.
+
+Measured on this machine (stable-diffusion.cpp b3319c0, Vulkan/RADV), each
+mode with the whole machine:
+
+| images, 1024x1024 | per image | | video, 5 s 768x432 with sound | per clip |
+|---|---|---|---|---|
+| MiniMax-H3-Image Q8_0 | 21 s | | LTX-2.5 distilled | 3.4 min |
+| Z-Image-Turbo | 36 s | | HyperFlow H3 Flash, 4 steps | 5.5 min |
+| Qwen-Image-2.1-Turbo | 45 s | | HyperFlow H3 Flash, 6 steps | 7.9 min |
+| FLUX.3 Image Klein | 55 s | | MiniMax-H3 (full) | 27 min |
+| Krea 2 Turbo | 66 s | | | |
+
+**Uncensored, as far as it goes.** Both MiniMax models use the Ultra-Heretic
+abliteration of their Qwen3-VL-32B text encoder, the closest to the stock
+encoder of the abliterations that load (the abliterated Z-Image encoders
+tried made pictures follow prompts less well). The diffusion weights are
+not abliterated, so halo now takes LoRAs: files in
+`~/.local/share/halo/loras/<slot>/`, applied with `--lora NAME[:WEIGHT]`.
+
+**One mode at a time.** The router now runs text (one heavy and one fast
+chat model, plus the small embedding, rerank and speech models), image or
+video, never two together, so each gets the whole machine. It uses
+llama-swap's matrix router: a request for a model of another mode unloads
+the current one first. `halo mode` shows the loaded mode and switches ahead
+of time; `halo plan` sizes each mode on its own, with the measured peak for
+image and video models (`peak_gib`). Image slots no longer stay loaded
+beside the chat models.
+
+**Everywhere.** The desktop app's Chat page has a rebuilt Images tab (sizes up
+to 2048, steps, seed, negative prompt, start from a picture, progress and
+cancel), a Video tab with a player, and mode buttons. halo-mcp has
+`generate_image` (the picture comes back as image content too) and
+`generate_video`. `halo export pi --write` also registers halo's MCP server in
+Pi's `mcp.json`, with a timeout long enough for a clip.
+
+**Fixes found on the way.** sd-server runs jobs in the background, so a
+request for another mode can unload it mid-job: halo says so, and no longer
+polls the job through `/upstream`, which loaded the model back. Ctrl-C
+cancels the job on the server. `halo guard`'s `unload-heavy` reads its list
+from a `# heavy:` line in the router config (the groups it read are gone),
+which now includes image and video models, and the guard waits while a
+generation runs. LTX-2.5's VAE decodes in tiles: decoded whole, a 5 s clip
+ran one GPU dispatch past the kernel's compute timeout and reset the GPU.
+
+**Upstream.** stable-diffusion.cpp b3319c0 (FLUX.3, LTX-2.5, MiniMax-H3 and
+HyperFlow support).
+
 ## 3.1 (2026-11-28)
 
 **Inkling 2 Mini on reason.** The reason slot now defaults to

@@ -1,6 +1,6 @@
 {
   "note": "Tested upstream versions (whisper.cpp: see its entry). A fresh 'halo setup' installs exactly these; 'halo update' moves to the newest (huggingface_hub: to this version), checks it, and records what it installed in ~/.local/share/halo/upstream.installed.json. Update this file when a newer combination has been tested on the machine.",
-  "updated": "2026-11-28",
+  "updated": "2026-11-30",
   "llama.cpp": {
     "repo": "https://github.com/ggml-org/llama.cpp",
     "commit": "8e23278c7c36f4429fb237467d50e2935a91e655",
@@ -8,8 +8,8 @@
   },
   "stable-diffusion.cpp": {
     "repo": "https://github.com/leejet/stable-diffusion.cpp",
-    "commit": "3b0426f7faf6256d1dbfa2046330cb2dc0c25861",
-    "tested": "built and served on this machine (Qwen-Image-2.1 Turbo, 1024x1024)"
+    "commit": "b3319c02f7a7cd724fb17aa4463f03ce981aa886",
+    "tested": "built and served on this machine (Vulkan/RADV): MiniMax-H3-Image, HyperFlow H3 Flash and LTX-2.5 (tiled VAE) through the matrix router, image and video with sound"
   },
   "whisper.cpp": {
     "repo": "https://github.com/ggml-org/whisper.cpp",

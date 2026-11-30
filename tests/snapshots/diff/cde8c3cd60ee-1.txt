@@ -6,7 +6,7 @@ cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/config.env 82a7e89df2ac9025
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/profiles/one/config.env 82a7e89df2ac9025
-cfg/halo/profiles/one/meta.json 1d7b2d2cd020a7f7
+cfg/halo/profiles/one/meta.json d58b71e551808d99
 cfg/halo/profiles/one/resolved.json 03825ff1d992d7fd
 cfg/halo/profiles/one/slots.conf 95e39509905bcef2
 cfg/halo/resolved.json 03825ff1d992d7fd
