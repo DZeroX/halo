@@ -226,6 +226,12 @@ def gen_args(a, kind):
         v = str_arg(a, key)
         if v:
             args += [flag, v]
+    out = str_arg(a, "out")
+    if out:
+        # A model's tool call must not replace files: only a new file or a directory.
+        p = os.path.expanduser(out)
+        if not (os.path.isdir(p) or p.endswith("/")) and os.path.lexists(p):
+            raise ToolError("out names a file that exists; give a new file name or a directory")
     for r in a.get("lora") or []:
         if not isinstance(r, str) or not re.fullmatch(r"[A-Za-z0-9._/ -]{1,200}(:[0-9.]{1,6})?", r) or ".." in r:
             raise ToolError("lora must be a list of NAME or NAME:WEIGHT")

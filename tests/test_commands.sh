@@ -230,10 +230,37 @@ printf '[{"model":"qwen3.6-35b","state":"ready"}]' >"$state/running.json"
 snap image-lost image "a castle" --seed 4 -o "$sb/out/c.png"
 check "a lost job is not polled" bash -c "! grep -q 'jobs/' '$state/requests.log'"
 rm -f "$state/running.json"
+printf '[{"model":"paint","state":"stopping"}]' >"$state/running.json"
+snap image-stopping image "a castle" --seed 4 -o "$sb/out/c.png"
+rm -f "$state/running.json"
+snap image-wrong-ext image "a castle" --seed 4 -o "$sb/out/c.json"
+check "a wrong extension is refused before any job" bash -c "! grep -q 'img_gen' '$state/requests.log'"
+h image "a castle" --seed 4 -o "$sb/out/noext" >/dev/null
+check "a name with no extension gets one" test -f "$sb/out/noext.png"
+h image "same second" --seed 4 -o "$sb/out/same/" >/dev/null; h image "same second" --seed 4 -o "$sb/out/same/" >/dev/null
+expect "results never overwrite each other" "$(ls "$sb/out/same/" | grep -c 'png$')" "2"
+# SIGTERM (an MCP client cancelling its call) cancels the job on the server.
+reset_calls
+env -i PATH="$stub:$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" HALO_GTT_GIB=112 \
+  HALO_THREADS=16 HALO_PORT="$port" XDG_RUNTIME_DIR="$sb/run" bash "$halo" image "slow castle" --seed 1 </dev/null >/dev/null 2>&1 &
+gpid=$!
+for _ in $(seq 50); do grep -q 'jobs/' "$state/requests.log" 2>/dev/null && break; sleep 0.1; done
+check "a running job keeps a busy marker for the guard" bash -c "ls '$sb/run/halo-gen/' | grep -q '^paint\.'"
+pkill -TERM -P "$gpid" 2>/dev/null; kill -TERM "$gpid" 2>/dev/null; wait "$gpid" 2>/dev/null
+check "SIGTERM cancels the job on the server" grep -q 'jobs/job[0-9]*/cancel' "$state/requests.log"
+check "and clears the busy marker" bash -c "! ls '$sb/run/halo-gen/' 2>/dev/null | grep -q ."
 snap image-bad-size image "x" --size big
 snap image-no-prompt image
 snap image-video-slot image "x" --slot coder
 snap video-no-slot video "waves"
+# Two image slots on one model share one process, and so one LoRA folder.
+h slots add paint2 --kind image >/dev/null
+h models select paint2 sd-turbo >/dev/null
+h _regen >/dev/null
+check "the shared process uses the first slot's LoRA folder" grep -q "lora-model-dir '$sb/data/halo/loras/paint'" "$sb/cfg/halo/llama-swap.yaml"
+snap image-lora-shared image "a cat" --slot paint2 --seed 2 --lora ink -o "$sb/out/l2.png"
+h slots rm paint2 --yes >/dev/null
+h _regen >/dev/null
 snap video-both-lengths video "waves" --seconds 4 --frames 97
 snap mode-idle mode
 printf '[{"model":"qwen3.6-35b","state":"ready"}]' >"$state/running.json"
@@ -410,6 +437,18 @@ check "generate_image attaches the picture" bash -c "printf '%s\n' '{\"jsonrpc\"
   | env -i PATH='$stub:$PATH' HOME='$sb/home' XDG_CONFIG_HOME='$sb/cfg' XDG_DATA_HOME='$sb/data' HALO_PORT='$port' \
     bash '$halo' mcp | jq -e '.result.content[1] | .type == \"image\" and .data == \"UE5HREFUQQ==\"'"
 mcpsnap image-no-prompt generate_image '{"prompt":""}'
+: >"$sb/precious.txt"
+mcpsnap image-out-exists generate_image "{\"prompt\":\"x\",\"out\":\"$sb/precious.txt\"}"
+check "an MCP call never replaces a file" test ! -s "$sb/precious.txt"
+# The first image slot whose model is on disk is used, not merely the first.
+h slots rm paint --yes >/dev/null
+h slots add early --kind image >/dev/null && h models select early minimax-h3-image >/dev/null
+h slots add paint --kind image >/dev/null && h models select paint sd-turbo >/dev/null
+rm -rf "$sb/data/halo/models/early"
+h _regen >/dev/null
+out=$(h --json image "x" --seed 1 -o "$sb/mcp/")
+expect "a slot that is not downloaded is skipped" "$(jq -r .slot <<<"$out")" "paint"
+h slots rm early --yes >/dev/null
 mcpsnap video-no-slot generate_video '{"prompt":"waves","seconds":4}'
 mcpsnap video-bad-seconds generate_video '{"prompt":"waves","seconds":600}'
 

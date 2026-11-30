@@ -137,7 +137,7 @@ MODES = ("text", "image", "video")
 
 def running_modes(h: Halo) -> tuple[list[str], list[str]] | None:
     """(modes loaded, keys loaded) from the router, or None when it is down."""
-    from .swapconfig import mode_of
+    from .swapconfig import is_helper, mode_of
     body = router.get(h, "/running", 3)
     if not body:
         return None
@@ -155,8 +155,7 @@ def running_modes(h: Halo) -> tuple[list[str], list[str]] | None:
         slots = by_key.get(k)
         if not slots:
             continue
-        kinds = {S.slot_kind(h, s) for s in slots}
-        if kinds <= {"embedding", "rerank", "stt"}:
+        if is_helper(h, slots):
             continue  # the small aux models stay in every mode
         m = mode_of(h, slots)
         if m not in modes:

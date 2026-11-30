@@ -35,8 +35,10 @@ EXT = {"png": "png", "jpeg": "jpg", "webp": "webp", "webm": "webm", "avi": "avi"
 
 
 def gen_slots(h: Halo, kind: str) -> list[str]:
-    """Slots of a generation kind that have a model selected."""
-    return [s for s in h.slots if S.slot_kind(h, s) == kind and not S.is_none(S.selected_for_slot(h, s))]
+    """Slots of a generation kind that have a model selected, the ones whose
+    model is on disk (so the router serves them) first."""
+    found = [s for s in h.slots if S.slot_kind(h, s) == kind and not S.is_none(S.selected_for_slot(h, s))]
+    return sorted(found, key=lambda s: S.slot_model_path(h, s) is None)
 
 
 def pick_slot(h: Halo, kind: str, slot: str = "") -> str:
@@ -85,7 +87,7 @@ LORA_EXT = (".safetensors", ".gguf", ".sft", ".ckpt", ".pt")
 
 def loras(h: Halo, slot: str) -> list[str]:
     """The LoRA files in a slot's LoRA directory, as sd-server names them."""
-    d = S.lora_dir(h, slot)
+    d = S.lora_dir(h, S.lora_slot(h, slot))
     found = []
     for root, _dirs, files in os.walk(d):
         for f in files:
@@ -106,7 +108,7 @@ def lora_spec(h: Halo, slot: str, spec: str) -> dict[str, Any]:
     pick = next((f for f in have if f == name), None) or next(
         (f for f in have if os.path.splitext(f)[0] == name), None)
     if pick is None:
-        where = S.lora_dir(h, slot)
+        where = S.lora_dir(h, S.lora_slot(h, slot))
         raise GenError("no LoRA '%s' in %s%s" % (name, where, " (it has: %s)" % ", ".join(have) if have else
                                                  "; put LoRA files there"))
     return {"path": pick, "multiplier": weight}
@@ -207,8 +209,10 @@ def busy_path(key: str) -> str:
     return os.path.join(base, "halo-gen", re.sub(r"[^A-Za-z0-9._-]", "_", key))
 
 
-def mark_busy(key: str) -> None:
-    p = busy_path(key)
+def mark_busy(key: str, token: str) -> None:
+    """One marker per job (key.token), so two jobs on one model do not clear
+    each other's; the guard counts any fresh key.* marker."""
+    p = busy_path(key) + "." + token
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w") as fh:
@@ -217,9 +221,9 @@ def mark_busy(key: str) -> None:
         pass
 
 
-def clear_busy(key: str) -> None:
+def clear_busy(key: str, token: str) -> None:
     try:
-        os.unlink(busy_path(key))
+        os.unlink(busy_path(key) + "." + token)
     except OSError:
         pass
 
@@ -252,7 +256,10 @@ def loaded(h: Halo, slot: str) -> bool | None:
     if not isinstance(running, list):
         return None
     key = S.swap_key(h, slot)
-    return any(isinstance(r, dict) and r.get("model") == key for r in running)
+    # A process that is stopping is on its way out; asking it anything through
+    # /upstream would start it again.
+    return any(isinstance(r, dict) and r.get("model") == key and r.get("state", "ready") in ("ready", "starting")
+               for r in running)
 
 
 def status(h: Halo, slot: str, jid: str) -> dict[str, Any]:
@@ -281,18 +288,20 @@ def progress_text(st: dict[str, Any]) -> str:
 
 def run(h: Halo, slot: str, body: dict[str, Any], on_progress: Callable[[dict[str, Any]], None] | None = None,
         should_cancel: Callable[[], bool] | None = None, poll: float = 1.0) -> dict[str, Any]:
-    """Submit and wait. Returns the finished job document. Ctrl-C cancels
-    the job on the server too."""
+    """Submit and wait. Returns the finished job document. Leaving any other
+    way than a finished or failed job (Ctrl-C, SIGTERM from a cancelled MCP
+    call) cancels the job on the server too."""
     key = S.swap_key(h, slot)
-    mark_busy(key)
+    token = "%d-%d" % (os.getpid(), random.randint(0, 2**31))
+    mark_busy(key, token)
     try:
         jid = submit(h, slot, body)
     except BaseException:
-        clear_busy(key)
+        clear_busy(key, token)
         raise
     try:
         while True:
-            mark_busy(key)
+            mark_busy(key, token)
             if should_cancel and should_cancel():
                 cancel(h, slot, jid)
                 raise GenError("cancelled")
@@ -316,16 +325,40 @@ def run(h: Halo, slot: str, body: dict[str, Any], on_progress: Callable[[dict[st
                 err = st.get("error") or {}
                 raise GenError("generation %s: %s" % (s, err.get("message") or err.get("code") or "no reason given"))
             time.sleep(poll)
-    except KeyboardInterrupt:
+    except GenError:
+        raise
+    except BaseException:
         cancel(h, slot, jid)
         raise
     finally:
-        clear_busy(key)
+        clear_busy(key, token)
 
 
 def output_dir(h: Halo, kind: str) -> str:
     sub = "Videos" if kind == "video" else "Pictures"
     return os.path.join(h.home, sub, "halo")
+
+
+def media_ext(body: dict[str, Any]) -> str:
+    fmt = body.get("output_format") or "png"
+    return EXT.get(fmt, fmt)
+
+
+def check_out(out: str, body: dict[str, Any], no_overwrite: bool = False) -> None:
+    """Refuse an -o that would go wrong, before the job runs: a file name
+    with another extension (x.json would be overwritten by the sidecar), or,
+    with no_overwrite, a file that exists."""
+    if not out:
+        return
+    out = os.path.expanduser(out)
+    if os.path.isdir(out) or out.endswith("/"):
+        return
+    ext = os.path.splitext(out)[1].lower().lstrip(".")
+    want = media_ext(body)
+    if ext and ext != want and not (want == "jpg" and ext == "jpeg"):
+        raise GenError("-o %s: this makes a .%s file; name it .%s or give a directory" % (out, want, want))
+    if no_overwrite and (os.path.lexists(out) or os.path.lexists(out + "." + want)):
+        raise GenError("%s exists; give a new file name or a directory" % out)
 
 
 def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str = "") -> list[str]:
@@ -347,6 +380,8 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             target_dir = out
         else:
             target_dir, fixed = os.path.dirname(out) or ".", os.path.basename(out)
+            if not os.path.splitext(fixed)[1]:
+                fixed += "." + EXT.get(fmt, fmt)
     os.makedirs(target_dir, exist_ok=True)
     meta = {"slot": slot, "model": S.selected_for_slot(h, slot), "kind": kind, "prompt": body["prompt"],
             "negative": body.get("negative_prompt"), "seed": body["seed"], "width": body["width"],
@@ -364,6 +399,13 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             name = "%s-%d%s" % (stem, i + 1, ext)
         else:
             name = "%s-%s%s.%s" % (stamp, words, "-%d" % (i + 1) if len(blobs) > 1 else "", EXT.get(fmt, fmt))
+            # Never overwrite an earlier result with the same prompt and second.
+            n = 2
+            base_name = name
+            while os.path.lexists(os.path.join(target_dir, name)):
+                stem, ext = os.path.splitext(base_name)
+                name = "%s_%d%s" % (stem, n, ext)
+                n += 1
         p = os.path.join(target_dir, name)
         with open(p, "wb") as fh:
             fh.write(base64.b64decode(b))
@@ -386,6 +428,7 @@ def generate(h: Halo, kind: str, opts: dict[str, Any], slot: str = "", out: str 
     if miss:
         raise GenError("%s needs %s, which is not built yet. Build it with: %s" % (slot, miss, S.server_build_hint(miss)))
     body = build_body(h, slot, opts)
+    check_out(out, body)
     job = run(h, slot, body, on_progress, should_cancel)
     files = save(h, slot, body, job, out)
     return {"slot": slot, "model": S.selected_for_slot(h, slot), "files": files, "seed": body["seed"],

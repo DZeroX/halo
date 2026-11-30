@@ -1,0 +1,11 @@
+$ halo image a cat --slot paint2 --seed 2 --lora ink -o SB/out/l2.png
+rc=0
+--- stdout
+SB/out/l2.png
+--- stderr
+
+--- router
+GET /running
+POST /upstream/sd-turbo/sdcpp/v1/img_gen {"prompt": "a cat", "width": 1024, "height": 1024, "seed": 2, "lora": [{"path": "ink.safetensors", "multiplier": 1.0}], "output_format": "png"}
+GET /running
+GET /upstream/sd-turbo/sdcpp/v1/jobs/job11

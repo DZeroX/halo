@@ -563,6 +563,17 @@ def lora_dir(h: Halo, slot: str) -> str:
     return os.path.join(h.data_dir, "loras", slot)
 
 
+def lora_slot(h: Halo, slot: str) -> str:
+    """The slot whose LoRA folder a router process uses: slots sharing a model
+    share one process, which the router config starts with its first ready
+    slot's folder."""
+    key = swap_key(h, slot)
+    for s in active_slots(h):
+        if swap_key(h, s) == key and slot_model_path(h, s) is not None:
+            return s
+    return slot
+
+
 def slot_server(h: Halo, slot: str) -> str:
     k = slot_kind(h, slot)
     return {"stt": "whisper-server", "image": "sd-server", "video": "sd-server"}.get(k, "")

@@ -8,7 +8,7 @@ the JSON body for POSTs). /running answers from <state-dir>/running.json when
 it exists, so a test can say what is loaded. sd-server's native job API
 (/upstream/<model>/sdcpp/v1/img_gen, vid_gen, jobs/<id>, cancel) answers
 with a finished job whose media is a few fixed bytes; a prompt containing
-"fail" makes the job fail.
+"fail" makes the job fail, and one containing "slow" never finishes.
 """
 
 import base64
@@ -30,7 +30,9 @@ def job_doc(jid):
     kind, body = JOBS[jid]
     doc = {"id": jid, "kind": kind, "status": "completed", "error": None,
            "progress": {"stage": "done", "completed": 4, "total": 4, "elapsed_ms": 1500}}
-    if "fail" in body.get("prompt", ""):
+    if "slow" in body.get("prompt", ""):
+        doc.update(status="generating", result=None, progress={"stage": "sampling", "completed": 1, "total": 4})
+    elif "fail" in body.get("prompt", ""):
         doc.update(status="failed", result=None, error={"code": "generation_failed", "message": "out of memory"})
     elif kind == "vid_gen":
         fmt = body.get("output_format", "webm")

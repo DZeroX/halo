@@ -247,10 +247,13 @@ def generating(model, fresh=30):
     import tempfile
     base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
     p = os.path.join(base, "halo-gen", re.sub(r"[^A-Za-z0-9._-]", "_", model))
-    try:
-        return time.time() - os.path.getmtime(p) < fresh
-    except OSError:
-        return False
+    for f in glob.glob(glob.escape(p) + ".*"):
+        try:
+            if time.time() - os.path.getmtime(f) < fresh:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def router(path, port, method="GET", timeout=2):

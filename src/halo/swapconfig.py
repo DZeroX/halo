@@ -263,6 +263,12 @@ def render(h: Halo) -> str:
     return "".join(out)
 
 
+def is_helper(h: Halo, slots: list[str]) -> bool:
+    """A router process that stays loaded in every mode: an embedding, rerank
+    or speech model in the aux group."""
+    return all(S.slot_kind(h, s) in ("embedding", "rerank", "stt") and S.slot_group(h, s) == "aux" for s in slots)
+
+
 def mode_of(h: Halo, slots: list[str]) -> str:
     """The mode a router process belongs to: image or video for generation
     slots, text for everything else."""
@@ -286,8 +292,7 @@ def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], he
     in_gen = {k for m in S.GEN_KINDS for k in gen[m]}
     # Only the small helper kinds stay loaded in every mode; a chat model in
     # the aux group is part of text mode, which keeps it resident there.
-    always = [k for k in aux if k not in in_gen and mode_of(h, key_slots[k]) == "text"
-              and not any(S.slot_kind(h, s) == "chat" for s in key_slots[k])]
+    always = [k for k in aux if k not in in_gen and is_helper(h, key_slots[k])]
     text_aux = [k for k in aux if k not in in_gen and k not in always]
 
     def alt(members: list[str]) -> list[str]:

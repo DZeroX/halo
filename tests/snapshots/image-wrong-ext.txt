@@ -1,0 +1,8 @@
+$ halo image a castle --seed 4 -o SB/out/c.json
+rc=1
+--- stdout
+
+--- stderr
+error: -o SB/out/c.json: this makes a .png file; name it .png or give a directory
+--- router
+GET /running

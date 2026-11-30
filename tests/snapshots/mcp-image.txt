@@ -15,4 +15,4 @@ isError=false
 GET /running
 POST /upstream/paint/sdcpp/v1/img_gen {"prompt": "a lighthouse", "width": 512, "height": 512, "seed": 5, "output_format": "png"}
 GET /running
-GET /upstream/paint/sdcpp/v1/jobs/job6
+GET /upstream/paint/sdcpp/v1/jobs/job12

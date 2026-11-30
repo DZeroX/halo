@@ -866,7 +866,8 @@ class GenTab(QWidget):
         self.status.setText("Starting… switching to %s mode unloads the chat models first" % self.KIND)
         key = self.slot_row().get("swap_key") or slot
         self.job_key = key
-        gen.mark_busy(key)
+        self.job_token = "gui-%d-%d" % (os.getpid(), id(self))
+        gen.mark_busy(key, self.job_token)
         self.base = "/upstream/%s/sdcpp/v1" % key
         endpoint = "vid_gen" if self.KIND == "video" else "img_gen"
 
@@ -888,20 +889,29 @@ class GenTab(QWidget):
         if not self.job or self.job == "pending":
             return
         from halo import gen
-        gen.mark_busy(self.job_key)
+        gen.mark_busy(self.job_key, self.job_token)
+        jid = self.job
 
         def check_running(doc):
+            if self.job != jid:
+                return  # a late answer about a job that has ended
             # Polling through /upstream would load the model again: after another
             # mode unloaded it, stop instead.
             running = doc.get("running") if isinstance(doc, dict) else None
-            if isinstance(running, list) and not any(isinstance(r, dict) and r.get("model") == self.job_key
+            if isinstance(running, list) and not any(isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") in ("ready", "starting")
                                                      for r in running):
                 return self.finish("lost the job: a request for a model of another mode unloaded the %s model"
                                    % self.job_slot)
-            self.ctx.router.get("%s/jobs/%s" % (self.base, self.job), got, lambda e: None, timeout=30000)
+            self.ctx.router.get("%s/jobs/%s" % (self.base, jid), got, job_error, timeout=30000)
+
+        def job_error(e):
+            # 404/410: sd-server no longer has the job (restarted, or reloaded
+            # between two polls). Anything else may pass; the next poll retries.
+            if self.job == jid and ("HTTP 404" in str(e) or "HTTP 410" in str(e)):
+                self.finish("lost the job: the %s model was restarted while it worked" % self.job_slot)
 
         def got(st):
-            if not isinstance(st, dict) or not self.job:
+            if not isinstance(st, dict) or self.job != jid or st.get("id", jid) != jid:
                 return
             s = st.get("status")
             if s == "completed":
@@ -925,15 +935,26 @@ class GenTab(QWidget):
 
     def cancel(self):
         self.cancelled = True
-        if self.job and self.job != "pending":
-            self.ctx.router.post("%s/jobs/%s/cancel" % (self.base, self.job), {}, lambda _d: None, lambda _e: None)
+        jid = self.job
+        if jid and jid != "pending":
+            def maybe_cancel(doc):
+                # Through /upstream only while the model is still there: asking an
+                # unloaded one would load it again.
+                running = doc.get("running") if isinstance(doc, dict) else None
+                if isinstance(running, list) and any(isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") in ("ready", "starting")
+                                                     for r in running):
+                    self.ctx.router.post("%s/jobs/%s/cancel" % (self.base, jid), {}, lambda _d: None,
+                                         lambda _e: None)
+                elif self.job == jid:
+                    self.finish("cancelled (the model was already unloaded)")
+            self.ctx.router.get("/running", maybe_cancel, lambda _e: None, timeout=10000)
         self.status.setText("cancelling…")
 
     def finish(self, text):
         self.timer.stop()
         if getattr(self, "job_key", None):
             from halo import gen
-            gen.clear_busy(self.job_key)
+            gen.clear_busy(self.job_key, self.job_token)
         self.job = None
         self.stop_btn.setEnabled(False)
         self.go.setEnabled(bool(self.slot.count()) and not self.missing_server())
