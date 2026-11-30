@@ -1,5 +1,7 @@
 # Lint and test tools (CI, and a developer venv: pip install -r requirements-dev.txt).
 # The runtime needs nothing from pip.
-ruff
+# ruff pinned: each release adds checks, and an unpinned one failed CI overnight (2026-11-30).
+# Bump it on purpose, then run `ruff check --fix .`.
+ruff==0.17.6
 shellcheck-py
 pyyaml

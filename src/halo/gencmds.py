@@ -5,8 +5,7 @@ from __future__ import annotations
 import sys
 from typing import Any
 
-from . import jsonfmt
-from . import router
+from . import jsonfmt, router
 from . import slots as S
 from .context import Halo
 
@@ -29,6 +28,7 @@ NUMBER = {"--steps": r"[1-9][0-9]{0,2}", "--seed": r"-1|[0-9]{1,10}", "-n": r"[1
 
 def parse(h: Halo, kind: str, args: list[str]) -> tuple[dict[str, Any], str, str]:
     import re
+
     from .gen import GenError, parse_size
     o = h.out
     usage = IMAGE_USAGE if kind == "image" else VIDEO_USAGE

@@ -8,10 +8,10 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import time
 import shutil
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)

@@ -15,10 +15,10 @@ import os
 import random
 import re
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
-from . import jsonfmt
-from . import router
+from . import jsonfmt, router
 from . import slots as S
 from .context import Halo
 
@@ -156,7 +156,7 @@ def build_body(h: Halo, slot: str, opts: dict[str, Any]) -> dict[str, Any]:
     if kind == "video":
         fps = int(opts.get("fps") or d.get("fps") or 24)
         if opts.get("seconds"):
-            frames = int(round(float(opts["seconds"]) * fps)) + 1
+            frames = round(float(opts["seconds"]) * fps) + 1
         else:
             frames = int(opts.get("frames") or d.get("frames") or 121)
         if not 1 <= frames <= 1000:

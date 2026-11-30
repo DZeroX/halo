@@ -48,7 +48,7 @@ GEN_DEFAULTS = {"width": int, "height": int, "steps": int, "cfg": NUM, "frames":
                 "negative": str}
 DRAFT_TYPES = {"dspark"}  # llama-server --spec-type draft-<type>; absent means draft-simple
 sys.path.insert(0, "src")
-from halo.slots import PART_FLAGS  # noqa: E402
+from halo.slots import PART_FLAGS
 
 PART_ROLES = set(PART_FLAGS)
 GEN = ("image", "video")
@@ -92,7 +92,7 @@ for m in models:
     for k, v in (m.get("gen_defaults") or {}).items():
         t(f"{mid}.gen_defaults.{k} is known", k in GEN_DEFAULTS, k)
         if k in GEN_DEFAULTS:
-            t(f"{mid}.gen_defaults.{k} type", isinstance(v, GEN_DEFAULTS[k]) and not isinstance(v, bool) or
+            t(f"{mid}.gen_defaults.{k} type", (isinstance(v, GEN_DEFAULTS[k]) and not isinstance(v, bool)) or
               (GEN_DEFAULTS[k] is bool and isinstance(v, bool)), repr(v))
     if m.get("slot") == "video":
         t(f"{mid} video defaults name frames and fps",
