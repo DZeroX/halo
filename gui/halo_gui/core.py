@@ -9,6 +9,8 @@ lock and its process boundary).
 
 import os
 import sys
+import threading
+import time
 import traceback
 
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
@@ -33,9 +35,39 @@ def core():
     return _core or None
 
 
+# The version part of the state (llama.cpp's git commit, llama-swap -version)
+# costs two processes and changes only when something is built or updated:
+# read it once, again after setup or update (invalidate_version), and at the
+# latest after VERSION_TTL_S (a build from a terminal).
+VERSION_TTL_S = 600
+_version = None             # (monotonic time, version_json)
+_version_lock = threading.Lock()
+
+
+def invalidate_version():
+    global _version
+    with _version_lock:
+        _version = None
+
+
+def cached_version(h, views):
+    global _version
+    with _version_lock:
+        cached = _version
+    if cached is None or time.monotonic() - cached[0] > VERSION_TTL_S:
+        cached = (time.monotonic(), views.version_json(h))
+        with _version_lock:
+            _version = cached
+    return cached[1]
+
+
 def state_doc():
     context, views, _settings = core()
-    return views.state_doc(context.Halo({"json": True}))
+    h = context.Halo({"json": True})
+    import inspect
+    if "version" not in inspect.signature(views.state_doc).parameters:
+        return views.state_doc(h)        # a halo from before state_doc took the version
+    return views.state_doc(h, version=cached_version(h, views))
 
 
 def options_doc():

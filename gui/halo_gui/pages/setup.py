@@ -113,14 +113,14 @@ class SetupPage(Page):
     def run_rollback(self):
         if W.confirm(self, "Roll back", "Rebuild llama.cpp at the last commit that built? This takes a few "
                      "minutes; a running router restarts afterwards.", danger=False, ok_text="Roll back"):
-            self.console.show_job(self.ctx.run(["update", "--rollback", "--yes"], "Roll back llama.cpp",
-                                               on_done=lambda j: self.check()))
+            self.ctx.run(["update", "--rollback", "--yes"], "Roll back llama.cpp", on_done=lambda j: self.check(),
+                         on_job=self.console.show_job)
 
     def run_setup(self):
         args = ["setup"] + (["--with-hf"] if self.with_hf.isChecked() else []) + (
             ["--with-whisper"] if self.with_whisper.isChecked() else []) + (
             ["--with-sd"] if self.with_sd.isChecked() else [])
-        self.console.show_job(self.ctx.run(args, "Setup"))
+        self.ctx.run(args, "Setup", on_job=self.console.show_job)
 
     def run_extras(self):
         args = (["--whisper-only"] if self.with_whisper.isChecked() else []) + (
@@ -128,10 +128,10 @@ class SetupPage(Page):
         if not args:
             W.info(self, "Build extras", "Tick whisper.cpp, stable-diffusion.cpp, or both first.")
             return
-        self.console.show_job(self.ctx.run(["setup"] + args, "Build " + " and ".join(
-            a[2:].replace("-only", "") for a in args)))
+        self.ctx.run(["setup"] + args, "Build " + " and ".join(a[2:].replace("-only", "") for a in args),
+                     on_job=self.console.show_job)
 
     def run_update(self):
         if W.confirm(self, "Update", "Rebuild llama.cpp from the latest source and download the latest llama-swap? "
                      "Nothing is replaced unless the new ones pass halo's checks. A running router restarts afterwards.", danger=False, ok_text="Update"):
-            self.console.show_job(self.ctx.run(["update"], "Update llama.cpp and llama-swap"))
+            self.ctx.run(["update"], "Update llama.cpp and llama-swap", on_job=self.console.show_job)

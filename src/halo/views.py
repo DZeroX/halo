@@ -362,15 +362,18 @@ def cmd_state(h: Halo, args: list[str]) -> None:
     o.line(jsonfmt.pretty(state_doc(h)))
 
 
-def state_doc(h: Halo) -> dict[str, Any]:
-    """One snapshot for a GUI's first paint (halo state --json)."""
+def state_doc(h: Halo, version: dict[str, Any] | None = None) -> dict[str, Any]:
+    """One snapshot for a GUI's first paint (halo state --json).
+
+    version: a version_json(h) the caller already has (the GUI caches it;
+    it costs a git and a llama-swap process)."""
     cat_ok = catalog_ok(h)
     res_ok = truthy(h.resolved) if os.path.isfile(h.resolved_file) else False
     hf = hf_cli(h)
     bins = {b: os.access(os.path.join(h.bin_dir, b), os.X_OK) for b in ("llama-server", "llama-bench", "llama-swap")}
     doc: dict[str, Any] = status_json(h) if cat_ok else {}
     doc.update({
-        "version": version_json(h),
+        "version": version if version is not None else version_json(h),
         "lock": lock_json(h),
         "binaries": bins,
         "hf_cli": hf or None,
