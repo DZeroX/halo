@@ -195,8 +195,9 @@ STUB
 chmod +x "$sb/partbin/hf"
 TEST_PATH="$sb/partbin:$PATH" run models pull film >/dev/null; rc=$?
 expect "parts pull succeeds" "$rc" "0"
-expect "one download per repo, both VAEs from the same one" "$(sort "$sb/partbin/calls" | tr '\n' ';')" \
-  "Comfy-Org/MiniMax-H3 vae/minimax_h3_video_vae_fp16.safetensors vae/minimax_h3_audio_vae_fp32.safetensors;eraiko/Qwen3-VL-32B-Ultra-Heretic-Minimax-H3-GGUF qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf;VideoRebirthAI/hyperflow-h3-flash fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q8_0.gguf;"
+# LC_ALL=C: the same order under any locale (uppercase first).
+expect "one download per repo, both VAEs from the same one" "$(LC_ALL=C sort "$sb/partbin/calls" | tr '\n' ';')" \
+  "Comfy-Org/MiniMax-H3 vae/minimax_h3_video_vae_fp16.safetensors vae/minimax_h3_audio_vae_fp32.safetensors;VideoRebirthAI/hyperflow-h3-flash fl2va_gguf/minimax_h3_fl2va_hyperflow_flash_14b-Q8_0.gguf;eraiko/Qwen3-VL-32B-Ultra-Heretic-Minimax-H3-GGUF qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf;"
 check "the audio VAE landed in the slot directory" test -f "$sb/data/halo/models/film/vae/minimax_h3_audio_vae_fp32.safetensors"
 expect "and the slot is ready" "$(run models list --json | jq -r '.slots[] | select(.slot == "film") | .status')" "downloaded"
 rm "$sb/data/halo/models/film/qwen3-vl-32b-ultra-heretic-minimax-h3-q6_k.gguf"
