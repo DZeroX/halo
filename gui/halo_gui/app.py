@@ -465,25 +465,65 @@ class Tray:
         m.addAction(QIcon.fromTheme("application-exit"), "Quit halo GUI", ctx.quit)
 
 
-def single_instance(page):
-    """Return a server if this is the first instance; otherwise poke it and return None."""
+def instance_name():
     # One window per halo setup: a second launch against the same config
     # brings it forward, one against a different config (a test sandbox,
     # another XDG_CONFIG_HOME) gets its own.
     import hashlib
     tag = hashlib.sha1(paths.config_dir().encode()).hexdigest()[:8]
-    name = "halo-gui-%d-%s" % (os.getuid(), tag)
+    return "halo-gui-%d-%s" % (os.getuid(), tag)
+
+
+def send_to_running(msg):
+    """Send one line to the running instance; False when none is listening."""
     sock = QLocalSocket()
-    sock.connectToServer(name)
-    if sock.waitForConnected(300):
-        sock.write(("show %s\n" % (page or "")).encode())
-        sock.waitForBytesWritten(300)
-        sock.disconnectFromServer()
+    sock.connectToServer(instance_name())
+    if not sock.waitForConnected(300):
+        return False
+    sock.write((msg + "\n").encode())
+    sock.waitForBytesWritten(300)
+    sock.disconnectFromServer()
+    return True
+
+
+def quit_running():
+    """halo gui --quit: ask the running app to quit (it confirms if work is pending)."""
+    if send_to_running("quit"):
+        print("asked the halo GUI to quit")
+    else:
+        print("halo GUI is not running")
+    return 0
+
+
+def single_instance(page):
+    """Return a server if this is the first instance; otherwise poke it and return None."""
+    if send_to_running("show %s" % (page or "")):
         return None
+    name = instance_name()
     QLocalServer.removeServer(name)
     server = QLocalServer()
     server.listen(name)
     return server
+
+
+def on_message(ctx, text):
+    """Act on a line from another launch: "show [page]" or "quit"."""
+    from .cli import debug
+    msg = text.split()
+    window = ctx.window
+    if msg[:1] == ["quit"]:
+        debug("another launch asked to quit")
+        # Pending work makes quit() ask; show the window so the question is seen.
+        if ctx.cli.pending():
+            window.bring_up()
+        ctx.quit()
+        return
+    page = msg[1] if len(msg) > 1 else None
+    debug("second launch asked for", page or "the window")
+    if page:
+        window.show_page(page)
+    else:
+        window.bring_up()
 
 
 def desktop_entry_installed():
@@ -540,14 +580,7 @@ def main(args):
     def on_connection():
         conn = server.nextPendingConnection()
         conn.waitForReadyRead(300)
-        msg = bytes(conn.readAll()).decode().split()
-        page = msg[1] if len(msg) > 1 else None
-        from .cli import debug
-        debug("second launch asked for", page or "the window")
-        if page:
-            window.show_page(page)
-        else:
-            window.bring_up()
+        on_message(ctx, bytes(conn.readAll()).decode())
 
     server.newConnection.connect(on_connection)
     # Anything still running when Qt quits for another reason (session end)

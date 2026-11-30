@@ -184,6 +184,8 @@ step "export fish --write" 0 h export fish --write --yes
 expect "  fish file in the sandbox home" test -f "$home/.config/fish/conf.d/halo.fish"
 step "mcp --print-config" 0 h mcp --print-config
 step "gui --install-desktop" 0 env -i PATH="$PATH" HOME="$home" XDG_CONFIG_HOME="$root/cfg" XDG_DATA_HOME="$root/data" bash "$halo" gui --install-desktop
+expect "  menu entry has the Quit action" grep -q '^Exec=.* gui --quit$' "$root/data/applications/halo.desktop"
+step "gui --quit (nothing running)" 0 env -i PATH="$PATH" HOME="$home" XDG_CONFIG_HOME="$root/cfg" XDG_DATA_HOME="$root/data" QT_QPA_PLATFORM=offscreen bash "$halo" gui --quit
 step "gui --autostart on" 0 env -i PATH="$PATH" HOME="$home" XDG_CONFIG_HOME="$root/cfg" XDG_DATA_HOME="$root/data" bash "$halo" gui --autostart on
 step "gui --autostart off" 0 env -i PATH="$PATH" HOME="$home" XDG_CONFIG_HOME="$root/cfg" XDG_DATA_HOME="$root/data" bash "$halo" gui --autostart off
 step "gui starts (headless)" 124 timeout 6 env -i PATH="$PATH" HOME="$home" XDG_CONFIG_HOME="$root/cfg" XDG_DATA_HOME="$root/data" QT_QPA_PLATFORM=offscreen bash "$halo" gui

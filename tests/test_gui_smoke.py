@@ -670,8 +670,24 @@ try:
     from halo_gui import paths as gp
     t("instance name is per setup", srv is not None and
       srv.serverName().endswith(hashlib.sha1(gp.config_dir().encode()).hexdigest()[:8]), srv and srv.serverName())
+    # Another launch talks to it: "quit" reaches ctx.quit, "show" does not.
     if srv:
+        t("a second launch finds it", A.send_to_running("quit"))
+        got = srv.waitForNewConnection(1000) and srv.nextPendingConnection()
+        if got:
+            got.waitForReadyRead(300)
+        text = bytes(got.readAll()).decode() if got else ""
+        t("--quit sends quit", text == "quit\n", repr(text))
         srv.close()
+    t("--quit with nothing running says so", not A.send_to_running("quit"))
+    quits = []
+    real_quit = ctx.quit
+    ctx.quit = lambda: quits.append(1)
+    A.on_message(ctx, "show \n")
+    t("show does not quit", not quits)
+    A.on_message(ctx, "quit\n")
+    t("quit message quits", quits == [1], quits)
+    ctx.quit = real_quit
 
     # A confirming --yes goes before "--"; a note that reads "--yes" stays the note.
     from halo_gui.cli import split_yes

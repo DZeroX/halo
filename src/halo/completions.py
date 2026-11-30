@@ -28,7 +28,7 @@ SUBS = {
     "mcp": "--allow-mutations --print-config",
     "plan": "--ctx",
     "ask": "--system --max-tokens --image",
-    "gui": "--tray --page --install-desktop --autostart",
+    "gui": "--tray --page --install-desktop --autostart --quit",
     "unload": "all",
     "completions": "fish bash zsh",
 }

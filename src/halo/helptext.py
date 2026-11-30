@@ -1149,11 +1149,12 @@ never changes power profiles or anything system-wide.
   halo guard --once              {D}# check right now{R}
 """,
     'gui': """\
-{B}halo gui [--tray] [--page PAGE] [--install-desktop] [--autostart on|off]{R}
+{B}halo gui [--tray] [--page PAGE] [--install-desktop] [--autostart on|off] [--quit]{R}
 
 The desktop app. Everything it does goes through this CLI, so the same locks,
 checks and confirmations apply. Closing the window keeps it in the system
-tray; quit from the tray menu.
+tray; quit from the tray menu, the menu entry's right-click "Quit halo GUI",
+or --quit.
 
   --tray              start hidden in the tray
   --page PAGE         open on a page: dashboard, slots, chat, catalog, hub,
@@ -1161,6 +1162,7 @@ tray; quit from the tray menu.
                       telemetry, bench, doctor, tune, setup, integrations, help
   --install-desktop   add halo to the application menu
   --autostart on|off  start in the tray at login, or stop doing that
+  --quit              quit the running app (it asks first if work is running)
 
 {B}Notes{R}
   Needs PyQt6 (pacman -S python-pyqt6); halo prints that line, never runs it.
