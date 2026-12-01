@@ -609,6 +609,28 @@ try:
         assert _setup.llama_installed_sha(context.Halo({})) == other, "rollback still sees the old install"
         assert _setup.installed_report_sha(context.Halo({})) == "", "nothing reported installed without llama-server"
         _setup.build_llama_cpp = lambda hh, previous: calls.__setitem__("previous", previous)
+        # llama-server installed, clone deleted: update moves on from the
+        # installed commit and keeps the rollback target.
+        open(srv, "w").write("#!/bin/sh\n")
+        os.chmod(srv, 0o755)
+        for f, v in (("llama.cpp.installed", other), ("last-known-good.sha", "2222222")):
+            open(os.path.join(h.data_dir, f), "w").write(v + "\n")
+        _sh.rmtree(context.Halo({}).build_dir)
+        calls.clear()
+        _setup.setup_llama_cpp(context.Halo({}), update=True)
+        assert calls["previous"] == other, calls
+        assert open(os.path.join(h.data_dir, "last-known-good.sha")).read() == "2222222\n", "target kept"
+        os.unlink(srv)
+        subprocess.run(["git", "init", "-q", context.Halo({}).build_dir], check=True)   # the clone back for what follows
+        # A stray file where the folder belongs: said so, not 'git cannot read'.
+        stray = os.path.join(sb, "pincheck", "strayfile")
+        open(stray, "w").write("x")
+        assert _setup.is_clone(stray) is False
+        try:
+            _setup.clone_check(stray, _setup.BuildFailed)
+            raise SystemExit("clone_check accepted a file")
+        except _setup.BuildFailed as e:
+            assert "is a file, not a folder" in str(e), e
         calls.clear()
         lkg = os.path.join(h.data_dir, "last-known-good.sha")
         open(lkg, "w").write("1111111\n")
