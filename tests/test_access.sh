@@ -538,8 +538,27 @@ try:
     colon = os.path.join(sb, "pincheck", "a:b", "llama.cpp")
     os.makedirs(os.path.join(colon, ".git"))
     subprocess.run(["git", "-C", os.path.join(sb, "pincheck"), "init", "-q"], check=True)
-    assert _setup.is_clone(colon) is False and _setup.not_a_clone(colon), "the repository git opens must be its own"
-    _sh.rmtree(os.path.join(sb, "pincheck", ".git"))
+    try:
+        assert _setup.is_clone(colon) is False and _setup.not_a_clone(colon), "the repository git opens must be its own"
+    finally:
+        _sh.rmtree(os.path.join(sb, "pincheck", ".git"))
+    # .git leading elsewhere is never the folder's own: a symlink, or a
+    # gitfile into another repository. A real linked worktree is.
+    other_repo = os.path.join(sb, "pincheck", "otherrepo")
+    subprocess.run(["git", "init", "-q", other_repo], check=True)
+    for name, make in (("symlinked", lambda p: os.symlink(os.path.join(other_repo, ".git"), os.path.join(p, ".git"))),
+                       ("gitfile", lambda p: open(os.path.join(p, ".git"), "w").write(
+                           "gitdir: %s\n" % os.path.join(other_repo, ".git")))):
+        p = os.path.join(sb, "pincheck", name)
+        os.makedirs(p)
+        make(p)
+        assert _setup.is_clone(p) is False, name
+    subprocess.run(["git", "-C", other_repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True,
+                   env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                            GIT_COMMITTER_EMAIL="t@t"))
+    wt = os.path.join(sb, "pincheck", "worktree")
+    subprocess.run(["git", "-C", other_repo, "worktree", "add", "-q", wt], check=True)
+    assert _setup.is_clone(wt) is True, "a real linked worktree"
     # setup with llama-server gone starts over (tested pin, no rollback
     # target, stale records removed); update keeps its rollback target.
     calls = {}
@@ -558,6 +577,7 @@ try:
         _setup.setup_llama_cpp(context.Halo({}))
         assert calls.get("pin") and calls["previous"] == "", calls
         assert not os.path.exists(os.path.join(h.data_dir, "last-known-good.sha")), "no rollback target after the build"
+        assert not os.path.exists(os.path.join(h.data_dir, "llama.cpp.installed")), "no stale record of the old install"
         calls.clear()
         lkg = os.path.join(h.data_dir, "last-known-good.sha")
         open(lkg, "w").write("1111111\n")

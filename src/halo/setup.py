@@ -56,19 +56,32 @@ CLONE_ERRORS: dict[str, str] = {}      # folder -> why git could not say (for me
 
 
 def _own_git_dir(d: str) -> str:
-    """The repository d itself names: d/.git, or the target of its gitfile."""
+    """The repository that belongs to d alone, or '' when d/.git could lead
+    elsewhere: d/.git as a real directory (not a symlink), or a linked
+    worktree's gitfile whose target links back to d/.git (git's own
+    worktree back-link). A symlink, or a gitfile into another repository
+    (a submodule, a hand-made pointer), is not d's own: halo only ever makes
+    plain clones, and fetch and reset --hard must not reach anything else."""
     g = os.path.join(d, ".git")
-    if os.path.isfile(g):
-        try:
-            with open(g, encoding="utf-8", errors="surrogateescape") as fh:
-                line = fh.readline()
-        except OSError:
-            return ""
-        if not line.startswith("gitdir:"):
-            return ""
-        target = line[len("gitdir:"):].strip()
-        return target if os.path.isabs(target) else os.path.join(d, target)
-    return g
+    if os.path.islink(g):
+        return ""
+    if os.path.isdir(g):
+        return g
+    try:
+        with open(g, "rb") as fh:
+            data = fh.read().decode("utf-8", "surrogateescape")
+    except OSError:
+        return ""
+    if not data.startswith("gitdir: "):               # git's exact prefix
+        return ""
+    target = data[len("gitdir: "):].rstrip("\r\n")   # git strips only the line end
+    target = target if os.path.isabs(target) else os.path.join(d, target)
+    try:
+        with open(os.path.join(target, "gitdir"), "rb") as fh:
+            back = fh.read().decode("utf-8", "surrogateescape").rstrip("\r\n")
+        return target if os.path.samefile(back, g) else ""
+    except OSError:
+        return ""
 
 
 def is_clone(d: str) -> bool | None:
@@ -118,9 +131,11 @@ def _has_content(d: str) -> bool:
 _UNASKED = object()
 
 
-def not_a_clone(d: str, state=_UNASKED) -> bool:
+def not_a_clone(d: str, state: bool | object | None = _UNASKED) -> bool:
     """d exists with content but is definitely not a clone of its own:
-    never fetch, reset or clone into it. state: is_clone's answer, if asked."""
+    never fetch, reset or clone into it. state: is_clone's answer if already
+    asked (None there means git could not say, which is not 'foreign');
+    leave it out to ask now."""
     if state is _UNASKED:
         state = is_clone(d)
     return state is False and _has_content(d)
@@ -471,6 +486,15 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
     # setup with llama-server gone starts over: the tested pin, and no
     # record of the earlier install (dropped once the new build is in).
     fresh = not update and not os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
+    if fresh:
+        # Nothing of it is installed any more: its record must not outlive a
+        # build that fails (the new one writes its own on success).
+        try:
+            os.unlink(os.path.join(h.data_dir, "llama.cpp.installed"))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            o.warn("could not remove the earlier install's record: %s" % e)
     if clone_check(h.build_dir, o.die):
         previous = "" if fresh else llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
