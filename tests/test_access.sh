@@ -432,8 +432,8 @@ finally:
     shutil.rmtree(sb + "/unitcheck", ignore_errors=True)      # this check's XDG_CONFIG_HOME tree
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
-check "doctor's pin note: only with llama-server installed, never for another repository" python3 - "$repo" "$sb" <<'PY'
-import contextlib, io, json, os, sys
+check "doctor's pin note: judged as setup and update --check judge it" python3 - "$repo" "$sb" <<'PY'
+import contextlib, io, json, os, subprocess, sys
 sys.path.insert(0, sys.argv[1] + "/src")
 sb = sys.argv[2]
 for var in ("HALO_QUIET", "HALO_JSON", "HALO_LLAMA_CPP_REPO"):
@@ -441,27 +441,45 @@ for var in ("HALO_QUIET", "HALO_JSON", "HALO_LLAMA_CPP_REPO"):
 os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/pincheck/cfg", "XDG_DATA_HOME": sb + "/pincheck/data"})
 from halo import context, upstream
 h = context.Halo({})
+lock = upstream.pin(h, "llama.cpp")
 os.makedirs(h.bin_dir, exist_ok=True)
-lock = upstream.shipped(h)["llama.cpp"]
-with open(os.path.join(h.data_dir, "upstream.installed.json"), "w") as fh:
-    json.dump({"llama.cpp": {"commit": "0123456789abcdef0123"}}, fh)
+os.makedirs(h.build_dir, exist_ok=True)
+subprocess.run(["git", "-C", h.build_dir, "init", "-q"], check=True)
+def origin(url):
+    subprocess.run(["git", "-C", h.build_dir, "remote", "remove", "origin"], stderr=subprocess.DEVNULL)
+    subprocess.run(["git", "-C", h.build_dir, "remote", "add", "origin", url], check=True)
+def installed(sha=None, record=None):
+    for f in ("llama.cpp.installed", "upstream.installed.json"):
+        try:
+            os.unlink(os.path.join(h.data_dir, f))
+        except OSError:
+            pass
+    if sha:
+        open(os.path.join(h.data_dir, "llama.cpp.installed"), "w").write(sha + "\n")
+    if record:
+        json.dump({"llama.cpp": {"commit": record}}, open(os.path.join(h.data_dir, "upstream.installed.json"), "w"))
 def note():
+    hh = context.Halo({})
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        upstream.pin_note(context.Halo({}), context.Halo({}).out, os.path.join(h.bin_dir, "llama-server"))
+        upstream.pin_note(hh, hh.out, os.path.join(h.bin_dir, "llama-server"))
     return buf.getvalue()
+other = "0123456789abcdef0123456789abcdef01234567"
 try:
+    origin(lock["repo"] + ".git")         # the pinned repository, spelt with .git
+    installed(sha=other)
     assert note() == "", "no llama-server: no note"
     srv = os.path.join(h.bin_dir, "llama-server")
     open(srv, "w").write("#!/bin/sh\n")
     os.chmod(srv, 0o755)
-    assert "differs from the tested pin" in note(), note()
-    os.environ["HALO_LLAMA_CPP_REPO"] = "https://example.org/fork/llama.cpp"
-    assert note() == "", "another repository: not pinned"
-    os.environ.pop("HALO_LLAMA_CPP_REPO")
-    with open(os.path.join(h.data_dir, "upstream.installed.json"), "w") as fh:
-        json.dump({"llama.cpp": {"commit": lock["commit"]}}, fh)
-    assert note() == "", "the pin itself: no note"
+    assert "not the commit upstream.lock.json was tested with" in note(), note()
+    installed(sha=lock["commit"][:12])
+    assert note() == "", "a short form of the pin is the pin"
+    installed(record=other)
+    assert "tested with" in note(), "halo's record when llama.cpp.installed is missing"
+    origin("https://example.org/fork/llama.cpp")
+    installed(sha=other)
+    assert note() == "", "a clone of a fork is not pinned"
 finally:
     import shutil
     shutil.rmtree(sb + "/pincheck", ignore_errors=True)

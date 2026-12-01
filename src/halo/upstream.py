@@ -350,17 +350,26 @@ def compatibility_report(h: Halo) -> None:
 
 
 def pin_note(h: Halo, o, server: str) -> None:
-    """Say when the installed llama.cpp is not the tested pin: only with
-    llama-server installed, and only for the repository the pin covers (a
-    build from HALO_LLAMA_CPP_REPO's other repository is not pinned)."""
+    """Say when the installed llama.cpp is not the tested pin, judged as
+    setup and update --check judge it: only with llama-server installed,
+    the commit from llama.cpp.installed (else halo's record, never the
+    clone's HEAD, which a failed build leaves ahead), and only when the
+    clone's origin is the repository the pin names (a fork is not pinned)."""
     if not os.access(server, os.X_OK):
         return
-    lock = shipped(h).get("llama.cpp") or {}
-    want, lock_repo = lock.get("commit") or "", (lock.get("repo") or "").rstrip("/")
-    if lock_repo and h.var("HALO_LLAMA_CPP_REPO", lock_repo).rstrip("/") != lock_repo:
+    from .setup import capture, same_repo
+    p = pin(h, "llama.cpp")
+    want = p.get("commit") or ""
+    rc, url = capture(["git", "-C", h.build_dir, "remote", "get-url", "origin"])
+    if not want or rc != 0 or not same_repo(p.get("repo") or "", url):
         return
-    from .setup import llama_installed_sha
-    sha = (installed(h).get("llama.cpp") or {}).get("commit") or llama_installed_sha(h)
-    if sha and want and not (sha.startswith(want) or want.startswith(sha)):
-        o.note("llama.cpp %s differs from the tested pin %s (halo update or a rollback moved it)"
-               % (sha[:12], want[:12]))
+    sha = ""
+    try:
+        with open(os.path.join(h.data_dir, "llama.cpp.installed")) as fh:
+            sha = fh.readline().strip()
+    except OSError:
+        pass
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+        sha = (installed(h).get("llama.cpp") or {}).get("commit") or ""
+    if sha and not (sha.startswith(want) or want.startswith(sha)):
+        o.note("llama.cpp %s is not the commit upstream.lock.json was tested with (%s)" % (sha[:12], want[:12]))
