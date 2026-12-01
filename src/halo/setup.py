@@ -17,7 +17,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import urllib.parse
 import urllib.request
 
 from . import jsonfmt, upstream
@@ -846,7 +845,7 @@ def _hide_tail(after: str) -> str:
 
 def _hide_url(scheme: str, rest: str) -> str:
     # Shown only in the plain shapes: no @ at all, or exactly one, before the
-    # first / (user[:secret]@host), with no space or comma in the address.
+    # first / ? or # (user[:secret]@host), with no space or comma in it.
     # Anything else (a secret holding / ? # or @, an @ in the path, a second
     # address glued on) hides the whole address rather than guess where a
     # secret ends.
@@ -861,7 +860,7 @@ def _hide_url(scheme: str, rest: str) -> str:
 
 def redact(text: str) -> str:
     """text for messages, with what may be a secret in any URL in it left out:
-    in the plain shape (one @, before the first /) the user part is hidden
+    in the plain shape (one @, before the first / ? or #) the user part is hidden
     (a password, or a token written as the user name; a git login stays) and
     the host stays; with any other @ the whole address becomes scheme://***,
     as where a secret ends cannot be told. A query or fragment is hidden
@@ -888,25 +887,52 @@ def safe_url(url: str) -> str:
 # login: halo then names the kind and quotes none of the text (which may
 # repeat the login or a password in forms no rule can recognize for sure).
 _GIT_FAILURES = (
-    (r"Permission denied \(publickey", "ssh refused the key (Permission denied (publickey))"),
+    (r"Permission denied \(publickey\)", "ssh refused the key (Permission denied (publickey))"),
+    (r"Permission denied \([^)]*password|Permission denied, please try again|terminal prompts disabled"
+     r"|could not read (Username|Password) for", "it asks for credentials"),
     (r"Host key verification failed", "ssh could not verify the host key"),
-    (r"terminal prompts disabled|could not read (Username|Password)", "it asks for credentials"),
-    (r"Authentication failed|HTTP Basic: Access denied|returned error: 40[13]", "the login was refused"),
-    (r"Could not resolve (host|hostname)|Name or service not known|Temporary failure in name resolution",
+    (r"Authentication failed for|HTTP Basic: Access denied|The requested URL returned error: 40[13]",
+     "the login was refused"),
+    (r"Could not resolve host(name)?\b|Temporary failure in name resolution|Name or service not known",
      "the host name could not be resolved"),
-    (r"Connection refused", "the connection was refused"),
-    (r"timed out|Connection timed out", "the connection timed out"),
-    (r"not found|does not appear to be a git repository|Repository not found",
-     "the repository was not found there"),
-    (r"SSL|certificate", "the TLS certificate check failed"),
+    (r"Connection refused|Couldn't connect to server|Failed to connect to ", "the connection was refused"),
+    (r"Connection timed out|Operation timed out|timed out after", "the connection timed out"),
+    (r"fatal: repository '[^']*' not found|Repository not found|does not appear to be a git repository"
+     r"|The requested URL returned error: 404", "the repository was not found there"),
+    (r"SSL certificate problem|server certificate verification failed|unable to get local issuer certificate"
+     r"|gnutls_handshake\(\) failed", "the TLS certificate check failed"),
 )
+
+
+def has_login(url: str) -> bool:
+    """Whether url carries a login (user[:secret]@ in a URL's authority or an
+    scp form's user part) other than a plain git one, which git's or ssh's
+    text could repeat."""
+    m = _SCHEME_START.match(url)
+    if m:
+        auth = re.split(r"[/?#]", m.group("rest"), maxsplit=1)[0]
+        return "@" in m.group("rest") and not (auth.count("@") == 1 and auth.startswith("git@")
+                                               and m.group("rest").count("@") == 1)
+    if ":" in url and "/" not in url.split(":", 1)[0] and "@" in url:   # scp-like (git's rule)
+        return not (url.startswith("git@") and url.count("@") == 1)
+    return False
 
 
 def classify_git_failure(err: str) -> str:
     for pattern, kind in _GIT_FAILURES:
-        if re.search(pattern, err, re.I):
+        if re.search(pattern, err):
             return kind
-    return "git failed; its message is not shown, as it may repeat the login"
+    return "git failed; its message is not shown, as the repository address holds a login"
+
+
+# An scp-style user@host: in other tools' text (ssh prints one, also for a
+# URL git rewrote through url.<base>.insteadOf): any user but git is hidden.
+_SCP_IN_TEXT = re.compile(r"(?<![\w@/.:-])(?P<user>[^\s@'\"/]+)@(?P<host>[A-Za-z0-9.-]+:)")
+
+
+def redact_text(text: str) -> str:
+    text = redact(text)
+    return _SCP_IN_TEXT.sub(lambda m: m.group(0) if m.group("user") == "git" else "***@" + m.group("host"), text)
 
 
 def ls_remote_head(url: str) -> tuple[int, str, str]:
@@ -939,16 +965,20 @@ def remote_head(url: str) -> tuple[str, str]:
     if rc != 0:
         generic = ("fatal: Could not read from remote repository.", "Please make sure you have the correct access",
                    "and the repository exists.")
-        if shown != url:
+        if rc in (124, 127):                   # halo's own words: no answer, or git did not run
+            return "", "git could not read %s (%s)" % (shown, err)
+        if has_login(url):
             # The URL holds a login: name the kind of failure, quote nothing.
             said = classify_git_failure(err)
-            if said in ("it asks for credentials",):
+            if said.startswith("ssh refused the key") and ":" in url.split("@", 1)[0].split("://")[-1]:
+                said = "it asks for credentials"   # a password in the URL ssh cannot be given here
+            if said == "it asks for credentials":
                 said = "it asks for credentials, and this check does not prompt for them"
             elif said.startswith(("ssh refused the key", "ssh could not verify")):
                 said += (" (this check cannot ask for a key passphrase or confirm a new host key: load the key "
                          "into ssh-agent, or run halo update in a terminal to answer)")
             return "", "git could not read %s (%s)" % (shown, said)
-        lines = [ln.strip() for ln in redact(err).splitlines() if ln.strip()]
+        lines = [ln.strip() for ln in redact_text(err.replace(url, shown)).splitlines() if ln.strip()]
         cause = [ln for ln in lines if not ln.startswith(generic)
                  and not ln.lower().startswith(("warning:", "hint:"))]
         cause = [ln for ln in cause if not ln.startswith("ssh_askpass:")]

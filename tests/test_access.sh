@@ -806,7 +806,7 @@ try:
             assert "Permission denied" in why, why
             _setup.ls_remote_head = lambda url: (128, "", "bob:TOK@host: Permission denied (publickey).\n")
             why = _setup.remote_head("bob:TOK@host:o/r.git")[1]
-            assert "TOK" not in why and "refused the key" in why, why
+            assert "TOK" not in why and "asks for credentials" in why, why   # a password ssh cannot be given
             _setup.ls_remote_head = lambda url: (128, "", "u:tokx@h: Permission denied (publickey).\n")
             why = _setup.remote_head("ssh://u:tokx@h/r")[1]
             assert "tokx" not in why, why
@@ -837,6 +837,24 @@ try:
                 _setup.ls_remote_head = lambda url, err=err: (128, "", err)
                 why = _setup.remote_head(u)[1]
                 assert "tokq" not in why and "pa/ss" not in why and "bob:pa" not in why and "ab@" not in why, why
+            for u, err, want in (("ssh://bob@sslgit.example/r", "kex: Connection reset by peer\n", "not shown"),
+                                 ("ssh://bob@h/r", "sh: 1: myssh: not found\n", "not shown"),
+                                 ("ssh://bob:pw9@h/r", "bob@h: Permission denied (publickey,password).\n",
+                                  "asks for credentials"),
+                                 ("https://u:tk9@h/r", "fatal: unable to access: The requested URL returned error: 404\n",
+                                  "not found there")):
+                _setup.ls_remote_head = lambda url, err=err: (128, "", err)
+                why = _setup.remote_head(u)[1]
+                assert want in why and "pw9" not in why and "tk9" not in why, (u, why)
+            _setup.ls_remote_head = lambda url: (124, "", "no answer within 60 seconds")
+            assert "no answer within 60 seconds" in _setup.remote_head("https://u:tk9@h/r")[1]
+            # No login (a fragment only): git's own words, redacted.
+            _setup.ls_remote_head = lambda url: (128, "", "fatal: something odd\n")
+            assert "something odd" in _setup.remote_head("https://host/r.git#main")[1]
+            # An scp login git rewrote in (insteadOf) is hidden in git's text too.
+            _setup.ls_remote_head = lambda url: (128, "", "bob:TK9@host: Permission denied (publickey).\n")
+            why = _setup.remote_head("ssh://host/r")[1]
+            assert "TK9" not in why and "Permission denied" in why, why
             # A local path: git's own reason, untouched.
             _setup.ls_remote_head = lambda url: (128, "", "fatal: '%s' does not appear to be a git repository\n" % url)
             why = _setup.remote_head("/home/me/src/llama@b4500")[1]
