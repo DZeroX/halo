@@ -378,6 +378,16 @@ h, st = state(show % (unit, "yes", "", h.router_env_file))
 assert st["reload"] and not upstream.unit_loads_router_env(h), "a reload pending: no key verdict yet"
 h, st = state(show % (unit, "no", unit + ".d/my x.conf", h.apikeys_file))
 assert st["dropins"] and not upstream.unit_loads_router_env(h), st
+# A reload pending with halo's own unit on disk: the key check still runs.
+from halo import service
+open(unit, "w").write(service.router_unit(h))
+h, st = state(show % (unit, "yes", "", h.apikeys_file))
+assert st["reload"] and upstream.unit_loads_router_env(h), "halo's own unit file loads router.env after the reload"
+# systemd naming the unit through a symlinked folder: the same file, so its answer counts.
+os.symlink(h.unit_dir, sb + "/linked-units")
+h, st = state(show % (sb + "/linked-units/" + h.service, "no", "", h.router_env_file))
+assert st and upstream.unit_loads_router_env(h), "a symlinked spelling of the unit path"
+os.unlink(sb + "/linked-units")
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
 check "doctor's check names a key variable router.env lacks" python3 - "$repo" "$sb" <<'PY'
@@ -394,6 +404,7 @@ open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
 # systemd (the stub) reports halo's unit loading router.env.
 os.environ["STUB_SHOW"] = "FragmentPath=%s\\nNeedDaemonReload=no\\nDropInPaths=\\nEnvironmentFiles=%s (ignore_errors=yes)\\n" % (unit, h.router_env_file)
 missing = upstream.config_keys_missing(h)
+os.unlink(unit)          # the sandbox has no unit for the steps after this
 sys.exit(0 if missing and all(m.startswith("HALO_KEY_") for m in missing) else 1)
 PY
 mv "$sb/router.env.save" "$sb/cfg/halo/router.env"

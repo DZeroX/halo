@@ -158,6 +158,25 @@ def supports_validate(binary: str) -> bool:
     return b"-validate" in r.stdout
 
 
+def _same_file(a: str, b: str) -> bool:
+    """Whether two paths are one file (symlinks and spellings aside)."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def unit_is_halos(h: Halo) -> bool:
+    """Whether the unit file on disk is exactly what this halo writes (it
+    loads router.env and nothing else)."""
+    from .service import router_unit
+    try:
+        with open(os.path.join(h.unit_dir, h.service), encoding="utf-8", errors="replace") as fh:
+            return fh.read() == router_unit(h)
+    except Exception:             # OSError, or a setting router_unit refuses
+        return False
+
+
 def unit_state(h: Halo) -> dict | None:
     """What systemd says the service does about keys, or None when it cannot
     say (no unit file, no reachable systemd, or systemd describing another
@@ -175,11 +194,11 @@ def unit_state(h: Halo) -> dict | None:
             r = subprocess.run(["systemctl", "--user", "show", "-p", "FragmentPath", "-p", "NeedDaemonReload",
                                 "-p", "DropInPaths", "-p", "EnvironmentFiles", h.service],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               encoding="utf-8", errors="replace", timeout=5)
+                               encoding="utf-8", errors="replace", timeout=10)
         except (OSError, subprocess.SubprocessError):
             r = None
         frag = re.search(r"(?m)^FragmentPath=(.*)$", r.stdout) if r is not None and r.returncode == 0 else None
-        if frag and os.path.normpath(frag.group(1)) == unit:
+        if frag and _same_file(frag.group(1), unit):
             state = {
                 "loads": [os.path.normpath(m.group(1)) for m in re.finditer(
                     r"(?m)^EnvironmentFiles=(.*?)(?: \(ignore_errors=\w+\))?$", r.stdout) if m.group(1)],
@@ -194,7 +213,11 @@ def unit_loads_router_env(h: Halo) -> bool:
     """Whether systemd says the service loads router.env, as the unit this
     halo writes does (False when it cannot say, or a reload is pending)."""
     st = unit_state(h)
-    return bool(st and not st["reload"] and os.path.normpath(h.router_env_file) in st["loads"])
+    if st and st["reload"]:
+        # After the reload systemd loads the unit file; when that is exactly
+        # halo's own, it loads router.env (drop-ins aside).
+        return unit_is_halos(h)
+    return bool(st and os.path.normpath(h.router_env_file) in st["loads"])
 
 
 def config_keys_missing(h: Halo) -> list[str]:
@@ -225,25 +248,27 @@ def compatibility_report(h: Halo) -> None:
     missing_keys = config_keys_missing(h)
     reload = bool(st and st["reload"])
     unit_off = bool(st and not reload and os.path.normpath(h.router_env_file) not in st["loads"])
-    if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK) or unit_off or missing_keys or reload):
+    unasked = st is None and os.path.isfile(os.path.join(h.unit_dir, h.service))
+    if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK) or unit_off or missing_keys or reload
+            or unasked):
         return
     o.say("Compatibility")
     # The unit and the key files first: they matter even without binaries.
+    if unasked:
+        o.note("could not ask systemd about %s (no user session bus?); skipped its key-file check" % h.service)
     if reload:
         o.warn("systemd still holds an older copy of %s" % h.service)
-        o.note("Reload it: systemctl --user daemon-reload (halo doctor checks its key file after that)")
+        o.note("Reload it: systemctl --user daemon-reload")
     elif unit_off:
         loads = ", ".join(st["loads"]) or "no key file"
-        if st["dropins"]:
-            o.warn("the service does not load %s (systemd loads: %s); it has drop-ins, which may override it"
-                   % (h.router_env_file, loads))
-            o.note("See them: systemctl --user cat %s; halo restart rewrites only the unit itself" % h.service)
-        elif os.path.normpath(h.apikeys_file) in st["loads"]:
+        if os.path.normpath(h.apikeys_file) in st["loads"]:
             o.warn("the service unit is from an older halo and loads apikeys.env itself")
-            o.note("halo restart (or halo start) writes the current one")
         else:
             o.warn("the service does not load %s (systemd loads: %s)" % (h.router_env_file, loads))
-            o.note("halo restart (or halo start) writes the current one")
+        o.note("halo restart (or halo start) writes the current unit")
+        if st["dropins"] and unit_is_halos(h):
+            # halo's own unit is in place, so something layered on it decides.
+            o.note("The unit is halo's own; a drop-in overrides it: systemctl --user cat %s" % h.service)
     if missing_keys:
         o.bad("the router config needs %s, which router.env does not have" % ", ".join(missing_keys))
         o.note("The router will not start like this. Fix: halo restart")
