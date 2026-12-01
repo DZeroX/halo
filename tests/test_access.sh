@@ -487,18 +487,27 @@ try:
         assert setup.same_repo(lock["repo"], spelling), spelling
     origin("git@github.com:ggml-org/llama.cpp.git")
     assert "tested with" in note(), "an SSH clone of the pinned repository"
-    # No origin, or no clone at all: no note (and never a parent repository's origin).
+    # A malformed record, with a pinned clone present: no crash, and no note
+    # (there is no valid installed commit to judge).
+    origin(lock["repo"])
+    installed(sha=None)
+    for rec in ('{"llama.cpp": "abc"}', '{"llama.cpp": {"commit": 123}}', '{"llama.cpp": {"commit": "8"}}'):
+        open(os.path.join(h.data_dir, "upstream.installed.json"), "w").write(rec)
+        assert note() == "", rec
+    installed(sha=other)
+    # No origin, or no clone: no note.
     subprocess.run(["git", "-C", h.build_dir, "remote", "remove", "origin"], check=True)
     assert note() == "", "no origin"
     import shutil as _sh
     _sh.rmtree(h.build_dir)
-    assert note() == "", "no clone"
-    # A malformed record never crashes the doctor.
-    installed(record=None)
-    json.dump({"llama.cpp": "abc"}, open(os.path.join(h.data_dir, "upstream.installed.json"), "w"))
-    note()
-    json.dump({"llama.cpp": {"commit": 123}}, open(os.path.join(h.data_dir, "upstream.installed.json"), "w"))
-    note()
+    # build_dir without .git inside a parent repository whose origin is the
+    # pinned one: never the parent's origin.
+    parent = os.path.dirname(h.build_dir)
+    subprocess.run(["git", "-C", parent, "init", "-q"], check=True)
+    subprocess.run(["git", "-C", parent, "remote", "add", "origin", lock["repo"]], check=True)
+    os.makedirs(h.build_dir)
+    assert note() == "", "a parent repository's origin is never the clone's"
+    _sh.rmtree(os.path.join(parent, ".git"))
 finally:
     import shutil
     shutil.rmtree(sb + "/pincheck", ignore_errors=True)

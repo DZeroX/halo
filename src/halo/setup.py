@@ -40,9 +40,21 @@ def run(argv: list[str], **kw) -> int:
         return 127
 
 
+def git_env() -> dict[str, str]:
+    """The environment for halo's git calls: without the variables that
+    point git at another repository or another config (a git hook, a
+    worktree shell), so `git -C dir` reads dir's own repository."""
+    drop = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_COUNT")
+    return {k: v for k, v in os.environ.items()
+            if k not in drop and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+
+
 def capture(argv: list[str]) -> tuple[int, str]:
     try:
-        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                           env=git_env() if argv[:1] == ["git"] else None)
         return r.returncode, r.stdout
     except OSError:
         return 127, ""
@@ -172,7 +184,9 @@ def _read_installed_file(h: Halo) -> str:
 
 
 def llama_installed_sha(h: Halo) -> str:
-    sha = _read_installed_file(h)
+    """The installed commit: llama.cpp.installed, halo's record, and only
+    then the clone's HEAD (for an install from before either was kept)."""
+    sha = recorded_llama_commit(h)
     if not sha:
         sha = ""
         if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and os.path.isdir(os.path.join(h.build_dir, ".git")):
@@ -370,8 +384,8 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
             raise o.die("could not update the source tree")
         if not previous and not update:
             # As a fresh clone: setup installs the tested commit first.
-            rc, origin = capture(["git", "-C", h.build_dir, "remote", "get-url", "origin"])
-            checkout_pin(h, "llama.cpp", h.build_dir, origin.strip() if rc == 0 and origin.strip() else repo)
+            # The configured origin, as llama_pin_status reads it.
+            checkout_pin(h, "llama.cpp", h.build_dir, clone_origin(h.build_dir) or repo)
     else:
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
             raise o.die("could not clone llama.cpp. Network issue?")
@@ -715,15 +729,10 @@ def same_repo(a: str, b: str) -> bool:
 def clone_origin(d: str) -> str:
     """The origin a clone was configured with (insteadOf rewrites aside), or
     '' when d is not a clone; never a parent repository's."""
-    if not os.path.isdir(os.path.join(d, ".git")):
+    if not os.path.exists(os.path.join(d, ".git")):     # a directory, or a worktree's gitfile
         return ""
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
-    try:
-        r = subprocess.run(["git", "-C", d, "config", "--get", "remote.origin.url"], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
-    except OSError:
-        return ""
-    return r.stdout.strip() if r.returncode == 0 else ""
+    rc, out = capture(["git", "-C", d, "config", "--get", "remote.origin.url"])
+    return out.strip() if rc == 0 else ""
 
 
 def same_commit(a: str, b: str) -> bool:
@@ -754,9 +763,10 @@ def llama_pin_status(h: Halo) -> dict:
     is the repository it names (a fork is not pinned)."""
     p = upstream.pin(h, "llama.cpp")
     pin_sha = (p.get("commit") or "").lower()
-    applies = bool(pin_sha) and same_repo(p.get("repo") or "", clone_origin(h.build_dir))
+    applies = (bool(pin_sha) and os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
+               and same_repo(p.get("repo") or "", clone_origin(h.build_dir)))
     have = recorded_llama_commit(h)
-    return {"pin": pin_sha if applies else "", "installed": have,
+    return {"pin": pin_sha if applies else "", "installed": have, "applies": applies,
             "differs": applies and bool(have) and not same_commit(have, pin_sha)}
 
 
@@ -853,7 +863,8 @@ def update_check(h: Halo) -> None:
             return v or None
         report = {
             "llama_cpp": {"local": n(local), "remote": n(remote), "update": bool(local and remote and local != remote),
-                          "last_known_good": n(lkg), "can_rollback": bool(lkg and lkg != local), "tested": n(pin_cpp)},
+                          "last_known_good": n(lkg), "can_rollback": bool(lkg and lkg != local), "tested": n(pin_cpp),
+                          "tested_applies": pin_status["applies"]},
             "llama_swap": {"local": n(swap_local), "remote": n(swap_remote),
                            "update": bool(swap_local and swap_remote and swap_local != swap_remote),
                            "tested": n(pin_swap)}}
