@@ -5,6 +5,7 @@ on:
   # filter would test every PR branch twice for the same signal.
   push:
     branches: [main]
+  # No docs paths-ignore: tests/test_docs.py checks README.md against the CLI.
   pull_request:
   workflow_dispatch:
 
@@ -23,9 +24,9 @@ jobs:
     # The GUI smoke test needs the distro's PyQt6 and runs locally
     # (tests/run_all.sh skips it when /usr/bin/python3 cannot import PyQt6).
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.14"
           # pip's downloads (ruff, shellcheck-py's shellcheck binary, pyyaml) kept between runs.
