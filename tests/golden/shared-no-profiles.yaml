@@ -18,10 +18,14 @@ models:
       --cache-type-v q8_0
       --parallel 1
       --threads 16
+      --api-key-file 'SB/cfg/halo/upstream.keys'
       --host 127.0.0.1
       --port ${PORT}
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
+    capabilities:
+      context: 131072
+      in: [text]
     aliases:
       - "fast"
       - "reason"

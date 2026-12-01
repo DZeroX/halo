@@ -66,11 +66,32 @@ def notice(h: Halo, msg: str) -> None:
         o.warn(msg)
 
 
+def write_upstream_keys(h: Halo) -> None:
+    """The router's keys, one per line (mode 600), for the model servers'
+    --api-key-file. Each server listens on its own loopback port; with the
+    keys there, a web page or another local program that finds that port
+    gets 401 instead of a model, and the router forwards the client's own
+    Authorization header, so requests through it still pass."""
+    keys = []
+    try:
+        with open(h.apikeys_file) as fh:
+            for line in fh:
+                name, sep, value = line.strip().partition("=")
+                if sep and name.startswith("HALO_KEY_") and value:
+                    keys.append(value)
+    except OSError:
+        pass
+    files.atomic_write(h.upstream_keys_file, "".join(k + "\n" for k in keys), prefix=".upstream.", mode=0o600)
+
+
 def write_swap_config(h: Halo) -> None:
     os.makedirs(h.config_dir, exist_ok=True)
     created = ensure_api_key(h)
     if created:
         notice(h, created_key_note(created))
+    write_upstream_keys(h)
+    for sub in ("output", "dgl", "models"):
+        os.makedirs(os.path.join(h.sd_work_dir, sub), exist_ok=True)
     text = render(h)
     fd, tmp = tempfile.mkstemp(prefix=".llama-swap.", dir=h.config_dir)
     try:
@@ -230,10 +251,18 @@ def render(h: Halo) -> str:
             w("      %s\n" % m_model)
             w("      --lora-model-dir '%s'\n" % S.sq(S.lora_dir(h, slot)))
             w("      --threads %s%s%s\n" % (o_thr or threads, m_flags, e_extra))
+            # Its own folders under halo's, not $HOME; no media viewer (it
+            # serves any file it can read; halo never uses it); the router's
+            # keys. "/" is the one path it answers without a key.
+            w("      --output-dir '%s'\n" % S.sq(os.path.join(h.sd_work_dir, "output")))
+            w("      --dgl-dir '%s'\n" % S.sq(os.path.join(h.sd_work_dir, "dgl")))
+            w("      --model-dir '%s'\n" % S.sq(os.path.join(h.sd_work_dir, "models")))
+            w("      --no-media-view\n")
+            w("      --api-key-file '%s'\n" % S.sq(h.upstream_keys_file))
             w("      --listen-ip 127.0.0.1\n")
             w("      --listen-port ${PORT}\n")
             w('    proxy: "http://127.0.0.1:${PORT}"\n')
-            w('    checkEndpoint: "/v1/models"\n')
+            w('    checkEndpoint: "/"\n')
             w("    ttl: %s\n" % ttl)
             if key != slot:
                 plain_aliases(key_slots[key])
@@ -249,6 +278,7 @@ def render(h: Halo) -> str:
             w("      --ctx-size %s\n" % (o_ctx or "8192"))
             w("      --parallel %s\n" % (o_par or "4"))
             w("      --threads %s%s%s%s\n" % (o_thr or threads, e_ubatch, metrics_flag, e_extra))
+            w("      --api-key-file '%s'\n" % S.sq(h.upstream_keys_file))
             w("      --host 127.0.0.1\n")
             w("      --port ${PORT}\n")
             w('    proxy: "http://127.0.0.1:${PORT}"\n')
@@ -281,10 +311,18 @@ def render(h: Halo) -> str:
         w("      --parallel %s\n" % (o_par or "1"))
         w("      --threads %s%s%s%s%s%s%s\n" % (o_thr or threads, e_ubatch, cram_flag, metrics_flag, spec_flags,
                                               think_flag, e_extra))
+        # The router's keys: llama-server answers any web origin (CORS *),
+        # so without them a page could use the model on its own port.
+        w("      --api-key-file '%s'\n" % S.sq(h.upstream_keys_file))
         w("      --host 127.0.0.1\n")
         w("      --port ${PORT}\n")
         w('    proxy: "http://127.0.0.1:${PORT}"\n')
         w("    ttl: %s\n" % ttl)
+        # What /v1/models advertises. llama-swap would read it from the
+        # server's /props, which the server's key now keeps from it.
+        w("    capabilities:\n")
+        w("      context: %s\n" % (int(ctx) if ctx.isdigit() else 0))
+        w("      in: [text%s]\n" % (", image" if proj else ""))
         if key == slot:
             continue
         plain: list[str] = []

@@ -64,7 +64,7 @@ OVERVIEW = """\
     pi-config            The Pi part of 'export pi', printed
     mcp                  MCP server for Claude Code and other MCP clients
     expose [local|lan|tailscale]   Who can reach the router
-    apikey new [name]    API keys, required beyond this machine
+    apikey new [name]    API keys, required on every request
 
   {B}Tuning{R}
     plan                 Do the selected models fit in GPU memory together?

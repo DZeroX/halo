@@ -18,10 +18,14 @@ models:
       --parallel 1
       --threads 16
       --reasoning-budget 1024
+      --api-key-file 'SB/cfg/halo/upstream.keys'
       --host 127.0.0.1
       --port ${PORT}
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
+    capabilities:
+      context: 131072
+      in: [text]
   "fast":
     cmd: >
       'SB/data/halo/bin/llama-server'
@@ -34,10 +38,14 @@ models:
       --cache-type-v f16
       --parallel 1
       --threads 16
+      --api-key-file 'SB/cfg/halo/upstream.keys'
       --host 127.0.0.1
       --port ${PORT}
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
+    capabilities:
+      context: 65536
+      in: [text]
   "reason":
     cmd: >
       'SB/data/halo/bin/llama-server'
@@ -50,10 +58,14 @@ models:
       --cache-type-v f16
       --parallel 1
       --threads 16
+      --api-key-file 'SB/cfg/halo/upstream.keys'
       --host 127.0.0.1
       --port ${PORT}
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
+    capabilities:
+      context: 131072
+      in: [text]
 
 routing:
   router:

@@ -323,14 +323,22 @@ def loaded(h: Halo, slot: str) -> bool | None:
                for r in running)
 
 
+def _job_id(jid: str) -> str:
+    """A job id the server gave, checked before it goes into a URL path."""
+    if not isinstance(jid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", jid):
+        raise GenError("the server answered with an unexpected job id")
+    return jid
+
+
 def status(h: Halo, slot: str, jid: str) -> dict[str, Any]:
+    jid = _job_id(jid)
     if loaded(h, slot) is False:
         raise Unloaded(slot)
     return _call(h, "GET", "%s/jobs/%s" % (upstream(h, slot), jid), timeout=120)
 
 
 def cancel(h: Halo, slot: str, jid: str) -> None:
-    if loaded(h, slot) is False:
+    if loaded(h, slot) is False or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", str(jid)):
         return
     try:
         _call(h, "POST", "%s/jobs/%s/cancel" % (upstream(h, slot), jid), {}, timeout=30)
@@ -520,7 +528,11 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
     blobs = [b for b in blobs if isinstance(b, str) and b]
     if not blobs:
         raise GenError("the job finished without any output")
-    ext = EXT.get(fmt, fmt)
+    # The server's answer names the format; only a known one becomes a file
+    # extension (a name with a slash would otherwise leave the folder).
+    if fmt not in EXT:
+        raise GenError("the server answered with an unknown format: %r" % str(fmt)[:40])
+    ext = EXT[fmt]
     target_dir, _fixed = _split_out(h, kind, out, ext)
     os.makedirs(target_dir, exist_ok=True)
     meta = {"slot": slot, "model": S.selected_for_slot(h, slot), "kind": kind, "prompt": body["prompt"],

@@ -78,6 +78,8 @@ class Halo:
         self.user_catalog = os.path.join(self.config_dir, "models.user.json")
         self.resolved_file = os.path.join(self.config_dir, "resolved.json")
         self.apikeys_file = os.path.join(self.config_dir, "apikeys.env")
+        # The same keys, one per line, for the model servers' --api-key-file.
+        self.upstream_keys_file = os.path.join(self.config_dir, "upstream.keys")
         self.lock_file = os.path.join(self.config_dir, ".halo.lock")
         self.resolver = os.path.join(self.home_dir, "halo-resolve")
         self.metrics = os.path.join(self.home_dir, "halo-metrics")
@@ -88,6 +90,9 @@ class Halo:
         self.build_dir = os.path.join(self.data_dir, "llama.cpp")
         self.bin_dir = os.path.join(self.data_dir, "bin")
         self.model_dir = os.path.join(self.data_dir, "models")
+        # sd-server's own folders (scripts, previews, its model catalog), kept
+        # out of $HOME, where it would otherwise put them.
+        self.sd_work_dir = os.path.join(self.data_dir, "sd-server")
         self.unit_dir = os.path.join(xdg_config, "systemd", "user")
         self.service = "halo-swap.service"
         self.bench_history = os.path.join(self.data_dir, "bench.jsonl")

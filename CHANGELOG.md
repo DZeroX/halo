@@ -127,6 +127,20 @@ thinking a shaded box; they and links follow theme switches. Quitting while
 a background read is still running no longer aborts the app, and it waits
 only for reads already under way.
 
+**Model servers require the key too.** The router required a key, but the
+model servers behind it each listen on their own loopback port with none:
+llama-server answers any web origin, so a web page you visited could use a
+chat model directly on its port, and any local program could drive
+sd-server, whose scripts can read your files. Every llama-server and
+sd-server now requires the router's keys (`~/.config/halo/upstream.keys`,
+mode 600); the router forwards your client's key, so nothing through it
+changes. sd-server keeps its scripts, previews and model catalog under
+`~/.local/share/halo/sd-server` instead of `$HOME`, without its media
+viewer. Chat models declare their context in the router config, which
+llama-swap used to read from the server. The MCP image and video tools save
+only inside your home folder, outside hidden folders, and halo checks the
+image format and job id that sd-server sends back.
+
 **Safety sweep of the CLI.** A review of everything outside the desktop app
 found 53 problems; all are fixed, each with a test (four new suites:
 `test_build_safety.sh`, `test_data_safety.sh`, `test_access.sh`,

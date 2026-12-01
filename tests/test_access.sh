@@ -107,12 +107,18 @@ check "and named" grep -q -- "--listen-ip is not a tuning flag halo passes to sd
 pic "--steps 4 --cfg-scale 1.0 --vae-tiling" '{"pic":{"extra":"--output-dir /tmp"}}'
 out=$(run _regen)
 check "allowed sd-server args pass" has "--steps 4 --cfg-scale 1.0 --vae-tiling"
-check "an sd-server extra that writes files is left out" lacks "--output-dir"
+check "an sd-server extra that writes files is left out" lacks "--output-dir /tmp"
+check "  sd-server writes only into halo's own folder" has "--output-dir '$sb/data/halo/sd-server/output'"
 check "  and named" grep -q -- "--output-dir is not a tuning flag halo passes to sd-server" <<<"$out"
 pic "--steps 4" '{"pic":{"extra":"--top-k 20"}}'
 run _regen >/dev/null
 check "a llama-server flag is not passed to sd-server" lacks "--top-k"
 check "image and chat commands end with halo's address" address_last
+check "sd-server's readiness check needs no key" has 'checkEndpoint: "/"'
+check "  and is not /v1/models, which needs the key" bash -c "! grep -q 'checkEndpoint: \"/v1/models\"' '$sb/cfg/halo/llama-swap.yaml'"
+check "sd-server's media viewer is off" has "--no-media-view"
+check "  its scripts stay in halo's folder" has "--dgl-dir '$sb/data/halo/sd-server/dgl'"
+check "  it gets the router's keys" has "--api-key-file '$sb/cfg/halo/upstream.keys'"
 check "every shipped catalog 'args' is allowed for sd-server" python3 - "$repo" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[1] + "/src")
@@ -192,6 +198,27 @@ resolve whisper-base-en ggml-base.en.bin
 run _regen >/dev/null
 check "whisper and chat commands end with halo's address" address_last
 check "every generated config has apiKeys" has 'apiKeys:'
+
+echo "The model servers require the router's keys too"
+# Each server listens on its own loopback port; the keys there stop a web
+# page or another program that finds the port. The router forwards the
+# client's Authorization header, so requests through it still pass.
+phone=$(run apikey new phone | grep -o 'sk-[A-Za-z0-9_-]*' | head -1)
+keys="$sb/cfg/halo/upstream.keys"
+expect "the key file only you can read" "$(stat -c %a "$keys")" "600"
+expect "  holds exactly the router's keys" "$(sort "$keys")" "$(sed -n 's/^HALO_KEY_[A-Za-z0-9_]*=//p' "$sb/cfg/halo/apikeys.env" | sort)"
+check "every model server is started with it" python3 - "$sb/cfg/halo/llama-swap.yaml" "$keys" <<'PY'
+import sys, yaml
+cfg = yaml.safe_load(open(sys.argv[1]))
+need = ("llama-server", "sd-server")
+cmds = [m["cmd"] for m in cfg["models"].values() if any(n in m["cmd"] for n in need)]
+sys.exit(0 if cmds and all("--api-key-file '%s'" % sys.argv[2] in c for c in cmds) else 1)
+PY
+check "chat models still say their context" has "context: "
+run apikey revoke phone --yes >/dev/null
+check "the new key was in it" test -n "$phone"
+check "a revoked key leaves the key file" bash -c "! grep -qxF -- '$phone' '$keys'"
+expect "  the others stay" "$(sort "$keys")" "$(sed -n 's/^HALO_KEY_[A-Za-z0-9_]*=//p' "$sb/cfg/halo/apikeys.env" | sort)"
 
 echo "Paths with spaces"
 sp="$sb/my data"

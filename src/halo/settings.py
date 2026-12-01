@@ -40,7 +40,7 @@ KEYS = [
     ("HALO_VISION", "bool", "server", False,
      "give chat models their vision projector (mmproj) when it is downloaded, so they accept images"),
     ("HALO_LISTEN", "listen", "service", False,
-     "address the endpoint binds (halo expose); beyond this machine needs an API key"),
+     "address the endpoint binds (halo expose); every request needs an API key"),
     ("HALO_UPSTREAM_PORT", "portopt", "service", False,
      "first port for model processes (llama-swap's startPort; default 5800); change it to run a second router"),
     ("HALO_GUARD_TEMP_C", "intopt", "guard", False, "unload models when the GPU stays above this many degrees C"),

@@ -433,14 +433,19 @@ mcpsnap load load_slot '{"slot":"coder"}' --allow-mutations
 mcpsnap unload unload '{"slot":"all"}' --allow-mutations
 mcpsnap select-refused select_model '{"slot":"fast","model":"none-fast"}'
 gen_ready
-SNAP_FILTER="sed -E s/[0-9]{8}-[0-9]{6}/STAMP/g" mcpsnap image generate_image "{\"prompt\":\"a lighthouse\",\"width\":512,\"height\":512,\"seed\":5,\"out\":\"$sb/mcp/\"}"
-check "generate_image attaches the picture" bash -c "printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"generate_image\",\"arguments\":{\"prompt\":\"x\",\"seed\":1,\"out\":\"$sb/mcp/x.png\"}}}' \
+SNAP_FILTER="sed -E s/[0-9]{8}-[0-9]{6}/STAMP/g" mcpsnap image generate_image "{\"prompt\":\"a lighthouse\",\"width\":512,\"height\":512,\"seed\":5,\"out\":\"$sb/home/mcp/\"}"
+check "generate_image attaches the picture" bash -c "printf '%s\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"generate_image\",\"arguments\":{\"prompt\":\"x\",\"seed\":1,\"out\":\"$sb/home/mcp/x.png\"}}}' \
   | env -i PATH='$stub:$PATH' HOME='$sb/home' XDG_CONFIG_HOME='$sb/cfg' XDG_DATA_HOME='$sb/data' HALO_PORT='$port' \
     bash '$halo' mcp | jq -e '.result.content[1] | .type == \"image\" and .data == \"UE5HREFUQQ==\"'"
 mcpsnap image-no-prompt generate_image '{"prompt":""}'
-: >"$sb/precious.txt"
-mcpsnap image-out-exists generate_image "{\"prompt\":\"x\",\"out\":\"$sb/precious.txt\"}"
-check "an MCP call never replaces a file" test ! -s "$sb/precious.txt"
+: >"$sb/home/precious.txt"
+mcpsnap image-out-exists generate_image "{\"prompt\":\"x\",\"out\":\"$sb/home/precious.txt\"}"
+check "an MCP call never replaces a file" test ! -s "$sb/home/precious.txt"
+# A model's tool call saves only inside home, never in a hidden folder.
+mcpsnap image-out-outside generate_image "{\"prompt\":\"x\",\"out\":\"$sb/elsewhere/\"}"
+mcpsnap image-out-hidden generate_image "{\"prompt\":\"x\",\"out\":\"$sb/home/.config/x.png\"}"
+check "an MCP call writes nothing outside home or in hidden folders" \
+  bash -c "test ! -e '$sb/elsewhere' && test ! -e '$sb/home/.config/x.png'"
 # The first image slot whose model is on disk is used, not merely the first.
 h slots rm paint --yes >/dev/null
 h slots add early --kind image >/dev/null && h models select early minimax-h3-image >/dev/null

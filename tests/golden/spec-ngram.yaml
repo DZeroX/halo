@@ -19,10 +19,14 @@ models:
       --threads 16
       --spec-type ngram-mod
       --reasoning-budget 1024
+      --api-key-file 'SB/cfg/halo/upstream.keys'
       --host 127.0.0.1
       --port ${PORT}
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
+    capabilities:
+      context: 131072
+      in: [text]
 
 routing:
   router:

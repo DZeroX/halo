@@ -1,10 +1,10 @@
-mcp generate_image {"prompt":"a lighthouse","width":512,"height":512,"seed":5,"out":"SB/mcp/"} 
+mcp generate_image {"prompt":"a lighthouse","width":512,"height":512,"seed":5,"out":"SB/home/mcp/"} 
 rc=0
 isError=false
 --- result
 {
   "files": [
-    "SB/mcp/STAMP-a-lighthouse.png"
+    "SB/home/mcp/STAMP-a-lighthouse.png"
   ],
   "model": "sd-turbo",
   "seconds": 1.5,

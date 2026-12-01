@@ -1,4 +1,4 @@
-mcp generate_image {"prompt":"x","out":"SB/precious.txt"} 
+mcp generate_image {"prompt":"x","out":"SB/home/precious.txt"} 
 rc=0
 isError=true
 --- result

@@ -22,10 +22,14 @@ models:
       --spec-draft-model 'SB/data/halo/models/reason/draft/dspark-Inkling-2-Mini-Q8_0.gguf'
       --spec-draft-ngl 99
       --spec-draft-n-max 2
+      --api-key-file 'SB/cfg/halo/upstream.keys'
       --host 127.0.0.1
       --port ${PORT}
     proxy: "http://127.0.0.1:${PORT}"
     ttl: 900
+    capabilities:
+      context: 131072
+      in: [text]
     filters:
       setParamsByID:
         "reason": {"chat_template_kwargs":{"reasoning_effort":0.9},"temperature":0.6,"top_p":1.0}

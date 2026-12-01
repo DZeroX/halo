@@ -5,11 +5,12 @@ error: usage: halo expose [local|lan|tailscale]
 cfg/fish/conf.d/halo.fish e98aff4234796d26
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env efbe3de854d8a58d
-cfg/halo/llama-swap.yaml 3089324624b8c13f
+cfg/halo/llama-swap.yaml 4130e8fc5702b73c
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
 cfg/halo/slots.conf 95e39509905bcef2
+cfg/halo/upstream.keys 3adbb8085e019cc6
 cfg/systemd/user/halo-swap.service 494cf95dc444efc2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
 data/halo/models/embed/e.gguf e3b0c44298fc1c14

@@ -396,7 +396,7 @@ rc=0
       "type": "listen",
       "group": "service",
       "interactive": false,
-      "description": "address the endpoint binds (halo expose); beyond this machine needs an API key",
+      "description": "address the endpoint binds (halo expose); every request needs an API key",
       "default": "127.0.0.1",
       "presets": [
         {

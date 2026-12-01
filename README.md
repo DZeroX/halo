@@ -70,7 +70,7 @@ refuses to execute, and checking for files created outside `$HOME`.
 It does **not** mean halo cannot affect your machine. Running as your
 own user, it can still:
 
-- **Fill your disk.** Three models is 100+ GB. `models pull` refuses to start a
+- **Fill your disk.** A handful of models is easily 100+ GB. `models pull` refuses to start a
   download that would leave under 5 GiB free, but it does not watch the disk
   while downloading.
 - **Exhaust memory.** The service has a `MemoryHigh` cgroup brake, but GPU
@@ -107,7 +107,7 @@ packages, does not write to `/etc`, and does not rebuild your initramfs.
 
 | Written | |
 |---|---|
-| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`) and the desktop app; what `setup`/`update` installed (`upstream.installed.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private); your LoRAs (`loras/<slot>/`); and a marker per running image or video job (`busy/`) that tells the guard not to unload that model |
+| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`, `models.json`, `uninstall.sh`) and the desktop app, and the tests (`tests/`); what `setup`/`update` installed (`upstream.installed.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private); your LoRAs (`loras/<slot>/`); and a marker per running image or video job (`busy/`) that tells the guard not to unload that model |
 | `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600), and `client.env` from `halo export env` |
 | `~/.config/systemd/user/halo-swap.service` | the router, a **user** unit, not a system one |
 | `~/.config/systemd/user/halo-monitor.service` | only after `halo monitor enable`: the telemetry recorder and guard |
@@ -199,7 +199,8 @@ way.
 
 **The tuning in `halo tune`** — raises GPU-addressable memory from roughly half
 your RAM to 112 GiB. Without it you can run one large model at a time; with it,
-`coder` and `fast` stay resident together and `qwen3.5-122b` fits at 4-bit.
+both default chat models (Qwen3.6 for `coder`/`fast`, Inkling 2 for `reason`)
+stay resident together and `qwen3.5-122b` fits at 4-bit.
 See [Running untuned](#running-untuned) for what running without it costs.
 
 ### Keeping it current
@@ -295,13 +296,14 @@ place in the app (shell completions excepted), so the two cannot drift.
 |---|---|---|
 | `coder` | Where real coding work goes; thinks first | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
 | `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
-| `reason` | Harder problems; thinks at length | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
+| `reason` | Harder problems; thinks at length | Inkling 2 Mini, uncensored (nokeep's v3; DSpark drafter) |
 
 You can add your own, including embedding, rerank and speech-to-text slots
 ([More kinds of model](#more-kinds-of-model)) and image and video slots
-([Images and video](#images-and-video)). By default all three chat
-slots are one model, loaded once. See "Speed-first layout" below for why, and
-how the slots still behave differently.
+([Images and video](#images-and-video)). By default `coder` and `fast` share
+one Qwen3.6 model, loaded once, and `reason` runs Inkling 2 Mini beside it.
+See "Speed-first layout" below for why, and how the slots still behave
+differently.
 
 Swap any of them:
 
@@ -622,7 +624,7 @@ it there after asking:
 ```bash
 halo export opencode              # the config, where it goes, and the steps
 halo export opencode --write      # merge it into ~/.config/opencode/opencode.json
-halo export fish --write          # HALO_BASE_URL and HALO_API_KEY for every new fish shell
+halo export fish --write          # HALO_BASE_URL, HALO_API_KEY and HALO_MODEL for every new fish shell
 ```
 
 | Client | Goes in | `--write` |
@@ -650,6 +652,9 @@ In Pi, each slot keeps the thinking its sampling profile gives it (`coder`
 and `reason` think, `fast` does not), and that wins over Pi's `/thinking`
 level: switch thinking by switching slot with `/model`. With
 `HALO_SLOT_PARAMS=0` the profiles are off and Pi's `/thinking` decides.
+Inkling 2 slots (`reason` by default) are the exception: Pi's `/thinking`
+low, medium and high set its `reasoning_effort` over the profile, and
+`/thinking off` leaves the profile's.
 
 halo is also an MCP server, so Claude Code (or any MCP client) can check the
 stack and ask the local models:
@@ -658,7 +663,7 @@ stack and ask the local models:
 claude mcp add --scope user halo -- halo mcp                     # read-only tools, plus ask_slot
 claude mcp add --scope user halo -- halo mcp --allow-mutations   # also start/stop, switch, load/unload
 pi mcp add halo -- halo mcp                                      # the same for Pi
-halo mcp --print-config                             # print the line above, and the JSON for other clients
+halo mcp --print-config                             # print the Claude Code line and the JSON for other clients
 ```
 
 Its tools: `halo_status`, `list_slots`, `catalog`, `ask_slot`,
@@ -706,7 +711,13 @@ there is no key, halo creates one named `local` as it writes the router
 config (setup, update, restart, expose, any model change) and says so;
 revoking the last key replaces it with a new `local` one. Keys are
 kept in `~/.config/halo/apikeys.env` (mode 600) and reach llama-swap as
-environment variables, so `llama-swap.yaml` never contains them. halo itself,
+environment variables, so `llama-swap.yaml` never contains them. The model
+servers behind the router (llama-server, sd-server) each listen on their own
+loopback port and require the same keys, from `~/.config/halo/upstream.keys`
+(mode 600, rewritten with every key change): a web page or another program
+that finds such a port gets 401, while the router forwards your client's key
+unchanged. Clients send it as `Authorization: Bearer` or `x-api-key`; the
+router also takes Basic, but the model servers do not. halo itself,
 the app, the guard and `halo export` use the first key automatically, and
 connect to wherever the router listens (a Tailscale-only router refuses
 loopback). Changes restart a running router so they apply at once. Firewall
@@ -746,7 +757,7 @@ halo update --check          # anything new? 'halo update --rollback' undoes a b
   micro-batch, parallel slots, threads, and extra `--flag value` items, all
   validated before they reach the command llama-swap runs. Extra flags are
   tuning flags only (sampling, context and batches, cache types, flash
-  attention, threads, GPU layers, rope/yarn, speculative decoding, mmap/mlock,
+  attention, threads, GPU layers, rope/yarn, speculative decoding, load mode (`--load-mode`: mmap, mlock),
   reasoning): flags that change the address, open files or enable server
   tools (`--host`, `--tools`, `--log-file`, `--listen-ip`, …) are refused,
   and halo's own `--host 127.0.0.1 --port` always come last. They are stored in
@@ -953,7 +964,7 @@ a Flow Z13:
 HALO_CTX_HEAVY=262144
 HALO_CTX_FAST=262144
 HALO_UBATCH=1024        # +13-18% prompt processing; 2048 was slower
-HALO_IDLE_TTL=0         # never unload the one model
+HALO_IDLE_TTL=0         # never unload the chat models
 HALO_CACHE_RAM=32768    # prompt cache, MiB
 ```
 
@@ -1073,8 +1084,10 @@ That is a real constraint, not a fatal one:
 
 The quant budget defaults to 60% of detected GTT, so `halo models refresh` will
 automatically pick smaller quants on an untuned machine. What you lose is
-co-residency: `coder` and `fast` can no longer both stay loaded, so llama-swap
-unloads one to load the other. Switching costs a model load, not a failure.
+headroom: if `halo plan` says text mode (Qwen3.6 for `coder`/`fast` plus
+Inkling 2 for `reason`) does not fit, halo preloads only the first, and the
+other loads on its first request. Pick smaller models or contexts so the
+plan fits.
 
 If you later apply the tuning from `halo tune`, re-run `halo models refresh` and
 it will pick larger quants on its own.
@@ -1169,7 +1182,7 @@ eliminated.
 **Filling the disk.** CachyOS defaults to btrfs, where a full filesystem is
 not a soft failure: it can go effectively read-only and refuse even `rm` until
 a balance is run, and a full root partition breaks logins, journald, and the
-desktop session. Three models is 100+ GB. `models pull` refuses to start a
+desktop session. A handful of models is easily 100+ GB. `models pull` refuses to start a
 download that would leave under 5 GiB free, counting every download in the
 run. It does **not** monitor during the download, so a concurrent disk filler
 can still get you.
@@ -1229,8 +1242,9 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_json.sh` | the `--json` contract, non-interactive forms, exit codes, locking, download progress |
 | `test_features.sh` | speculative decoding, server flags, slot kinds, the memory plan, API keys and exposure, export and `--write`, profiles, MCP, update and rollback (as root, as in CI, the unreadable-file check is skipped: `chmod 000` doesn't stop root) |
 | `test_commands.sh` | every command whose output does not depend on the machine, against recorded output: exit code, stdout, stderr and the systemctl, journalctl, router and Hub calls it made (stubs, a fake router and a fake Hub); a `sudo` that refuses is on the PATH throughout |
-| `test_diff.sh` | 558 recorded cases from the port to Python, each checked against the bash implementation at the time: output, exit code and every file a change left behind |
-| `test_guard_resolve.py` | Hub output reaching the terminal, unknown quant sizes, refresh's memory check, the lock probe, benchmarks under the lock, the boot preload with an unknown KV cache (not in `run_all.sh` yet: run it on its own) |
+| `test_diff.sh` | every recorded case from the port to Python, each checked against the bash implementation at the time: output, exit code and every file a change left behind |
+| `test_data_safety.sh` | commands that write or delete your data: image and video saves never overwrite (sidecars included), `models clean` keeps what saved profiles and not-yet-downloaded quants need, `profile import`/`load` are checked, atomic and leave `HALO_LISTEN` alone, settings are re-read after a lock wait, symlinked client configs stay symlinks, the MCP server takes only picture files from your home folder and saves only inside it |
+| `test_guard_resolve.py` | Hub output reaching the terminal, unknown quant sizes, refresh's memory check, the lock probe, benchmarks under the lock, the boot preload with an unknown KV cache |
 | `test_inventory.py` | every command, `models` subcommand, export target, help topic, setting and MCP tool has a test that covers it |
 | `test_catalog.py` | the catalog schema |
 | `test_docs.py` | the documentation against the code: every command, setting and default, export target, speculative decoding mode and help topic appears in the help, the README and the app; usage errors exit 2; the version agrees everywhere |
@@ -1239,7 +1253,7 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_resolve.py` | quant parsing and choice in `halo-resolve` |
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
 | `test_access.sh` | the extra-flag allowlist (including imported profiles and image models), halo's address last, the router's API key always set, paths with spaces, and the app's private single-instance socket; with llama-swap installed, a generated config served on loopback refuses requests without the key |
-| `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs); it runs the files in `tests/gui/`: `harness.py` (sandbox, fake router, app) and one `check_*.py` per area (pages, chat, core, appearance, launcher), in order, in one app |
+| `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs); it runs the files in `tests/gui/`: `harness.py` (sandbox, fake router, app) and one `check_*.py` per area (basics, each page's features, chat, page fixes, core, appearance, launcher), in order, in one app |
 | `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, switching modes, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
 | `test_e2e_rollback.sh` | `update`, `update --check` and `update --rollback` with real builds |
 | `test_sweep.sh` | nearly every command and subcommand run for real (a full `setup`, benchmarks, Hub requests, loading models), with your binaries and weights hard-linked into a sandbox |

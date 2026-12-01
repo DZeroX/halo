@@ -1343,7 +1343,7 @@ cat >"$sb/fakebin/cmake" <<'STUB'
 if [ "$1" = "--build" ]; then
   mkdir -p "$2/bin"
   flags="--model --port --host --n-gpu-layers --jinja --ctx-size --cache-type-k --cache-type-v --parallel --threads"
-  flags="$flags --spec-type --spec-draft-n-max --reasoning-budget --ubatch-size"
+  flags="$flags --spec-type --spec-draft-n-max --reasoning-budget --ubatch-size --api-key-file"
   [ "$(cat "$(dirname "$2")/f")" = full ] && flags="$flags --flash-attn"
   for b in llama-server llama-bench; do
     printf '#!/bin/sh

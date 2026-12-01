@@ -150,7 +150,7 @@ expect "image refused: outside the home folder" "$(jq -r '.result.isError' <<<"$
 out=$(mcp generate_image "{\"prompt\":\"x\",\"ref\":[\"$sb/home/pics/ok.png\",\"$sb/home/.ssh/id.png\"]}")
 expect "ref refused when any is not allowed" "$(jq -r '.result.isError' <<<"$out")" "true"
 : >"$state/requests.log"
-out=$(mcp generate_image "{\"prompt\":\"x\",\"seed\":1,\"image\":\"$sb/home/pics/ok.png\",\"out\":\"$sb/mcpout/\"}")
+out=$(mcp generate_image "{\"prompt\":\"x\",\"seed\":1,\"image\":\"$sb/home/pics/ok.png\",\"out\":\"$sb/home/mcpout/\"}")
 expect "a picture in your home folder is used" "$(jq -r '.result.isError // false' <<<"$out")" "false"
 check "  and sent as the init image" grep -q '"init_image"' "$state/requests.log"
 

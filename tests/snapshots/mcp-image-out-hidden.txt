@@ -1,0 +1,5 @@
+mcp generate_image {"prompt":"x","out":"SB/home/.config/x.png"} 
+rc=0
+isError=true
+--- result
+{"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "out: hidden files and folders are not allowed"}], "isError": true}}

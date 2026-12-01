@@ -243,6 +243,21 @@ def image_arg(v, key):
     return p
 
 
+def out_arg(v):
+    """Where a model's tool call may save a picture or clip: a new file or a
+    folder under your home folder, outside hidden files and folders, so a
+    prompt-injected call cannot drop files into ~/.config, ~/.local or the
+    like (halo never overwrites, but a new file there can still do harm)."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    p = os.path.realpath(os.path.expanduser(v))
+    rel = os.path.relpath(p, home)
+    if rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+        raise ToolError("out must be in your home folder")
+    if rel != "." and any(part.startswith(".") for part in rel.split(os.sep)):
+        raise ToolError("out: hidden files and folders are not allowed")
+    return v
+
+
 def gen_args(a, kind):
     prompt = str_arg(a, "prompt", 8000)
     if not prompt or not prompt.strip():
@@ -262,7 +277,7 @@ def gen_args(a, kind):
     for key, flag in (("negative", "--negative"), ("out", "-o")):
         v = str_arg(a, key)
         if v:
-            args += [flag, v]
+            args += [flag, out_arg(v) if key == "out" else v]
     if a.get("image"):
         args += ["--image", image_arg(a["image"], "image")]
     out = str_arg(a, "out")
@@ -325,7 +340,7 @@ GEN_COMMON = {
     "steps": {"type": "integer", "minimum": 1, "maximum": 999, "description": "sampling steps (default: the model's)"},
     "seed": {"type": "integer", "minimum": 0, "description": "repeat a result with the same seed"},
     "negative": {"type": "string", "description": "what to avoid"},
-    "out": {"type": "string", "description": "file or directory to save to (default ~/Pictures/halo or ~/Videos/halo)"},
+    "out": {"type": "string", "description": "new file or directory to save to, inside your home folder and not hidden (default ~/Pictures/halo or ~/Videos/halo)"},
     "lora": {"type": "array", "items": {"type": "string"},
              "description": "LoRAs from the slot's LoRA folder, as NAME or NAME:WEIGHT"},
 }

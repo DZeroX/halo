@@ -5,8 +5,9 @@ error: unknown option: --set=HALO_PORT=1  (try: halo help config)
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env 66163caf347e6092
 cfg/halo/config.env b10afccae4a164f3
-cfg/halo/llama-swap.yaml bb64ac0ff9e38bd5
+cfg/halo/llama-swap.yaml 53972c3d2ef0e801
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2
+cfg/halo/upstream.keys cedba503c267af72
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
