@@ -748,11 +748,14 @@ try:
             assert _setup.aux_ownership(context.Halo({}), "whisper.cpp", "whisper-server")[0] == "unknown"
         finally:
             _setup.is_clone = real_is_clone
-        # The newest commit: the default branch, or master when HEAD names none.
+        # The newest commit is the remote's HEAD exactly, never another ref
+        # that ends in /HEAD, and never master in its place.
         real_cap2 = _setup.capture
-        _setup.capture = lambda argv: (0, "6666666\trefs/heads/master\n") if argv[-1] == "refs/heads/master" else (2, "")
+        _setup.capture = lambda argv: (0, "7777777\trefs/remotes/origin/HEAD\n6666666\tHEAD\n")
         try:
             assert _setup.remote_newest("file:///x") == "6666666"
+            _setup.capture = lambda argv: (0, "7777777\trefs/remotes/origin/HEAD\n")
+            assert _setup.remote_newest("file:///x") == ""
         finally:
             _setup.capture = real_cap2
         _up.record(context.Halo({}), "whisper.cpp", {"commit": "4444444"})

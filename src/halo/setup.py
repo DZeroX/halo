@@ -161,10 +161,12 @@ def not_a_folder_message(d: str, then: str = "try again") -> str:
     return "%s is %s; move it away, then %s" % (d, what, then)
 
 
-def clone_check(d: str, die) -> bool:
+def clone_check(d: str, die, state: bool | str | None = "ask") -> bool:
     """For setup and update: True to update the clone in d, False to clone
-    afresh; die(msg) when d is something else or git cannot say."""
-    state = is_clone(d)                  # asked once: every branch below uses this answer
+    afresh; die(msg) when d is something else or git cannot say. state:
+    is_clone's answer when the caller already asked."""
+    if state == "ask":
+        state = is_clone(d)              # asked once: every branch below uses this answer
     if state is None:
         raise die("git cannot read %s: %s" % (d, CLONE_ERRORS.get(d, "unknown error")))
     if not_a_clone(d, state):
@@ -656,8 +658,11 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
     # commit; an installed one, cloned or re-cloned, goes to the newest.
     # A binary halo has no sign of building (handed over with setup
     # --whisper-only / --sd-only) counts as a first install too.
-    pinned = aux_ownership(h, name, target)[0] != "halo"
-    if clone_check(d, BuildFailed):
+    owner, state = aux_ownership(h, name, target)
+    pinned = owner != "halo"
+    if state is False and not os.access(os.path.join(h.bin_dir, target), os.X_OK):
+        state = "ask"                    # aux_ownership asks git only with the binary there
+    if clone_check(d, BuildFailed, state):
         if not fetch_newest(d):
             raise BuildFailed("could not fetch %s. Network issue?" % name)
         if git("-C", d, "reset", "--hard", "FETCH_HEAD") != 0:
@@ -826,19 +831,18 @@ def aux_unowned(h: Halo, name: str, target: str) -> bool:
 
 def fetch_newest(d: str) -> bool:
     """Fetch the newest commit of the clone's repository into FETCH_HEAD: its
-    default branch, as `git clone` takes it, or master when the remote names
-    no usable default branch (a bare mirror with HEAD unset, say)."""
-    return (git("-C", d, "fetch", "--depth", "1", "origin", "HEAD") == 0
-            or git("-C", d, "fetch", "--depth", "1", "origin", "master") == 0)
+    default branch, the one `git clone` takes, and nothing else."""
+    return git("-C", d, "fetch", "--depth", "1", "origin", "HEAD") == 0
 
 
 def remote_newest(url: str) -> str:
-    """The commit fetch_newest would fetch from url, or '' when unreachable."""
-    for ref in ("HEAD", "refs/heads/master"):
-        _rc, out = capture(["git", "ls-remote", url, ref])
-        sha = out.split("\t", 1)[0].strip() if out else ""
-        if sha:
-            return sha
+    """The commit fetch_newest would fetch from url (its HEAD exactly), or ''
+    when it cannot be reached or names no commit."""
+    _rc, out = capture(["git", "ls-remote", url, "HEAD"])
+    for line in out.splitlines():
+        sha, _, ref = line.partition("\t")
+        if ref.strip() == "HEAD":
+            return sha.strip()
     return ""
 
 
@@ -1026,8 +1030,9 @@ def update_all(h: Halo) -> None:
             o.note(aux_unowned_message(h, name, target, state))
         elif owner == "unknown":
             d = os.path.join(h.data_dir, name)
-            o.note("%s is left alone: halo has no record of building it and git cannot read %s (%s)"
-                   % (target, d, CLONE_ERRORS.get(d, "unknown error")))
+            o.note("%s is left alone: halo has no record of building it and git cannot read %s (%s); to hand it "
+                   "to halo, fix that folder's permissions or move it away, then run halo setup %s"
+                   % (target, d, CLONE_ERRORS.get(d, "unknown error"), aux_only_flag(name)))
     if hf_venv_python(h):
         local, pin = hf_venv_version(h), upstream.pin(h, "huggingface_hub").get("version") or ""
         if version_newer(local, pin):
@@ -1059,7 +1064,9 @@ def update_check(h: Halo) -> None:
     # The commit the installed binaries came from: after a failed or refused
     # build the clone already sits at the newer commit.
     local = installed_report_sha(h)
-    remote = remote_newest(h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp"))
+    # What halo update fetches from: the clone's own origin, else the setting.
+    remote = remote_newest((clone_origin(h.build_dir) if is_clone(h.build_dir) is True else "")
+                           or h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp"))
     swap_local = llama_swap_version(h)
     try:
         swap_remote = jsonfmt.loads(fetch(h.var("HALO_LLAMA_SWAP_API", SWAP_API), timeout=10).decode()).get("tag_name") or ""
@@ -1090,7 +1097,9 @@ def update_check(h: Halo) -> None:
             a_local = (rec.get("commit") if isinstance(rec, dict) else "") or ""
             refused[name] = "git cannot read %s: %s%s" % (d, CLONE_ERRORS.get(d, "unknown error"),
                                                           "" if owner == "halo" else
-                                                          "; halo has no record of building it, so update leaves it alone")
+                                                          "; halo has no record of building it, so update leaves it "
+                                                          "alone (fix its permissions or move it away, then halo "
+                                                          "setup %s)" % aux_only_flag(name))
         elif state is False and owner == "halo":
             rec = recorded.get(name)
             a_local = (rec.get("commit") if isinstance(rec, dict) else "") or ""
