@@ -114,12 +114,13 @@ in light and dark. It follows Plasma's light or dark setting as it changes,
 and the Appearance menu at the bottom of the sidebar picks light, dark,
 system, or the desktop's own style (Breeze, as before). Each page's main
 action is highlighted, and confirmations show a red button for anything that
-deletes. The font and icons ship with the app; the icons, check marks and
-arrows are SVG, so the app now needs `qt6-svg` (optional for Arch's
-`python-pyqt6`): `halo gui` prints the pacman line when it is missing, and
-without it the app falls back to the desktop's style. The tray menu keeps
-the desktop's icons, since Plasma draws it in the panel's colours. If the
-cache can't be written, the theme's images go to a temporary folder.
+deletes. The font and icons ship with the app. The icons, check marks and
+arrows are SVG, drawn by `qt6-svg` (optional for Arch's `python-pyqt6`):
+without it `halo gui` prints the pacman line and the app uses the desktop's
+style, saying why in the Appearance menu. Native mode follows desktop font
+and colour changes as they happen. The tray menu keeps the desktop's icons,
+since Plasma draws it in the panel's colours. If the cache can't be
+written, the theme's images go to a private folder in the runtime directory.
 Quitting while a background read is still running no longer aborts the app,
 and it waits only for reads already under way.
 

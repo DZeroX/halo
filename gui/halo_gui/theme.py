@@ -12,10 +12,11 @@ ISC), recoloured per theme by icons.py.
 """
 
 import os
+import stat
 import sys
 import tempfile
 
-from PyQt6.QtCore import QObject, QSettings, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QSettings, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontDatabase, QImageReader, QPalette
 from PyQt6.QtWidgets import QApplication, QStyleFactory
 
@@ -97,6 +98,7 @@ class Theme(QObject):
         self._native = None           # the desktop's style name, from before the first apply
         self._font_family = None
         self._asset_dir = None
+        self._pending = False
         self.problem = ""             # why halo's look could not be used, if it could not
         self._watching = False
         self.base_style = None        # the style under the stylesheet: "fusion" or the desktop's
@@ -169,10 +171,21 @@ class Theme(QObject):
         return "dark" if app.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
 
     def _scheme_changed(self, _scheme):
-        # System follows the desktop; Native re-reads its palette (for the
-        # status colours and labels that take their colour from it).
-        if self.mode in ("system", "native"):
+        self.desktop_changed()
+
+    def desktop_changed(self):
+        """The desktop's colour scheme, palette or font changed. System
+        follows it; Native takes the new font and palette again (Qt stops
+        following a font the app set) and recolours what reads the palette.
+        Several notices for one change are answered once."""
+        if self.mode not in ("system", "native") or self._pending:
+            return
+        self._pending = True
+
+        def run():
+            self._pending = False
             self.apply()
+        QTimer.singleShot(0, run)
 
     def _recolor_status(self):
         # The module colours are shared QColor objects that pages pass around:
@@ -223,22 +236,10 @@ class Theme(QObject):
     # -- stylesheet --------------------------------------------------------------
     def assets(self):
         """Small SVGs the stylesheet points at (check marks, arrows), in this
-        scheme's colours. Written once per scheme to the user's cache."""
+        scheme's colours, written to the user's cache. If that cannot be
+        written (read-only, full), to a private folder for this user under
+        the runtime or temporary directory instead."""
         from .icons import lucide_svg
-        base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-        try:
-            d = os.path.join(base, "halo", "gui-theme", self.scheme)
-            os.makedirs(d, exist_ok=True)
-            probe = os.path.join(d, ".write-test")
-            with open(probe, "wb"):
-                pass
-            os.unlink(probe)
-        except OSError:
-            # Read-only or full cache: a private temporary folder instead.
-            if self._asset_dir is None:
-                self._asset_dir = tempfile.mkdtemp(prefix="halo-gui-theme-")
-            d = os.path.join(self._asset_dir, self.scheme)
-            os.makedirs(d, exist_ok=True)
         t = self.t
         files = {
             "check.svg": lucide_svg("check", t["primary_fg"], width=3),
@@ -249,22 +250,13 @@ class Theme(QObject):
             "radio.svg": ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
                           '<circle cx="8" cy="8" r="3.5" fill="%s"/></svg>' % t["primary"]),
         }
-        out = {}
-        for name, svg in files.items():
-            path = os.path.join(d, name)
-            data = svg.encode()
-            try:
-                with open(path, "rb") as fh:
-                    same = fh.read() == data
-            except OSError:
-                same = False
-            if not same:
-                tmp = path + ".tmp"
-                with open(tmp, "wb") as fh:
-                    fh.write(data)
-                os.replace(tmp, path)
-            out[name.rsplit(".", 1)[0].replace("-", "_")] = path
-        return out
+        cache = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+        try:
+            return _write_assets(os.path.join(cache, "halo", "gui-theme", self.scheme), files)
+        except OSError:
+            if self._asset_dir is None:
+                self._asset_dir = _private_dir()
+            return _write_assets(os.path.join(self._asset_dir, self.scheme), files)
 
     def stylesheet(self):
         t = dict(self.t)
@@ -273,6 +265,42 @@ class Theme(QObject):
         t.update({"a_" + k: '"%s"' % v.replace("\\", "\\\\").replace('"', '\\"')
                   for k, v in self.assets().items()})
         return QSS % t
+
+
+def _write_assets(d, files):
+    os.makedirs(d, exist_ok=True)
+    out = {}
+    for name, svg in files.items():
+        path = os.path.join(d, name)
+        data = svg.encode()
+        try:
+            with open(path, "rb") as fh:
+                same = fh.read() == data
+        except OSError:
+            same = False
+        if not same:
+            tmp = path + ".tmp"
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, path)
+        out[name.rsplit(".", 1)[0].replace("-", "_")] = path
+    return out
+
+
+def _private_dir():
+    """A folder only this user can use, reused between runs: in
+    $XDG_RUNTIME_DIR (emptied at logout), else the temporary directory.
+    One that is not ours or is a symlink is never used."""
+    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+    d = os.path.join(base, "halo-gui-theme-%d" % os.getuid())
+    try:
+        os.mkdir(d, 0o700)
+    except FileExistsError:
+        pass
+    st = os.lstat(d)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        return tempfile.mkdtemp(prefix="halo-gui-theme-")
+    return d
 
 
 def svg_problem():

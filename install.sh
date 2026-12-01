@@ -33,7 +33,7 @@ it replaces a stale copy cleanly, symlink or not.
 After installing:
   halo setup               build llama.cpp and install the service
   halo setup --with-hf     also install the Hugging Face CLI in a venv
-  halo gui                 the desktop app (needs python-pyqt6 qt6-svg)
+  halo gui                 the desktop app (needs python-pyqt6 and qt6-svg)
   halo gui --install-desktop   add it to the application menu
   halo restart             after an upgrade, so the service uses the new unit
   halo help                everything else

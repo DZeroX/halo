@@ -49,6 +49,10 @@ from .router import Router
 from .state import StateStore
 from .telemetry import Telemetry
 
+# QEvent::ThemeChange: the desktop's font or colours changed. PyQt6's enum
+# leaves it out, so it is compared by number.
+THEME_CHANGE = 210
+
 PAGES = [DashboardPage, SlotsPage, ChatPage, CatalogPage, HubPage, ActivityPage, DiskPage, LogsPage, ConfigPage,
          ProfilesPage, AccessPage, TelemetryPage, BenchPage, DoctorPage, TunePage, SetupPage, IntegrationsPage,
          HelpPage]
@@ -306,6 +310,11 @@ class MainWindow(QMainWindow):
             self.appearance_actions[mode] = a
             if mode == "dark":
                 menu.addSeparator()
+        # Why halo's look is off, when it is (e.g. no qt6-svg): shown here,
+        # since stderr is invisible when the app starts from the menu.
+        self.appearance_note = menu.addAction("")
+        self.appearance_note.setEnabled(False)
+        self.appearance_note.setVisible(False)
         return menu
 
     def set_appearance(self, mode):
@@ -317,6 +326,10 @@ class MainWindow(QMainWindow):
             self.nav.item(i).setIcon(self.nav_icon(self.pages[pid].icon))
         for mode, a in self.appearance_actions.items():
             a.setChecked(mode == theme.THEME.mode)
+        problem = theme.THEME.problem
+        self.appearance_note.setText("halo's look is off: %s" % problem if problem else "")
+        self.appearance_note.setVisible(bool(problem))
+        self.appearance.setToolTip(problem or "Light, dark, following the system, or the desktop's own style")
         W.retint()
 
     # -- navigation ------------------------------------------------------------
@@ -466,6 +479,9 @@ class MainWindow(QMainWindow):
         super().changeEvent(ev)
         if ev.type() in (QEvent.Type.WindowStateChange, QEvent.Type.ActivationChange):
             self.update_intervals()
+        elif getattr(ev.type(), "value", ev.type()) == THEME_CHANGE:
+            # The desktop's font or colours changed (not only light/dark).
+            theme.THEME.desktop_changed()
 
     def eventFilter(self, obj, ev):
         if obj is self._filtered and ev.type() == QEvent.Type.Expose:

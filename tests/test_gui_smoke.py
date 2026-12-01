@@ -2014,6 +2014,8 @@ esac
     TH.apply(app, "dark")
     t("no SVG support: the desktop's style, not a broken theme",
       TH.THEME.mode == "native" and not app.styleSheet() and "qt6-svg" in TH.THEME.problem)
+    t("no SVG support: the Appearance menu says why",
+      win.appearance_note.isVisible() and "qt6-svg" in win.appearance_note.text(), win.appearance_note.text())
     TH.svg_problem = real_svg_problem
     # Startup as main() does it: no saved choice means "system", themed.
     TH.apply(app)
@@ -2049,11 +2051,21 @@ esac
     btn = next((slots_page.table.cellWidget(0, c) for c in range(slots_page.table.columnCount())
                 if isinstance(slots_page.table.cellWidget(0, c), QToolButton)), None)
     named = [a for a in btn.menu().actions() if a.property("haloIcon")] if btn else []
+    def ink(qicon):
+        """The colour an icon is drawn in: its most opaque pixel."""
+        img = qicon.pixmap(24, 24).toImage()
+        best = max(((img.pixelColor(x, y)) for x in range(24) for y in range(24)), key=lambda c: c.alpha())
+        best.setAlpha(255)
+        return best.name()
     if named:
-        before = named[0].icon().cacheKey()
+        TH.apply(app, "dark")
+        btn.menu().aboutToShow.emit()
+        dark_ink = ink(named[0].icon())
         TH.apply(app, "light")
         btn.menu().aboutToShow.emit()
-        t("a slot's menu icons follow a theme change", named[0].icon().cacheKey() != before)
+        t("a slot's menu icons follow a theme change",
+          dark_ink == TH.TOKENS["dark"]["fg"] and ink(named[0].icon()) == TH.TOKENS["light"]["fg"],
+          (dark_ink, ink(named[0].icon())))
     else:
         t("a slot's menu icons follow a theme change", False, "no Actions menu with named icons")
     win.show_page("dashboard")
@@ -2076,6 +2088,14 @@ esac
     t("native dim labels take the desktop's dim colour", dims and all(
         w.palette().color(QPalette.ColorRole.WindowText) == app.palette().color(QPalette.ColorRole.PlaceholderText)
         for w in dims))
+    # A desktop theme change (font, colours) in Native re-reads them, once.
+    applied = []
+    TH.THEME.changed.connect(lambda: applied.append(1))
+    from PyQt6.QtCore import QEvent
+    for _ in range(3):
+        QApplication.sendEvent(win, QEvent(QEvent.Type(A.THEME_CHANGE)))
+    QTest.qWait(50)
+    t("a desktop theme change re-applies Native once", len(applied) == 1 and TH.THEME.mode == "native", applied)
     t("native uses the desktop's own palette",
       app.palette().color(QPalette.ColorRole.Window).name() == native_window,
       app.palette().color(QPalette.ColorRole.Window).name())

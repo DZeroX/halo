@@ -182,7 +182,7 @@ it; your own additions in `models.user.json` are never touched.
 Prefer windows to terminals? Everything is also in the desktop app:
 
 ```bash
-halo gui                       # needs python-pyqt6 qt6-svg
+halo gui                       # needs python-pyqt6 (and qt6-svg for its own look)
 halo gui --install-desktop     # add it to the application menu
 halo gui --autostart on        # start in the system tray at login
 halo gui --tray                # start hidden in the tray
