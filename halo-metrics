@@ -19,7 +19,10 @@ Commands:
         from halo's config.env, re-read on every reading so a change applies
         at once; --port only sets the fallback (default 8080). Old rows are thinned
         out: full resolution for a day, one per minute for a month. With
-        --guard, also run the thermal and battery guard (see `guard`).
+        --guard, also run the thermal and battery guard (see `guard`); it
+        runs before each reading is stored, and keeps running when the
+        database cannot be opened or written (full disk, long lock), which
+        is retried on every reading.
 
   history [--since SECONDS] [--db PATH] [--points N]
         Recorded readings from the last SECONDS (default 3600) as JSON,
@@ -38,14 +41,21 @@ Commands:
           HALO_PROFILE_ON_BATTERY  halo profile to load when AC goes away
         It waits for in-flight requests, and for an image or video job
         (halo keeps a marker fresh in ~/.local/share/halo/busy/ while one
-        runs). Profiles are loaded with `halo profile load`, then a running
-        router is restarted so they apply.
+        runs), but heat does not wait forever: past the sustain window it
+        unloads regardless once the GPU is 5 C over the limit, or has stayed
+        over it for 120 s more. A setting that is not a number, or a limit
+        set while the GPU temperature cannot be read, is logged once (and
+        listed under "warnings" by --once). Profiles are loaded with
+        `halo profile load`, then a running router is restarted so they
+        apply; a restart refused (another halo command holds the lock) is
+        retried on later checks.
         It never changes power profiles or anything else system-wide: it
         asks the router to unload, or loads a halo profile and restarts the
         router, and tells you with notify-send.
 
 Every reading comes from /sys and /proc, readable without root. Devices are
-found by vendor and hwmon name, never by number. HALO_SYSFS_ROOT prefixes
+found by vendor and hwmon name, never by number; the GPU's temperature and
+power come from the hwmon under that GPU's own device. HALO_SYSFS_ROOT prefixes
 every path, so tests can point it at a fake tree.
 
 Requests to the router use halo's settings: the port and listen address from
@@ -117,6 +127,28 @@ def first(mons, name):
     return paths[0] if paths else None
 
 
+def gpu_hwmon(dev, mons):
+    """The hwmon of the GPU find_gpu() picked: the one under its device
+    directory. The first amdgpu hwmon by name could be another card's
+    (hwmon10 sorts before hwmon2). Without such a directory, an amdgpu hwmon
+    whose device link leads to the card, else the first one that has no
+    device link to say otherwise."""
+    if not dev:
+        return first(mons, "amdgpu")
+    for h in sorted(glob.glob(p(dev + "/hwmon/hwmon[0-9]*")),
+                    key=lambda x: int(re.sub(r"\D", "", os.path.basename(x)) or 0)):
+        return h[len(ROOT):]
+    target = os.path.realpath(p(dev))
+    unlinked = None
+    for h in mons.get("amdgpu") or []:
+        link = p(h + "/device")
+        if not os.path.exists(link):
+            unlinked = unlinked or h
+        elif os.path.realpath(link) == target:
+            return h
+    return unlinked
+
+
 def milli(value, scale):
     return None if value is None else round(value / scale, 2)
 
@@ -134,7 +166,7 @@ def sample():
             "vram_used": read_int(dev + "/mem_info_vram_used"),
             "vram_total": read_int(dev + "/mem_info_vram_total"),
         }
-    amdgpu = first(mons, "amdgpu")
+    amdgpu = gpu_hwmon(dev, mons)
     if amdgpu:
         gpu["power_w"] = milli(read_int(amdgpu + "/power1_input")
                                or read_int(amdgpu + "/power1_average"), 1e6)
@@ -226,14 +258,15 @@ def open_db(path):
 
 
 def api_key():
-    """The first key from halo's apikeys.env, when the router requires one."""
+    """The first key in halo's apikeys.env, as halo itself sends it
+    (slots.apikey_first): the router requires one whenever keys exist."""
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
     try:
         with open(os.path.join(base, "halo", "apikeys.env"), encoding="utf-8") as fh:
-            for line in fh:
-                key, _, value = line.strip().partition("=")
-                if key.startswith("HALO_KEY_") and value:
-                    return value
+            for line in fh.read().splitlines():
+                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line)
+                if m:
+                    return m.group(1) or None
     except OSError:
         pass
     return None
@@ -299,27 +332,75 @@ def thin(db, now):
                (now - 86400, now - 86400))
 
 
+class Recorder:
+    """One reading at a time into the database, opened (and reopened after
+    a failure) when needed: a missing directory, a full disk or a database
+    locked for longer than the timeout costs readings, never the guard."""
+
+    def __init__(self, path):
+        self.path = path
+        self.db = None
+        self.last_thin = 0
+        self.last_error = None
+
+    def store(self, s, stats):
+        try:
+            if self.db is None:
+                self.db = open_db(self.path)
+            self.db.execute("INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            row_of(s, stats))
+            if s["ts"] - self.last_thin > 3600:
+                thin(self.db, s["ts"])
+                self.last_thin = s["ts"]
+            self.db.commit()
+            if self.last_error:
+                sys.stderr.write("record: recording again\n")
+            self.last_error = None
+            return True
+        except Exception as exc:
+            msg = str(exc) or type(exc).__name__
+            if msg != self.last_error:      # once per distinct failure, not every 5 s
+                sys.stderr.write("record: %s\n" % msg)
+            self.last_error = msg
+            self.reset()
+            return False
+
+    def reset(self):
+        """Undo a half-done transaction; a connection that cannot even do that
+        is closed and opened again next time."""
+        if self.db is None:
+            return
+        try:
+            self.db.rollback()
+        except Exception:
+            try:
+                self.db.close()
+            except Exception:
+                pass
+            self.db = None
+
+
 def cmd_record(args):
     interval = float(opt(args, "--interval", "5"))
-    db = open_db(opt(args, "--db", default_db()))
+    rec = Recorder(opt(args, "--db", default_db()))
     port = int(opt(args, "--port", os.environ.get("HALO_PORT", "8080")))
     guard = Guard(port) if "--guard" in args else None
-    last_thin = 0
     while True:
-        # One bad reading, a locked database or a guard error must not stop
-        # the recorder; log it and carry on.
+        # One bad reading, a database error or a guard error must not stop
+        # the recorder; log it and carry on. The guard runs first and on its
+        # own: storing a reading can fail or wait on a lock, protection not.
         try:
             s = sample()
-            db.execute("INSERT OR REPLACE INTO samples VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                       row_of(s, router_stats(router_port(port))))
-            if s["ts"] - last_thin > 3600:
-                thin(db, s["ts"])
-                last_thin = s["ts"]
-            db.commit()
-            if guard:
-                guard.check(s)
         except Exception as exc:
             sys.stderr.write("record: %s\n" % exc)
+            s = None
+        if s is not None and guard:
+            try:
+                guard.check(s)
+            except Exception as exc:
+                sys.stderr.write("guard: %s\n" % exc)
+        if s is not None:
+            rec.store(s, router_stats(router_port(port)))
         time.sleep(interval)
 
 
@@ -385,19 +466,43 @@ def halo_config():
     return values
 
 
-def setting(cfg, key, default, kind=int):
+def setting(cfg, key, default, kind=int, problems=None):
     """A number from config.env, or the default when it is missing or malformed
-    (a hand edit must not crash-loop the recorder)."""
+    (a hand edit must not crash-loop the recorder). A malformed value is
+    added to problems, so the guard can say so instead of quietly using
+    the default."""
+    raw = str(cfg.get(key) or "").strip()
     try:
-        return kind(str(cfg.get(key) or default).strip())
+        return kind(raw or default)
     except ValueError:
+        if problems is not None:
+            problems.append("%s=%s is not a number; using %s" % (key, raw, default or "off"))
         return kind(default)
+
+
+# The heat guard waits for in-flight requests and image or video jobs, but
+# not forever: that is when the GPU runs hottest, and a client that keeps a
+# model busy would hold it off for good. It unloads regardless once the GPU
+# has been above the limit FORCE_AFTER_S seconds past the sustain window, or
+# is FORCE_MARGIN_C degrees above the limit after the sustain window.
+FORCE_AFTER_S = 120
+FORCE_MARGIN_C = 5
 
 
 def router_port(fallback):
     """HALO_PORT from config.env (re-read each time), else the fallback."""
     value = halo_config().get("HALO_PORT") or ""
     return int(value) if value.isdigit() else fallback
+
+
+def desktop_notify(*args):
+    """notify-send, when there is one; a missing one or a hung desktop
+    session must not stop the guard."""
+    try:
+        subprocess.run(["notify-send", "-a", "halo", *args], check=False, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 class Guard:
@@ -413,6 +518,17 @@ class Guard:
         self.acted_battery = False
         self.last_ac = None         # the power source the current profile matches
         self.pending_profile = None
+        self.pending_restart = None  # a profile loaded whose router restart has not happened yet
+        self.problems = []          # what keeps the guard from working, as of the last check
+        self.reported = set()       # problems already logged (each once, until it clears)
+
+    def report(self, problems):
+        """Log each configuration or sensor problem once, while it lasts."""
+        self.problems = list(problems)
+        for msg in self.problems:
+            if msg not in self.reported and not self.once:   # --once prints them in its JSON
+                sys.stderr.write("guard: %s\n" % msg)
+        self.reported = set(self.problems)
 
     @property
     def port(self):
@@ -478,8 +594,7 @@ class Guard:
             msg = "halo guard unloaded %s: %s" % (", ".join(done), why)
             print(json.dumps({"ts": time.time(), "guard": "unload", "models": done, "why": why}), flush=True)
             if self.notify:
-                subprocess.run(["notify-send", "-a", "halo", "-i", "dialog-warning", "halo guard", msg],
-                               check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                desktop_notify("-i", "dialog-warning", "halo guard", msg)
         return done
 
     def switch_profile(self, s, cfg):
@@ -487,7 +602,10 @@ class Guard:
 
         Waits while a model is answering (the restart would cut it off), and
         keeps trying until the load succeeds (another halo command may hold
-        the lock for a while)."""
+        the lock for a while). A router restart that fails (the lock again:
+        exit 75) is retried on later checks until it happens."""
+        if self.pending_restart:
+            self.retry_restart()
         ac = (s.get("power") or {}).get("ac_online")
         if ac is None:
             return None
@@ -502,23 +620,58 @@ class Guard:
             return None
         if self.running_router() and self.busy():
             return None             # try again on the next check
-        halo = os.environ.get("HALO_BIN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "halo")
-        loaded = subprocess.run([halo, "profile", "load", name, "--yes"], capture_output=True, text=True,
-                                stdin=subprocess.DEVNULL)
-        ok = loaded.returncode == 0
+        ok, error = self.halo("profile", "load", name, "--yes")
         if not ok:
             print(json.dumps({"ts": time.time(), "guard": "profile", "profile": name, "ok": False,
-                              "error": (loaded.stderr or loaded.stdout).strip()[-200:]}), flush=True)
+                              "error": error}), flush=True)
             return None             # last_ac unchanged: retried next time
         self.last_ac = ac
+        self.pending_restart = None
         if self.running_router():
-            subprocess.run([halo, "restart"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            ok, error = self.halo("restart")
+            if not ok:
+                # The profile is on disk but the router still serves the old
+                # one: restart on a later check.
+                self.pending_restart = (name, ac)
+                print(json.dumps({"ts": time.time(), "guard": "profile", "profile": name, "ok": False,
+                                  "loaded": True, "error": "router restart failed, will retry: %s" % error}),
+                      flush=True)
+                return None
+        self.profile_done(name, ac)
+        return name
+
+    def halo(self, *args):
+        """Run a halo command: (ok, error text). Never hangs the guard."""
+        halo = os.environ.get("HALO_BIN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "halo")
+        try:
+            r = subprocess.run([halo, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               timeout=120)
+        except subprocess.TimeoutExpired:
+            return False, "halo %s did not finish in 120 s" % args[0]
+        except OSError as exc:
+            return False, str(exc)
+        if r.returncode == 0:
+            return True, ""
+        return False, ((r.stderr or r.stdout).strip() or "exit %d" % r.returncode)[-200:]
+
+    def retry_restart(self):
+        """The router restart a profile switch still owes."""
+        name, ac = self.pending_restart
+        if not self.running_router():
+            self.pending_restart = None     # stopped since: it starts with the new profile
+            self.profile_done(name, ac)
+            return
+        if self.busy():
+            return
+        ok, _error = self.halo("restart")
+        if ok:
+            self.pending_restart = None
+            self.profile_done(name, ac)
+
+    def profile_done(self, name, ac):
         print(json.dumps({"ts": time.time(), "guard": "profile", "profile": name, "ok": True}), flush=True)
         if self.notify:
-            subprocess.run(["notify-send", "-a", "halo", "halo",
-                            "loaded profile '%s' (%s)" % (name, "on AC" if ac else "on battery")],
-                           check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return name
+            desktop_notify("halo", "loaded profile '%s' (%s)" % (name, "on AC" if ac else "on battery"))
 
     def running_router(self):
         try:
@@ -530,15 +683,28 @@ class Guard:
 
     def check(self, s):
         cfg = halo_config()
-        self.switch_profile(s, cfg)
-        acted = []
+        problems = []
+        # Heat first: a profile switch (it runs halo, which may wait or fail)
+        # must not keep the GPU from being protected.
+        acted = self.check_heat(s, cfg, problems)
+        try:
+            self.switch_profile(s, cfg)
+        except Exception as exc:
+            problems.append("profile switch failed: %s" % exc)
+        acted += self.check_battery(s, cfg, problems)
+        self.report(problems)
+        return acted
 
-        # Heat: the GPU above the limit for the whole sustain window, with a
-        # 5-degree hysteresis before it can act again. Tracked even while
-        # nothing is loaded, so a cool-down then still re-arms it.
-        limit = setting(cfg, "HALO_GUARD_TEMP_C", 0)
-        sustain = 0.0 if self.once else setting(cfg, "HALO_GUARD_SUSTAIN_S", 30, float)
+    def check_heat(self, s, cfg, problems):
+        """Heat: the GPU above the limit for the whole sustain window, with a
+        5-degree hysteresis before it can act again. Tracked even while
+        nothing is loaded, so a cool-down then still re-arms it."""
+        limit = setting(cfg, "HALO_GUARD_TEMP_C", 0, float, problems)
+        sustain = 0.0 if self.once else setting(cfg, "HALO_GUARD_SUSTAIN_S", 30, float, problems)
         temp = (s.get("gpu") or {}).get("temp_c")
+        if limit and temp is None:
+            problems.append("HALO_GUARD_TEMP_C is set but the GPU temperature cannot be read; "
+                            "the heat guard cannot act")
         hot = bool(limit) and temp is not None and temp >= limit
         if limit and temp is not None and not hot:
             # Any dip below the limit restarts the sustain window; acting
@@ -549,39 +715,55 @@ class Guard:
         if hot:
             if self.hot_since is None:
                 self.hot_since = s["ts"]
+        if not hot or self.acted_hot or s["ts"] - self.hot_since < sustain:
+            return []
 
         loaded = self.running()
         if not loaded:
-            return acted
+            return []
+        held = s["ts"] - self.hot_since
+        # Past the sustain window it waits for requests to finish, but not
+        # when far over the limit or after FORCE_AFTER_S more seconds.
+        force = temp >= limit + FORCE_MARGIN_C or held >= sustain + FORCE_AFTER_S
+        if not force and self.busy(loaded):
+            return []
+        why = "GPU at %.0f C for %ds" % (temp, max(held, sustain))
+        if force:
+            why += "; too hot to wait for requests to finish"
+        done = self.unload(loaded, why)
+        # Only a successful unload counts; a refused request is retried.
+        self.acted_hot = bool(done)
+        return list(done)
 
-        if hot and not self.acted_hot and s["ts"] - self.hot_since >= sustain and not self.busy(loaded):
-            done = self.unload(loaded, "GPU at %.0f C for %ds" % (temp, sustain))
-            acted += done
-            # Only a successful unload counts; a refused request is retried.
-            self.acted_hot = bool(done)
-
-        # Battery.
+    def check_battery(self, s, cfg, problems):
         action = cfg.get("HALO_GUARD_ON_BATTERY") or "none"
-        threshold = setting(cfg, "HALO_GUARD_BATTERY_PCT", 20)
+        threshold = setting(cfg, "HALO_GUARD_BATTERY_PCT", 20, int, problems)
         pw = s.get("power") or {}
         pct = pw.get("battery_pct")
         on_battery = pw.get("ac_online") is False
         if action != "none" and on_battery and pct is not None and pct <= threshold:
+            if self.acted_battery:
+                return []
+            loaded = self.running()
             targets = loaded if action == "unload-all" else [m for m in loaded if m in self.heavy_models()]
             # Nothing to unload yet stays armed: a heavy model may load later.
-            if targets and not self.acted_battery and not self.busy(targets):
+            if targets and not self.busy(targets):
                 done = self.unload(targets, "on battery at %s%%" % pct)
-                acted += done
                 self.acted_battery = bool(done)
+                return list(done)
         elif not on_battery:
             self.acted_battery = False
-        return acted
+        return []
 
 
 def cmd_guard(args):
     port = int(opt(args, "--port", os.environ.get("HALO_PORT", "8080")))
     if "--once" in args:
-        print(json.dumps({"acted": Guard(port, once=True).check(sample())}))
+        guard = Guard(port, once=True)
+        doc = {"acted": guard.check(sample())}
+        if guard.problems:
+            doc["warnings"] = guard.problems
+        print(json.dumps(doc))
         return 0
     guard = Guard(port)
     while True:

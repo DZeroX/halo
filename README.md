@@ -521,7 +521,11 @@ fork. Edit it freely; `halo setup` saves your version with a timestamp
 **Resolved live (Hugging Face API)** — anything mechanical: which quants a repo
 actually ships and what they weigh. `halo models refresh` queries the Hub,
 groups files by quantization, sums shards, and picks a quant that fits your
-budget (60% of GTT by default). Models that are not GGUF quant sets — whisper's
+budget (60% of GTT by default). A split upload missing some of its parts is
+skipped with a warning, and a file the Hub gives no size for is shown as
+unknown and never taken as fitting. Each slot is sized on its own, before any
+KV cache, so refresh ends by checking the text models together and warns,
+pointing at `halo plan`, when they would exceed GTT. Models that are not GGUF quant sets — whisper's
 `.bin` files, image and video models with their encoder and VAE parts — have
 their files named in the catalog instead and need no lookup. Image and video
 entries also carry their measured time per result (`measured_s`), peak memory
@@ -536,7 +540,8 @@ speed dial rather than only a quality knob.
   taking the largest quant that happens to fit. Q8_0 is roughly half the
   tokens/sec of Q4_K_M for quality gains most people cannot detect. Raise it
   with `halo config --set HALO_QUANT_CEILING=Q8_0` if you want maximum
-  fidelity.
+  fidelity. When nothing at or below the ceiling fits but a quant above it
+  does, refresh takes the smallest one that fits and says so.
 - Unquantized formats (BF16, F16, F32) are excluded entirely. They are 2 bytes
   per parameter, and RADV reports no native BF16 on Strix Halo, so those
   tensors are converted at runtime as well.
@@ -887,8 +892,15 @@ again only after the GPU cools 5 °C below the limit. It waits for in-flight
 requests and for a picture or clip being made, retries an unload the router refused, and never changes power
 profiles or anything else system-wide: it asks the router to unload, or (with
 `HALO_PROFILE_ON_AC`/`HALO_PROFILE_ON_BATTERY`) loads a halo profile and
-restarts the router.
-`halo guard --once` checks right now.
+restarts the router (a restart refused because another halo command holds
+the lock is retried on later checks).
+Heat does not wait for requests forever, because a busy GPU is a hot one: past
+the sustain window the guard unloads anyway once the GPU is 5 °C over the
+limit, or has stayed over it for another 120 s. The guard runs before each
+reading is stored, so a full disk or a locked telemetry database costs
+readings, not protection. A limit that is not a number (`HALO_GUARD_TEMP_C=90C`)
+or a GPU temperature that cannot be read is logged once in the monitor's
+journal and listed under `warnings` by `halo guard --once`, which checks right now.
 
 ## Configuring
 
@@ -936,8 +948,10 @@ Every command accepts `--json`, `--yes` and `--quiet`, anywhere on the line.
   `download_end` events, benchmarks `bench_row`, `ctx_start` and `ctx_row`.
   `logs --json` prints one `{ts, prio, msg}` object per line.
 - Exit codes: 0 ok, 1 error, 2 usage, **3** a confirmation was needed (pass
-  `--yes`), **75** another halo command holds the lock. `halo state --json`
-  names the holder; `HALO_LOCK_WAIT=<seconds>` waits for it instead.
+  `--yes`), **75** another halo command holds the lock (benchmarks take it
+  too, so weights cannot be removed or replaced mid-run). `halo state --json`
+  names the holder, going by the lock itself rather than the pid in the lock
+  file; `HALO_LOCK_WAIT=<seconds>` waits for it instead.
 
 The interactive commands all have non-interactive forms:
 
@@ -1178,6 +1192,7 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_features.sh` | speculative decoding, server flags, slot kinds, the memory plan, API keys and exposure, export and `--write`, profiles, MCP, update and rollback (as root, as in CI, the unreadable-file check is skipped: `chmod 000` doesn't stop root) |
 | `test_commands.sh` | every command whose output does not depend on the machine, against recorded output: exit code, stdout, stderr and the systemctl, journalctl, router and Hub calls it made (stubs, a fake router and a fake Hub); a `sudo` that refuses is on the PATH throughout |
 | `test_diff.sh` | 558 recorded cases from the port to Python, each checked against the bash implementation at the time: output, exit code and every file a change left behind |
+| `test_guard_resolve.py` | Hub output reaching the terminal, unknown quant sizes, refresh's memory check, the lock probe, benchmarks under the lock, the boot preload with an unknown KV cache (not in `run_all.sh` yet: run it on its own) |
 | `test_inventory.py` | every command, `models` subcommand, export target, help topic, setting and MCP tool has a test that covers it |
 | `test_catalog.py` | the catalog schema |
 | `test_docs.py` | the documentation against the code: every command, setting and default, export target, speculative decoding mode and help topic appears in the help, the README and the app; usage errors exit 2; the version agrees everywhere |

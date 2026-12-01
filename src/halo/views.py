@@ -3,6 +3,7 @@ prints the same text, or the same JSON document, as it always has."""
 
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import shutil
@@ -308,22 +309,39 @@ def status_json(h: Halo) -> dict[str, Any]:
             "gtt_gib": h.gtt_gib, "quant_budget_gib": S.quant_budget_gib(h)}
 
 
+def lock_held(path: str) -> bool:
+    """Whether a halo command holds the lock: its flock, not the pid written
+    in the file, which outlives a holder killed with SIGKILL and may by then
+    belong to another process. A non-blocking shared probe fails only while
+    someone holds the exclusive lock, and is let go at once."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)        # closing releases the probe's own lock
+    return False
+
+
 def lock_holder(h: Halo) -> tuple[int, str, str] | None:
+    if not lock_held(h.lock_file):
+        return None
     try:
         with open(h.lock_file) as fh:
             line = fh.readline().rstrip("\n")
     except OSError:
-        return None
-    if not line:
-        return None
+        line = ""
     parts = line.split("\t", 2)
     pid = parts[0]
     if not re.fullmatch(r"[0-9]+", pid):
-        return None
-    try:
-        os.kill(int(pid), 0)
-    except OSError:
-        return None  # as `kill -0` failing: gone, or not ours
+        # Held, but the holder has not written its record yet.
+        return 0, "0", ""
     return int(pid), (parts[1] if len(parts) > 1 else "") or "0", parts[2] if len(parts) > 2 else ""
 
 

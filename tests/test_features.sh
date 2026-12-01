@@ -280,6 +280,9 @@ echo "Two chat models preload together"
 # both resident, so both load at boot when the memory plan says they fit.
 stage $'SLOT_coder="qwen3.6-35b-opus-abliterated"\nSLOT_fast="qwen3.6-35b-opus-abliterated"\nSLOT_reason="inkling2-mini-unbound"' \
   coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+# Headers the plan can size the KV cache from (empty stubs: unknown, one preload).
+stub_headers() { python3 "$here/fixtures/gguf_stub.py" "${@/#/$sb/data/halo/models/}"; }
+stub_headers coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 jq -n '{"qwen3.6-35b-opus-abliterated": {quant: "Q5_K", bytes: 1, files: ["q.gguf"]},
   "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]}}' >"$sb/cfg/halo/resolved.json"
 preloads() { sed -n '/^    preload:/,$p' "$sb/cfg/halo/llama-swap.yaml" | sed -n 's/^      - "\(.*\)"$/\1/p' | paste -sd' '; }
@@ -297,6 +300,7 @@ expect "two heavy processes: only the first loads (they swap)" "$(preloads)" "qw
 run slots add bigchat --kind chat >/dev/null
 stage $'SLOT_coder="qwen3.6-35b-opus-abliterated"\nSLOT_fast="qwen3.6-35b-opus-abliterated"\nSLOT_reason="inkling2-mini-unbound"\nSLOT_bigchat="qwen3.8-flash-next"' \
   coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+stub_headers coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 jq -n '{"qwen3.6-35b-opus-abliterated": {quant: "Q5_K", bytes: 1, files: ["q.gguf"]},
   "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]},
   "qwen3.8-flash-next": {quant: "UD-IQ1_M", bytes: 200000000000, files: ["big.gguf"]}}' >"$sb/cfg/halo/resolved.json"
@@ -307,6 +311,7 @@ run slots rm bigchat --yes >/dev/null
 # it is preloaded like any other chat process.
 stage $'SLOT_coder="none-coder"\nSLOT_fast="nemotron-3.5-lightning"\nSLOT_reason="inkling2-mini-unbound"' \
   fast/n.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
+stub_headers fast/n.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 jq -n '{"nemotron-3.5-lightning": {quant: "Q4_K_M", bytes: 1, files: ["n.gguf"]},
   "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]}}' >"$sb/cfg/halo/resolved.json"
 run _regen

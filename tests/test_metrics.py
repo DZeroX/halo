@@ -373,6 +373,176 @@ try:
         t("record --db without a directory", os.path.exists(os.path.join(root, "bare.sqlite")), True)
     finally:
         os.chdir(cwd)
+
+    # --- review fixes (2026-11-30) ----------------------------------------------
+    # 1. The guard runs before, and apart from, storing the reading.
+    class Stop(Exception):
+        pass
+
+    checked = []
+
+    class FakeGuard:
+        def __init__(self, port):
+            pass
+
+        def check(self, s):
+            checked.append(s["ts"])
+
+    blocker = os.path.join(root, "not-a-dir")
+    open(blocker, "w").close()
+    real_guard, real_sleep = hm.Guard, hm.time.sleep
+    hm.Guard = FakeGuard
+    hm.time.sleep = lambda s: (_ for _ in ()).throw(Stop())
+    import contextlib as _cl
+    import io as _io
+    err = _io.StringIO()
+    try:
+        with _cl.redirect_stderr(err):
+            hm.cmd_record(["--guard", "--db", os.path.join(blocker, "t.sqlite")])
+    except Stop:
+        pass
+    except SystemExit as exc:
+        t("record survives a database it cannot open", "exit %s" % exc.code, "no exit")
+    finally:
+        hm.Guard, hm.time.sleep = real_guard, real_sleep
+    t("guard runs although the database cannot be opened", len(checked), 1)
+    t("the database error is logged", "record:" in err.getvalue(), True)
+
+    rec = hm.Recorder(os.path.join(blocker, "t.sqlite"))
+    with _cl.redirect_stderr(_io.StringIO()) as e1:
+        rec.store(s, None)
+        rec.store(s, None)
+    t("a lasting failure is logged once", e1.getvalue().count("record:"), 1)
+    os.remove(blocker)
+    os.makedirs(blocker)
+    with _cl.redirect_stderr(_io.StringIO()):
+        t("the database is opened once it can be", rec.store(dict(s, ts=s["ts"] + 1), None), True)
+
+    class FlakyDb:
+        """A connection whose commit fails, like a full disk or a long lock."""
+        def __init__(self, db):
+            self.db, self.rolled_back = db, 0
+
+        def execute(self, *a):
+            return self.db.execute(*a)
+
+        def commit(self):
+            raise hm.sqlite3.OperationalError("database or disk is full")
+
+        def rollback(self):
+            self.rolled_back += 1
+            self.db.rollback()
+
+    flaky = FlakyDb(rec.db)
+    rec.db = flaky
+    with _cl.redirect_stderr(_io.StringIO()):
+        t("a failed write is reported, not raised", rec.store(dict(s, ts=s["ts"] + 2), None), False)
+    t("a failed write is rolled back", flaky.rolled_back, 1)
+    t("the uncommitted row is gone", flaky.db.execute("SELECT COUNT(*) FROM samples WHERE ts = ?",
+                                                    (s["ts"] + 2,)).fetchone()[0], 0)
+
+    # 2. Heat stops waiting for a busy GPU: after FORCE_AFTER_S more seconds,
+    # or at once past the sustain window when FORCE_MARGIN_C over the limit.
+    with open(os.path.join(root, "cfg", "halo", "config.env"), "w") as fh:
+        fh.write("HALO_GUARD_TEMP_C=90\nHALO_GUARD_SUSTAIN_S=30\n")
+    gf = hm.Guard(1, notify=False)
+    gf.running = lambda: ["coder"]
+    gf.busy = lambda *a: True
+    forced = []
+    gf.unload = lambda models, why: forced.append(why) or list(models)
+    warm = {"gpu": {"temp_c": 92}, "power": {}}
+    gf.check(dict(warm, ts=0.0))
+    gf.check(dict(warm, ts=31.0))
+    gf.check(dict(warm, ts=100.0))
+    t("busy holds the unload inside the grace period", forced, [])
+    gf.check(dict(warm, ts=30.0 + hm.FORCE_AFTER_S))
+    t("busy no longer holds it after FORCE_AFTER_S", len(forced), 1)
+    t("and the notice says why", "too hot to wait" in forced[0], True)
+    gf2 = hm.Guard(1, notify=False)
+    gf2.running = lambda: ["coder"]
+    gf2.busy = lambda *a: True
+    forced2 = []
+    gf2.unload = lambda models, why: forced2.append(why) or list(models)
+    gf2.check({"ts": 0.0, "gpu": {"temp_c": 95}, "power": {}})
+    t("far over the limit still waits out the sustain window", forced2, [])
+    gf2.check({"ts": 30.0, "gpu": {"temp_c": 95}, "power": {}})
+    t("5 C over the limit unloads although busy", len(forced2), 1)
+
+    # 2. A malformed limit or an unreadable temperature is reported, once.
+    with open(os.path.join(root, "cfg", "halo", "config.env"), "w") as fh:
+        fh.write("HALO_GUARD_TEMP_C=90C\n")
+    gw = hm.Guard(1, notify=False)
+    gw.running = lambda: []
+    with _cl.redirect_stderr(_io.StringIO()) as e2:
+        gw.check({"ts": 1.0, "gpu": {"temp_c": 50}, "power": {}})
+        gw.check({"ts": 2.0, "gpu": {"temp_c": 50}, "power": {}})
+    t("a malformed limit is a problem", gw.problems, ["HALO_GUARD_TEMP_C=90C is not a number; using off"])
+    t("and is logged once", e2.getvalue().count("HALO_GUARD_TEMP_C=90C"), 1)
+    with open(os.path.join(root, "cfg", "halo", "config.env"), "w") as fh:
+        fh.write("HALO_GUARD_TEMP_C=90\n")
+    with _cl.redirect_stderr(_io.StringIO()) as e3:
+        gw.check({"ts": 3.0, "gpu": {}, "power": {}})
+    t("an unreadable temperature with a limit set is logged", "cannot be read" in e3.getvalue(), True)
+    # guard --once lists them in its JSON (the fake tree lost its amdgpu hwmon above).
+    with open(os.path.join(root, "cfg", "halo", "config.env"), "w") as fh:
+        fh.write("HALO_GUARD_TEMP_C=90C\nHALO_PORT=1\n")
+    buf = _io.StringIO()
+    with _cl.redirect_stdout(buf), _cl.redirect_stderr(_io.StringIO()) as e4:
+        hm.cmd_guard(["--once", "--port", "1"])
+    once = json.loads(buf.getvalue())
+    t("guard --once lists the warnings", once.get("warnings"), ["HALO_GUARD_TEMP_C=90C is not a number; using off"])
+    t("guard --once does not repeat them on stderr", e4.getvalue(), "")
+    with open(os.path.join(root, "cfg", "halo", "config.env"), "w") as fh:
+        fh.write("HALO_PORT=1\n")
+    buf = _io.StringIO()
+    with _cl.redirect_stdout(buf):
+        hm.cmd_guard(["--once", "--port", "1"])
+    t("no warnings key when all is well", json.loads(buf.getvalue()), {"acted": []})
+
+    # 8. A router restart refused after a profile switch is retried.
+    with open(os.path.join(root, "cfg", "halo", "config.env"), "w") as fh:
+        fh.write("HALO_PROFILE_ON_BATTERY=battery\n")
+    calls3 = os.path.join(root, "halo-calls3")
+    stub3 = os.path.join(root, "halo-stub3")
+    with open(stub3, "w") as fh:
+        fh.write("#!/bin/sh\necho \"$@\" >>%s\n[ \"$1\" = restart ] && [ -f %s/busy ] && exit 75\nexit 0\n"
+                 % (calls3, root))
+    os.chmod(stub3, 0o755)
+    os.environ["HALO_BIN"] = stub3
+    open(os.path.join(root, "busy"), "w").close()
+    gr = hm.Guard(1, notify=False)
+    gr.running_router = lambda: True
+    gr.busy = lambda *a: False
+    with _cl.redirect_stdout(_io.StringIO()) as o5:
+        gr.switch_profile({"power": {"ac_online": True}}, hm.halo_config())
+        r1 = gr.switch_profile({"power": {"ac_online": False}}, hm.halo_config())
+    t("a refused restart is not reported as done", (r1, '"ok": false' in o5.getvalue()), (None, True))
+    t("and is owed", gr.pending_restart is not None, True)
+    with _cl.redirect_stdout(_io.StringIO()):
+        gr.switch_profile({"power": {"ac_online": False}}, hm.halo_config())
+    t("still owed while refused", gr.pending_restart is not None, True)
+    os.remove(os.path.join(root, "busy"))
+    with _cl.redirect_stdout(_io.StringIO()) as o6:
+        gr.switch_profile({"power": {"ac_online": False}}, hm.halo_config())
+    t("retried until it happens", (gr.pending_restart, '"ok": true' in o6.getvalue()), (None, True))
+    t("the profile is loaded once, the restart retried",
+      open(calls3).read().splitlines(), ["profile load battery --yes", "restart", "restart", "restart"])
+
+    # 11. Temperature and power from the GPU's own hwmon, not the first amdgpu
+    # one by name (hwmon10 sorts before hwmon2).
+    put("/sys/class/hwmon/hwmon10/name", "amdgpu")
+    put("/sys/class/hwmon/hwmon10/temp1_input", 99000)
+    put("/sys/class/drm/card1/device/hwmon/hwmon2/name", "amdgpu")
+    put("/sys/class/drm/card1/device/hwmon/hwmon2/temp1_input", 55000)
+    put("/sys/class/drm/card1/device/hwmon/hwmon2/power1_input", 20000000)
+    s11 = hm.sample()
+    t("GPU temperature from its own hwmon", s11["gpu"]["temp_c"], 55.0)
+    t("GPU power from its own hwmon", s11["gpu"]["power_w"], 20.0)
+
+    # The router gets the first API key, as halo sends it.
+    with open(os.path.join(root, "cfg", "halo", "apikeys.env"), "w") as fh:
+        fh.write("# keys\nHALO_KEY_laptop=sk-first\nHALO_KEY_phone=sk-second\n")
+    t("the first API key", hm.api_key(), "sk-first")
 finally:
     shutil.rmtree(root, ignore_errors=True)
 

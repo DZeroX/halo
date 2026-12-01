@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Hub commands, the lock probe, locked benchmarks, refresh's memory check and
+the boot preload, in a sandbox. No network: the resolver is stubbed.
+
+  python3 tests/test_guard_resolve.py
+
+(halo-resolve and halo-metrics have their own suites: test_resolve.py and
+test_metrics.py.)
+"""
+
+import contextlib
+import fcntl
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(REPO, "src"))
+sys.dont_write_bytecode = True
+
+sb = tempfile.mkdtemp(prefix="halo-test.")
+ENV = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.path.join(sb, "home"),
+       "XDG_CONFIG_HOME": os.path.join(sb, "cfg"), "XDG_DATA_HOME": os.path.join(sb, "data"),
+       "HALO_GTT_GIB": "112", "HALO_THREADS": "16", "HALO_PORT": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+for d in ("home", "cfg/halo", "data/halo/models"):
+    os.makedirs(os.path.join(sb, d), exist_ok=True)
+shutil.copy(os.path.join(REPO, "models.json"), os.path.join(sb, "cfg", "halo", "models.json"))
+# Nothing below may see the real config, data or Hub token.
+for k in list(os.environ):
+    if k.startswith(("HALO_", "XDG_", "HF_")):
+        del os.environ[k]
+os.environ.update(ENV)
+
+from halo import hubcmds, views  # noqa: E402
+from halo.context import Halo  # noqa: E402
+from halo.output import HaloExit  # noqa: E402
+
+passed = failed = 0
+
+
+def t(name, got, want):
+    global passed, failed
+    if got == want:
+        passed += 1
+        print("  PASS  %s" % name)
+    else:
+        failed += 1
+        print("  FAIL  %s: got %r, want %r" % (name, got, want))
+
+
+class Tty(io.StringIO):
+    def isatty(self):
+        return True
+
+
+def halo(json_mode=False):
+    return Halo({"json": json_mode}, dict(ENV))
+
+
+def capture(fn, *args, out_cls=io.StringIO):
+    out, err = out_cls(), out_cls()
+    rc = 0
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            fn(*args)
+        except HaloExit as exc:
+            rc = exc.code
+    return rc, out.getvalue(), err.getvalue()
+
+
+real_hubcall = hubcmds.hubcall
+try:
+    # 3. info rows from the resolver: "?" and garbage sizes do not crash.
+    info = ("REPO\tx/y\nPARAMS\t7B\nCONTEXT\t4096\nQUANT\tQ4_K_M\t?\t?\nQUANT\tQ2_K\tlots\tno\n"
+            "QUANT\tQ8_0\t1073741824\tyes\nFITS\tyes")
+    doc = hubcmds.info_to_json(info)
+    t("info_to_json: unknown size is None", doc["quants"][0], {"name": "Q4_K_M", "bytes": None, "fits": None})
+    t("info_to_json: a non-numeric size does not raise", doc["quants"][1]["bytes"], None)
+    t("info_to_json: a real size", doc["quants"][2], {"name": "Q8_0", "bytes": 1073741824, "fits": True})
+
+    hubcmds.hubcall = lambda h, argv, env=None, merge=False: (0, info, "")
+    rc, out, _ = capture(hubcmds.models_info, halo(), ["x/y"])
+    t("models info shows an unknown size as ?", [ln.split()[:3] for ln in out.splitlines() if "Q4_K_M" in ln],
+      [["Q4_K_M", "?", "size"]])
+    rc, out, _ = capture(hubcmds.models_quants, halo(True), ["x/y"])
+    q = json.loads(out)["quants"]
+    t("models quants: no estimate for an unknown size, no crash", (rc, q[0]["bytes"], q[0]["est_ts"]), (0, None, None))
+
+    # 3. The model card reaches a terminal without its escape sequences.
+    card = "# Card\n\x1b]52;c;ZXZpbA==\x07Hi\x1b[2J\r\n\tcode\n\x9b31mred\n"
+    hubcmds.hubcall = lambda h, argv, env=None, merge=False: (0, card, "")
+    rc, out, _ = capture(hubcmds.models_readme, halo(), ["x/y"], out_cls=Tty)
+    t("readme on a terminal: ESC, C1 and CR stripped; newline and tab kept", out,
+      "# Card\n]52;c;ZXZpbA==Hi[2J\n\tcode\n31mred\n")
+    rc, out, _ = capture(hubcmds.models_readme, halo(), ["x/y"])
+    t("readme into a pipe: unchanged", out, card)
+
+    # 7. Refresh warns when the text models together exceed GTT.
+    import halo.plan as plan_mod
+    real_plan = plan_mod.plan_doc
+    plan_mod.plan_doc = lambda h, ctx, only=None: {"modes": {"text": 130 * 2 ** 30}, "gtt": 112 * 2 ** 30}
+    rc, out, err = capture(hubcmds.warn_text_plan, halo())
+    t("refresh warns about the text mode, pointing at halo plan",
+      "130.0G of 112 GiB" in out + err and "halo plan" in out + err, True)
+    plan_mod.plan_doc = lambda h, ctx, only=None: {"modes": {"text": 50 * 2 ** 30}, "gtt": 112 * 2 ** 30}
+    rc, out, err = capture(hubcmds.warn_text_plan, halo())
+    t("no warning when it fits", out + err, "")
+    plan_mod.plan_doc = real_plan
+
+    # 7. ... at the end of models refresh itself (resolver stubbed, nothing selected to resolve).
+    calls = []
+    hubcmds.hubcall = real_hubcall
+    real_warn = hubcmds.warn_text_plan
+    hubcmds.warn_text_plan = lambda h: calls.append("plan")
+    import halo.swapconfig as swap_mod
+    real_write = swap_mod.write_swap_config
+    swap_mod.write_swap_config = lambda h: calls.append("config")
+    os.makedirs(os.path.join(sb, "home", "bin"), exist_ok=True)
+    h = halo()
+    h.resolver = os.path.join(sb, "home", "bin", "halo-resolve")
+    with open(h.resolver, "w") as fh:
+        fh.write("#!/bin/sh\nexit 1\n")
+    os.chmod(h.resolver, 0o755)
+    capture(hubcmds.models_refresh, h, [])
+    t("models refresh checks the plan after writing the config", calls[-2:], ["config", "plan"])
+    hubcmds.warn_text_plan = real_warn
+    swap_mod.write_swap_config = real_write
+
+    # 10. The lock is "held" only while a process holds its flock.
+    h = halo()
+    t("no lock file: free", views.lock_json(h), {"held": False})
+    with open(h.lock_file, "w") as fh:
+        fh.write("%d\t1700000000\tmodels pull coder\n" % os.getpid())
+    t("a record left behind (SIGKILL, pid reused) is not a holder", views.lock_json(h), {"held": False})
+    fd = os.open(h.lock_file, os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    t("a held flock is held", views.lock_json(h),
+      {"held": True, "pid": os.getpid(), "since": 1700000000, "command": "models pull coder"})
+    other = os.open(h.lock_file, os.O_RDWR)
+    try:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        still = False
+    except BlockingIOError:
+        still = True
+    os.close(other)
+    t("the probe does not take or release the holder's lock", still, True)
+    fcntl.flock(fd, fcntl.LOCK_UN)
+
+    # 12. Benchmarks run under the lock: refused (exit 75) while another command holds it.
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    env = dict(ENV)
+    for args in (["bench", "coder"], ["bench-ctx", "coder"], ["bench", "sweep", "coder"]):
+        r = subprocess.run(["bash", os.path.join(REPO, "halo"), *args], env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True)
+        t("halo %s waits its turn for the lock" % " ".join(args),
+          (r.returncode, "another halo command is running" in r.stderr), (75, True))
+    r = subprocess.run(["bash", os.path.join(REPO, "halo"), "bench", "history"], env=env,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    t("bench history needs no lock", r.returncode, 0)
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    os.close(fd)
+    r = subprocess.run(["bash", os.path.join(REPO, "halo"), "bench", "coder"], env=env, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True)
+    t("with the lock free, bench runs (and finds nothing downloaded)",
+      (r.returncode, "nothing downloaded" in r.stderr), (1, True))
+
+    # 4. Boot preload: a chat model whose KV cache the plan cannot size is not
+    # proven to fit, so only the first process loads.
+    from halo import swapconfig
+    real_plan = plan_mod.plan_doc
+
+    def fake_plan(kv):
+        return lambda h, ctx, only=None: {
+            "gtt": 112 * 2 ** 30, "modes": {"text": 10 * 2 ** 30},
+            "keys": [{"key": "fast", "mode": "text", "kind": "chat", "kv": 1.0},
+                     {"key": "heavy", "mode": "text", "kind": "chat", "kv": kv}]}
+
+    real_kind = swapconfig.S.slot_kind
+    swapconfig.S.slot_kind = lambda h, s: "chat"
+    groups = {"fast": "fast", "heavy": "heavy"}
+    slots = {"fast": ["fast"], "heavy": ["heavy"]}
+    plan_mod.plan_doc = fake_plan(2.0)
+    t("both preload when every KV cache is known and fits",
+      swapconfig.preload_keys(halo(), ["fast", "heavy"], slots, groups), ["fast", "heavy"])
+    plan_mod.plan_doc = fake_plan(None)
+    t("an unknown KV cache: only the first preloads",
+      swapconfig.preload_keys(halo(), ["fast", "heavy"], slots, groups), ["fast"])
+    plan_mod.plan_doc = real_plan
+    swapconfig.S.slot_kind = real_kind
+finally:
+    hubcmds.hubcall = real_hubcall
+    shutil.rmtree(sb, ignore_errors=True)
+
+print()
+print("passed=%d failed=%d" % (passed, failed))
+sys.exit(1 if failed else 0)

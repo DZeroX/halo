@@ -12,6 +12,9 @@ Commands:
         proportionally slower decode on bandwidth-bound hardware.
         Output: QUANT<tab>name<tab>bytes<tab>reason<tab>count, then one
         FILE<tab>path per file, then ALT<tab>name<tab>bytes for the rest.
+        A size the Hub does not report prints as "?" and never counts as
+        fitting. A split upload missing some of its parts is skipped, with
+        a warning.
 
   info <repo> [budget_gib]
         Report what the Hub knows: parameters, architecture, context length,
@@ -54,6 +57,9 @@ Environment:
 
 Only the standard library is used, so this runs on a bare Arch install.
 Output is tab-separated lines, which halo (src/halo/hubcmds.py) parses.
+Text from the Hub (names, licences, file paths, GGUF metadata) has tabs,
+newlines and other control characters replaced before it is printed, so it
+can neither forge a line of this protocol nor drive the terminal.
 
 Examples:
   halo-resolve resolve unsloth/GLM-4.7-Flash-GGUF 67
@@ -62,6 +68,7 @@ Examples:
   halo-resolve discover qwen3-coder devstral
 """
 
+import http.client
 import json
 import os
 import re
@@ -86,22 +93,50 @@ TIMEOUT = 30
 QUANT_RANK = [
     "BF16", "F16", "F32",
     "UD-Q8_K_XL", "Q8_0",
-    "UD-Q6_K_XL", "Q6_K",
+    "UD-Q6_K_XL", "Q6_K_L", "Q6_K",
     "UD-Q5_K_XL", "Q5_K_M", "Q5_K", "Q5_K_S", "Q5_0",
-    "UD-Q4_K_XL", "Q4_K_M", "Q4_K", "Q4_K_S", "Q4_0",
-    "MXFP4",
+    "UD-Q4_K_XL", "Q4_K_L", "Q4_K_M", "Q4_K", "Q4_K_S", "Q4_0",
+    "MXFP4_MOE", "MXFP4",
     "UD-IQ4_XS", "UD-IQ4_NL", "IQ4_XS", "IQ4_NL",
-    "UD-Q3_K_XL", "Q3_K_L", "UD-Q3_K_M", "Q3_K_M", "Q3_K", "UD-IQ3_S", "IQ3_M",
-    "UD-IQ3_XXS", "IQ3_XXS",
-    "UD-Q2_K_XL", "Q2_K", "UD-IQ2_M", "IQ2_M", "IQ2_XS", "Q2_0",
+    "UD-Q3_K_XL", "Q3_K_L", "UD-Q3_K_M", "Q3_K_M", "Q3_K", "UD-IQ3_S", "IQ3_S", "IQ3_M", "Q3_K_S",
+    "IQ3_XS", "UD-IQ3_XXS", "IQ3_XXS",
+    "UD-Q2_K_XL", "Q2_K", "UD-IQ2_M", "IQ2_M", "IQ2_S", "IQ2_XS", "Q2_0",
     "UD-IQ2_XXS", "IQ2_XXS",
-    "UD-IQ1_M", "IQ1_M", "UD-IQ1_S", "IQ1_S",
+    "UD-IQ1_M", "IQ1_M", "UD-IQ1_S", "IQ1_S", "UD-TQ1_0", "TQ1_0",
 ]
 # Q5_K, Q4_K and Q3_K are llama-quantize's short names for the _M variants
 # (huihui-ai names its files that way), so each ranks just below its _M.
+# Bartowski's _L variants (Q8_0 embeddings and output) rank just above their
+# _M twin. MXFP4_MOE is llama-quantize's name for an MXFP4 MoE quant. The
+# ternary TQ1_0 is the smallest of all.
 
 # "-00001-of-00003" before the extension marks a sharded model.
 SHARD_RE = re.compile(r"-\d{5}-of-\d{5}$", re.IGNORECASE)
+SHARD_NUM_RE = re.compile(r"-(\d{5})-of-(\d{5})$", re.IGNORECASE)
+
+# C0 and C1 control characters and DEL. Text from the Hub goes through clean()
+# before it is printed: a tab or newline in a file path or licence would forge
+# a line of the tab-separated protocol, and an escape sequence would reach the
+# terminal of whoever runs `halo models info`.
+CONTROL_RE = re.compile("[\x00-\x1f\x7f-\x9f]")
+
+
+def clean(value):
+    """value as one printable field: control characters become spaces."""
+    return CONTROL_RE.sub(" ", "" if value is None else str(value))
+
+
+def as_int(value):
+    """A count from the Hub, or 0 when it is missing or not a number."""
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def size_text(size):
+    """A byte count for the protocol, "?" when the Hub did not report one."""
+    return "?" if size is None else "%d" % size
 
 # Multimodal projectors ship alongside the weights and are needed by every
 # quant, so they must never be treated as a quant group of their own.
@@ -217,7 +252,10 @@ def fetch_json(url):
         raise HubError("HTTP %d from the Hub" % exc.code)
     except urllib.error.URLError as exc:
         raise HubError("cannot reach the Hub: %s" % exc.reason)
-    except json.JSONDecodeError:
+    except (OSError, http.client.HTTPException) as exc:
+        # A timeout or reset while reading the body, or a truncated reply.
+        raise HubError("lost the connection to the Hub: %s" % (str(exc) or type(exc).__name__))
+    except ValueError:
         raise HubError("the Hub returned something that is not JSON")
 
 
@@ -264,9 +302,15 @@ def list_gguf_files(repo):
                     path = entry.get("path", "")
                     if not path.lower().endswith(".gguf"):
                         continue
-                    lfs = entry.get("lfs") or {}
-                    size = lfs.get("size") or entry.get("size") or 0
-                    files.append((path, int(size)))
+                    lfs = entry.get("lfs") if isinstance(entry.get("lfs"), dict) else {}
+                    size = lfs.get("size") or entry.get("size")
+                    # A size the Hub does not give is unknown, not zero:
+                    # zero would make every quant "fit".
+                    try:
+                        size = int(size) if size is not None else None
+                    except (TypeError, ValueError, OverflowError):
+                        size = None
+                    files.append((str(path), size if size is None or size >= 0 else None))
             # Still holding a next-page link here means the cap stopped us.
             truncated = bool(url)
         except HubError as exc:
@@ -279,7 +323,7 @@ def list_gguf_files(repo):
         if files:
             break
     if truncated:
-        sys.stderr.write("warning: %s has more than 20 pages of files; some may be missing\n" % repo)
+        sys.stderr.write("warning: %s has more than 20 pages of files; some may be missing\n" % clean(repo))
     return files
 
 
@@ -346,32 +390,92 @@ def group_by_quant(files, include=None):
     # A group must be one file set: every shard of one split, or one single
     # file. Some repos carry a second copy of a quant (Xing4.0 ships IQ4_NL
     # twice, names differing only in case), and summing both would report
-    # a quant twice its size and download both. Keep the first set in
-    # case-insensitive order and report the rest.
-    for bucket in groups.values():
+    # a quant twice its size and download both. Keep the first complete set
+    # in case-insensitive order and report the rest. A split whose parts are
+    # not all there (an upload in progress, or one that failed) cannot be
+    # loaded, so it is never chosen: it goes to groups.incomplete, and a
+    # quant with no complete set is left out.
+    incomplete = []
+    for quant in list(groups):
+        bucket = groups[quant]
         sets = {}
         for path in bucket["files"]:
             stem = re.sub(r"\.gguf$", "", path, flags=re.IGNORECASE)
             sets.setdefault(SHARD_RE.sub("", stem), []).append(path)
         order = sorted(sets, key=lambda k: (k.lower(), k))
-        keep = sets[order[0]]
-        if len(order) > 1:
-            bucket["dropped"] = sorted(p for k in order[1:] for p in sets[k])
+        complete = []
+        for k in order:
+            missing = split_missing(sets[k])
+            if missing:
+                incomplete.append((quant, sorted(sets[k]), missing))
+            else:
+                complete.append(k)
+        if not complete:
+            del groups[quant]
+            continue
+        keep = sets[complete[0]]
+        if len(complete) > 1:
+            bucket["dropped"] = sorted(p for k in complete[1:] for p in sets[k])
         bucket["files"] = keep
-        bucket["bytes"] = sum(bucket["sizes"][p] for p in keep)
+        sizes = [bucket["sizes"][p] for p in keep]
+        # One part of unknown size makes the whole set's size unknown.
+        bucket["bytes"] = None if any(x is None for x in sizes) else sum(sizes)
         del bucket["sizes"]
 
     # Attach the smallest projector to every quant.
     if projectors and groups:
-        projectors.sort(key=lambda item: item[1])
+        projectors.sort(key=lambda item: (item[1] is None, item[1] or 0))
         proj_path, proj_size = projectors[0]
         for bucket in groups.values():
             bucket["files"].append(proj_path)
-            bucket["bytes"] += proj_size
+            if bucket["bytes"] is not None:
+                bucket["bytes"] = None if proj_size is None else bucket["bytes"] + proj_size
 
     for bucket in groups.values():
         bucket["files"].sort()
-    return groups
+    return Groups(groups, incomplete)
+
+
+class Groups(dict):
+    """group_by_quant's {quant: group}, plus the split uploads it skipped
+    because parts are missing: [(quant, files, missing part numbers)]."""
+
+    def __init__(self, groups, incomplete=()):
+        super().__init__(groups)
+        self.incomplete = list(incomplete)
+
+
+def split_missing(paths):
+    """Part numbers missing from one file set: a split must hold parts 1..N,
+    all naming the same N. [] for a complete set or a single plain file;
+    ["?"] for a set that is not a consistent split at all."""
+    parts, totals = [], set()
+    for path in paths:
+        stem = re.sub(r"\.gguf$", "", os.path.basename(path), flags=re.IGNORECASE)
+        m = SHARD_NUM_RE.search(stem)
+        if not m:
+            return [] if len(paths) == 1 else ["?"]
+        parts.append(int(m.group(1)))
+        totals.add(int(m.group(2)))
+    if len(totals) != 1:
+        return ["?"]
+    total = totals.pop()
+    missing = [n for n in range(1, total + 1) if n not in parts]
+    if not missing and len(parts) != total:
+        return ["?"]          # a part listed twice, or one beyond N
+    return missing
+
+
+def warn_incomplete(repo, groups):
+    """A warning on stderr for each split upload group_by_quant skipped."""
+    for quant, paths, missing in getattr(groups, "incomplete", []):
+        sys.stderr.write("warning: %s: the %s split %s is incomplete (missing part %s); skipped\n" % (
+            clean(repo), quant, clean(", ".join(paths)), ", ".join(str(n) for n in missing)))
+
+
+def fits(group, budget_bytes):
+    """Whether a group fits: one whose size the Hub did not report never does."""
+    return group["bytes"] is not None and group["bytes"] <= budget_bytes
 
 
 # Unquantized formats are never chosen automatically. Decode on this hardware
@@ -401,10 +505,12 @@ def choose_quant(groups, budget_bytes, preferred=None, ceiling=None):
 
     Returns (quant, reason). Falls back to the smallest available quant if
     nothing fits, so the caller can report the overshoot instead of failing.
+    A quant whose size the Hub did not report never counts as fitting.
     """
     if preferred and preferred in groups:
-        fits = groups[preferred]["bytes"] <= budget_bytes
-        return preferred, ("pinned" if fits else "pinned, over budget")
+        if groups[preferred]["bytes"] is None:
+            return preferred, "pinned, size unknown"
+        return preferred, ("pinned" if fits(groups[preferred], budget_bytes) else "pinned, over budget")
     if preferred:
         # Falling back quietly would look like the pin was honoured.
         quant, reason = choose_quant(groups, budget_bytes, None, ceiling)
@@ -422,14 +528,20 @@ def choose_quant(groups, budget_bytes, preferred=None, ceiling=None):
     at_or_below = [q for q in candidates if rank_of(q) >= limit]
 
     for quant in (at_or_below or candidates):
-        if groups[quant]["bytes"] <= budget_bytes:
+        if fits(groups[quant], budget_bytes):
             if quant in UNQUANTIZED:
                 return quant, "only unquantized available"
             if not at_or_below:
                 return quant, "above ceiling; nothing smaller offered"
             return quant, "best fit"
 
-    smallest = min(ranked, key=lambda q: groups[q]["bytes"])
+    known = [q for q in ranked if groups[q]["bytes"] is not None]
+    if not known:
+        return (at_or_below or candidates)[0], "sizes unknown; best ranked shown"
+    smallest = min(known, key=lambda q: groups[q]["bytes"])
+    if fits(groups[smallest], budget_bytes):
+        # Nothing at or below the ceiling fits, but a quant above it does.
+        return smallest, "above ceiling; nothing at or below fits"
     return smallest, "nothing fits; smallest shown"
 
 
@@ -440,17 +552,20 @@ def repo_info(repo):
     if not isinstance(data, dict):
         raise HubError("unexpected model response")
 
-    gguf = data.get("gguf") or {}
-    card = data.get("cardData") or {}
+    gguf = data.get("gguf") if isinstance(data.get("gguf"), dict) else {}
+    card = data.get("cardData") if isinstance(data.get("cardData"), dict) else {}
+    lic = card.get("license") or data.get("license") or ""
+    if isinstance(lic, list):
+        lic = ", ".join(str(x) for x in lic)
     return {
         "repo": data.get("id") or repo,
-        "downloads": data.get("downloads") or 0,
-        "likes": data.get("likes") or 0,
-        "modified": (data.get("lastModified") or "")[:10],
-        "params": gguf.get("total") or 0,
+        "downloads": as_int(data.get("downloads")),
+        "likes": as_int(data.get("likes")),
+        "modified": str(data.get("lastModified") or "")[:10],
+        "params": as_int(gguf.get("total")),
         "architecture": gguf.get("architecture") or "",
-        "context": gguf.get("context_length") or 0,
-        "license": card.get("license") or data.get("license") or "",
+        "context": as_int(gguf.get("context_length")),
+        "license": lic,
         "gated": bool(data.get("gated")),
     }
 
@@ -489,31 +604,37 @@ def cmd_info(argv):
     except HubError as exc:
         sys.stderr.write("error: %s\n" % exc)
         return 1
-    print("REPO\t%s" % info["repo"])
+    print("REPO\t%s" % clean(info["repo"]))
     print("PARAMS\t%s" % human_params(info["params"]))
-    print("ARCH\t%s" % info["architecture"])
+    print("ARCH\t%s" % clean(info["architecture"]))
     print("CONTEXT\t%d" % info["context"])
-    print("LICENSE\t%s" % info["license"])
+    print("LICENSE\t%s" % clean(info["license"]))
     print("DOWNLOADS\t%d" % info["downloads"])
-    print("MODIFIED\t%s" % info["modified"])
+    print("MODIFIED\t%s" % clean(info["modified"]))
     print("GATED\t%s" % ("yes" if info["gated"] else "no"))
 
     # Quant sizes, and whether anything fits the budget.
     try:
         groups = group_by_quant(list_gguf_files(repo), include)
     except HubError as exc:
-        print("QUANTERR\t%s" % exc)
+        print("QUANTERR\t%s" % clean(exc))
         return 0
+    warn_incomplete(repo, groups)
 
     fits_any = False
     for quant in QUANT_RANK:
         if quant not in groups:
             continue
         size = groups[quant]["bytes"]
-        fits = "-" if budget_bytes is None else ("yes" if size <= budget_bytes else "no")
-        if fits == "yes":
+        if budget_bytes is None:
+            fit = "-"
+        elif size is None:
+            fit = "?"           # the Hub did not report its size
+        else:
+            fit = "yes" if size <= budget_bytes else "no"
+        if fit == "yes":
             fits_any = True
-        print("QUANT\t%s\t%d\t%s" % (quant, size, fits))
+        print("QUANT\t%s\t%s\t%s" % (quant, size_text(size), fit))
     if budget_bytes is not None:
         print("FITS\t%s" % ("yes" if fits_any else "no"))
     return 0
@@ -547,36 +668,38 @@ def cmd_resolve(argv):
 
     files = list_gguf_files(repo)
     if not files:
-        sys.stderr.write("no .gguf files in %s\n" % repo)
+        sys.stderr.write("no .gguf files in %s\n" % clean(repo))
         return 1
 
     groups = group_by_quant(files, include)
+    warn_incomplete(repo, groups)
     # HALO_RESOLVE_MTP=1: the model's MTP head ships as its own file. It is
     # served beside the weights, so its bytes come out of the same budget.
     mtp = None
     if os.environ.get("HALO_RESOLVE_MTP") == "1":
         mtp = pick_mtp(files, os.environ.get("HALO_RESOLVE_MTP_QUANT") or None)
-    head_bytes = mtp[1] if mtp else 0
+    head_bytes = (mtp[1] or 0) if mtp else 0
     quant, reason = choose_quant(groups, budget_bytes - head_bytes, preferred, ceiling)
     if quant is None:
-        sys.stderr.write("no recognised quantization in %s\n" % repo)
+        sys.stderr.write("no recognised quantization in %s\n" % clean(repo))
         return 1
 
     chosen = groups[quant]
     if mtp:
-        chosen = dict(chosen, files=sorted(chosen["files"] + [mtp[0]]), bytes=chosen["bytes"] + head_bytes)
+        total = None if chosen["bytes"] is None or mtp[1] is None else chosen["bytes"] + head_bytes
+        chosen = dict(chosen, files=sorted(chosen["files"] + [mtp[0]]), bytes=total)
     if chosen.get("dropped"):
         sys.stderr.write("warning: %s has more than one %s file set; using %s, ignoring %s\n" % (
-            repo, quant, ", ".join(chosen["files"]), ", ".join(chosen["dropped"])))
+            clean(repo), quant, clean(", ".join(chosen["files"])), clean(", ".join(chosen["dropped"]))))
     # Line 1: summary. Lines 2+: one file path each.
-    print("QUANT\t%s\t%d\t%s\t%d" % (quant, chosen["bytes"], reason, len(groups)))
+    print("QUANT\t%s\t%s\t%s\t%d" % (quant, size_text(chosen["bytes"]), reason, len(groups)))
     for path in chosen["files"]:
-        print("FILE\t%s" % path)
+        print("FILE\t%s" % clean(path))
     if mtp:
-        print("MTP\t%s\t%d" % mtp)
-    for other in sorted(groups, key=lambda q: groups[q]["bytes"]):
+        print("MTP\t%s\t%s" % (clean(mtp[0]), size_text(mtp[1])))
+    for other in sorted(groups, key=lambda q: (groups[q]["bytes"] is None, groups[q]["bytes"] or 0)):
         if other != quant:
-            print("ALT\t%s\t%d" % (other, groups[other]["bytes"]))
+            print("ALT\t%s\t%s" % (other, size_text(groups[other]["bytes"])))
     return 0
 
 
@@ -597,6 +720,8 @@ def fetch_text(url):
         raise HubError("HTTP %d from the Hub" % exc.code)
     except urllib.error.URLError as exc:
         raise HubError("cannot reach the Hub: %s" % exc.reason)
+    except (OSError, http.client.HTTPException) as exc:
+        raise HubError("lost the connection to the Hub: %s" % (str(exc) or type(exc).__name__))
 
 
 def cmd_readme(argv):
@@ -711,6 +836,9 @@ def gguf_info(path):
     # Hybrid models (Nemotron-H, Granite-H) give per-layer lists: layers with
     # 0 KV heads keep no cache at all.
     per_layer_kv = isinstance(kv_heads, list)
+    # The per-layer list in hand: head_count_kv's own, or head_count's when
+    # the header has no head_count_kv (then every head keeps KV).
+    per_layer = list(kv_heads) if per_layer_kv else None
     if isinstance(heads, list):
         heads = max(heads) if heads else 0
     if per_layer_kv:
@@ -736,8 +864,6 @@ def gguf_info(path):
     pattern = g("attention.sliding_window_pattern")
     if isinstance(pattern, int) and not isinstance(pattern, bool) and pattern > 1 and layers:
         pattern = [(i % pattern) < pattern - 1 for i in range(layers)]
-    per_layer = g("attention.head_count_kv") if per_layer_kv else None
-
     def keeps_kv(i):
         # Per-layer KV heads: layers with 0 keep no cache at all.
         return per_layer[i] > 0 if per_layer is not None and i < len(per_layer) else True
@@ -785,19 +911,21 @@ def cmd_discover(argv):
         try:
             models, _ = fetch_json("%s/models?%s" % (HF_API, query))
         except HubError as exc:
-            sys.stderr.write("search for %r failed: %s\n" % (term, exc))
+            sys.stderr.write("search for %r failed: %s\n" % (term, clean(exc)))
             continue
         if not isinstance(models, list):
             continue
         for model in models:
-            repo = model.get("id") or model.get("modelId")
+            if not isinstance(model, dict):
+                continue
+            repo = clean(model.get("id") or model.get("modelId") or "").strip()
             if not repo or repo in seen:
                 continue
             seen.add(repo)
             print("REPO\t%s\t%d\t%s" % (
                 repo,
-                model.get("downloads") or 0,
-                (model.get("lastModified") or "")[:10],
+                as_int(model.get("downloads")),
+                clean(str(model.get("lastModified") or "")[:10]),
             ))
     return 0
 
@@ -825,12 +953,12 @@ def main():
             sys.stdout.write("".join(q + "\n" for q in QUANT_RANK))
             return 0
     except HubError as exc:
-        sys.stderr.write("error: %s\n" % exc)
+        sys.stderr.write("error: %s\n" % clean(exc))
         return 1
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
-        sys.stderr.write("error: unexpected: %s\n" % exc)
+        sys.stderr.write("error: unexpected: %s\n" % clean(exc))
         return 1
     sys.stderr.write("unknown command: %s\n" % command)
     return 2
