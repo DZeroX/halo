@@ -756,6 +756,9 @@ try:
             assert _setup.remote_newest("file:///x") == "6666666"
             _setup.capture = lambda argv: (0, "7777777\trefs/remotes/origin/HEAD\n")
             assert _setup.remote_newest("file:///x") == ""
+            assert "names no default branch" in _setup.remote_head("file:///x")[1]
+            _setup.capture = lambda argv: (128, "")
+            assert _setup.remote_head("file:///x") == ("", "could not reach file:///x")
         finally:
             _setup.capture = real_cap2
         _up.record(context.Halo({}), "whisper.cpp", {"commit": "4444444"})
