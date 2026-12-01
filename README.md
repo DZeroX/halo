@@ -283,9 +283,9 @@ hidden. Starting `halo gui` again brings the running window forward
 (asking first if a change is still running); `HALO_GUI_DEBUG=1` logs every
 command the app runs to stderr.
 
-A test (`tests/test_gui_smoke.py`) reads the command list from halo's Python
-package (`halo.cli.COMMANDS`) and fails if any command has no place in the app
-(shell completions excepted), so the two cannot drift.
+The GUI smoke test (`tests/gui/check_basics.py`) reads the command list from
+halo's Python package (`halo.cli.COMMANDS`) and fails if any command has no
+place in the app (shell completions excepted), so the two cannot drift.
 
 ## Slots, not models
 
@@ -1239,7 +1239,7 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_resolve.py` | quant parsing and choice in `halo-resolve` |
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
 | `test_access.sh` | the extra-flag allowlist (including imported profiles and image models), halo's address last, the router's API key always set, paths with spaces, and the app's private single-instance socket; with llama-swap installed, a generated config served on loopback refuses requests without the key |
-| `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs) |
+| `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs); it runs the files in `tests/gui/`: `harness.py` (sandbox, fake router, app) and one `check_*.py` per area (pages, chat, core, appearance, launcher), in order, in one app |
 | `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, switching modes, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
 | `test_e2e_rollback.sh` | `update`, `update --check` and `update --rollback` with real builds |
 | `test_sweep.sh` | nearly every command and subcommand run for real (a full `setup`, benchmarks, Hub requests, loading models), with your binaries and weights hard-linked into a sandbox |

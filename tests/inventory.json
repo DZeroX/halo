@@ -65,7 +65,7 @@
   ],
   "command gui": [
    "snapshots/gui-help.txt",
-   "test_gui_smoke.py: PARITY"
+   "gui/check_basics.py: PARITY"
   ],
   "command help": [
    "snapshots/help-add.txt",

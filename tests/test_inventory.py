@@ -84,6 +84,10 @@ def main():
     for f in os.listdir(HERE):
         if f.endswith((".sh", ".py")) and f != "test_inventory.py":
             texts[f] = open(os.path.join(HERE, f)).read()
+    # The GUI smoke test's sections, cited as gui/<file>.
+    for f in os.listdir(os.path.join(HERE, "gui")):
+        if f.endswith(".py"):
+            texts["gui/" + f] = open(os.path.join(HERE, "gui", f)).read()
     surf = surface()
     check("the code surface was found", len(surf) > 100, "%d items" % len(surf))
     for item in surf:

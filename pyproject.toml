@@ -27,6 +27,10 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Tests load the scripts under test after adjusting sys.path.
 "tests/*" = ["E402", "RUF015"]
+# The GUI smoke test's sections share one app and window from harness.py.
+"tests/gui/check_*.py" = ["E402", "RUF015", "F403", "F405"]
+# harness.py imports names for the check_*.py files to use.
+"tests/gui/harness.py" = ["E402", "RUF015", "F401"]
 # Pre-package scripts; the package code (src/) is held to B904.
 "halo-resolve" = ["B904"]
 "halo-mcp" = ["B904"]
