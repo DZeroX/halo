@@ -267,11 +267,13 @@ def cmd_gui(h: Halo, args: list[str]) -> None:
     gui_dir = os.path.join(h.home_dir, "gui")
     if not os.path.isdir(os.path.join(gui_dir, "halo_gui")):
         raise o.die("GUI files not found at %s. Re-run install.sh" % gui_dir)
-    if subprocess.run([py, "-c", "import PyQt6.QtWidgets"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                      stderr=subprocess.DEVNULL).returncode != 0:
-        o.warn("PyQt6 is not installed. Install it yourself when you are ready:")
-        o.write("\n    sudo pacman -S --needed python-pyqt6\n\n")
-        raise o.die("cannot start the GUI without PyQt6")
+    # QtSvg is an optional part of Arch's python-pyqt6 (qt6-svg); the app
+    # draws its icons, check marks and arrows from SVG.
+    if subprocess.run([py, "-c", "import PyQt6.QtWidgets, PyQt6.QtSvg"], stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        o.warn("PyQt6 or its SVG module is not installed. Install them yourself when you are ready:")
+        o.write("\n    sudo pacman -S --needed python-pyqt6 qt6-svg\n\n")
+        raise o.die("cannot start the GUI without PyQt6 and QtSvg")
     env = dict(os.environ)
     env["HALO_BIN"] = h.self_path
     env["PYTHONPATH"] = gui_dir + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")

@@ -10,7 +10,11 @@ import re
 
 from PyQt6.QtCore import QByteArray, QRectF, QSize, Qt
 from PyQt6.QtGui import QIcon, QIconEngine, QPainter, QPixmap
-from PyQt6.QtSvg import QSvgRenderer
+
+try:                          # qt6-svg is optional on Arch; without it, the desktop's icons
+    from PyQt6.QtSvg import QSvgRenderer
+except ImportError:
+    QSvgRenderer = None
 
 from . import paths
 
@@ -145,7 +149,7 @@ def icon(name, color=None, selected=None):
     theme's otherwise. color/selected override the theme's text colours."""
     from .theme import THEME
     lucide = LUCIDE.get(name) or (name if os.path.exists(lucide_path(name)) else None)
-    if not THEME.active() or not name or lucide is None:
+    if not THEME.active() or not name or lucide is None or QSvgRenderer is None:
         return QIcon.fromTheme(name) if name else QIcon()
     t = THEME.t
     colors = {

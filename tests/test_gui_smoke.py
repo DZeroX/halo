@@ -1964,9 +1964,13 @@ esac
     from halo_gui import theme as TH
     from PyQt6.QtCore import QSettings
     from PyQt6.QtGui import QPalette
-    t("starts in the native look (no saved choice in tests)", TH.THEME.mode == "native" and not app.styleSheet())
+    from PyQt6.QtWidgets import QLabel, QToolButton
+    # The window above was built without theme.apply (main() calls it), so the
+    # pages were first exercised in the plain desktop style.
+    t("pages above ran unthemed", TH.THEME.mode == "native" and not app.styleSheet())
     native_style = app.style().name()
     native_green = W.GREEN.name()
+    native_window = app.palette().color(QPalette.ColorRole.Window).name()
     missing = [v for v in I.LUCIDE.values() if not os.path.exists(I.lucide_path(v))]
     t("every mapped icon is bundled", not missing, missing)
     used = set()
@@ -1975,6 +1979,7 @@ esac
         used |= set(_re.findall(r'\bicon\("([a-z][a-z0-9-]*)"', src))
         used |= set(_re.findall(r'^\s+icon = "([a-z][a-z0-9-]*)"', src, _re.M))
         used |= set(_re.findall(r'"(dialog-[a-z-]+)"', src))
+        used |= set(_re.findall(r'W\.action\(\w+, "([a-z][a-z0-9-]*)"', src))
     used |= {w.property("haloIcon") for w in QApplication.allWidgets() if w.property("haloIcon")}
     unmapped = sorted(n for n in used if n not in I.LUCIDE and not os.path.exists(I.lucide_path(n)))
     t("every icon the app names has a Lucide drawing", not unmapped, unmapped)
@@ -2002,6 +2007,56 @@ esac
             win.show_page(pid)
             win.pages[pid].grab()
         win.show_page("dashboard")
+    # Without Qt's SVG support (qt6-svg is optional on Arch) the app falls
+    # back to the desktop's style instead of failing or drawing blank ticks.
+    real_svg_problem = TH.svg_problem
+    TH.svg_problem = lambda: "PyQt6.QtSvg is missing; install qt6-svg"
+    TH.apply(app, "dark")
+    t("no SVG support: the desktop's style, not a broken theme",
+      TH.THEME.mode == "native" and not app.styleSheet() and "qt6-svg" in TH.THEME.problem)
+    TH.svg_problem = real_svg_problem
+    # Startup as main() does it: no saved choice means "system", themed.
+    TH.apply(app)
+    t("no saved choice: follows the system, themed", TH.THEME.mode == "system" and TH.THEME.active()
+      and "QPushButton" in app.styleSheet(), TH.THEME.mode)
+    # A cache path with a space and parentheses still themes the app (the
+    # image paths are quoted; Qt 6.12 copes either way, older parsers may not).
+    probe = QLabel("probe")
+    probe.setProperty("muted", True)
+    old_cache = os.environ.get("XDG_CACHE_HOME")
+    os.environ["XDG_CACHE_HOME"] = os.path.join(sb, "cache dir (odd)")
+    TH.apply(app, "light")
+    probe.ensurePolished()
+    t("a cache path with spaces keeps the stylesheet",
+      'url("' in app.styleSheet() and probe.palette().color(QPalette.ColorRole.WindowText).name() == TH.TOKENS["light"]["muted_fg"],
+      probe.palette().color(QPalette.ColorRole.WindowText).name())
+    # An unwritable cache: images go to a private temporary folder.
+    blocker = os.path.join(sb, "not-a-dir")
+    open(blocker, "w").close()
+    os.environ["XDG_CACHE_HOME"] = blocker
+    TH.apply(app, "dark")
+    t("an unwritable cache still themes the app", TH.THEME.active() and all(
+        os.path.exists(p) for p in TH.THEME.assets().values()), TH.THEME.problem)
+    if old_cache is None:
+        os.environ.pop("XDG_CACHE_HOME")
+    else:
+        os.environ["XDG_CACHE_HOME"] = old_cache
+    probe.deleteLater()
+    # Menus made with W.action redraw their icons when they open.
+    win.show_page("slots")
+    QTest.qWait(300)
+    slots_page = win.pages["slots"]
+    btn = next((slots_page.table.cellWidget(0, c) for c in range(slots_page.table.columnCount())
+                if isinstance(slots_page.table.cellWidget(0, c), QToolButton)), None)
+    named = [a for a in btn.menu().actions() if a.property("haloIcon")] if btn else []
+    if named:
+        before = named[0].icon().cacheKey()
+        TH.apply(app, "light")
+        btn.menu().aboutToShow.emit()
+        t("a slot's menu icons follow a theme change", named[0].icon().cacheKey() != before)
+    else:
+        t("a slot's menu icons follow a theme change", False, "no Actions menu with named icons")
+    win.show_page("dashboard")
     # The sidebar's menu saves the choice and applies it.
     win.appearance_actions["dark"].trigger()
     QTest.qWait(50)
@@ -2017,6 +2072,13 @@ esac
       app.style().name() == native_style and not app.styleSheet() and W.GREEN.name() == native_green,
       (app.style().name(), W.GREEN.name()))
     t("native badges are solid again", "rgba(" not in win.sb_service.styleSheet())
+    dims = [w for w in QApplication.allWidgets() if isinstance(w, QLabel) and w.property("muted")]
+    t("native dim labels take the desktop's dim colour", dims and all(
+        w.palette().color(QPalette.ColorRole.WindowText) == app.palette().color(QPalette.ColorRole.PlaceholderText)
+        for w in dims))
+    t("native uses the desktop's own palette",
+      app.palette().color(QPalette.ColorRole.Window).name() == native_window,
+      app.palette().color(QPalette.ColorRole.Window).name())
     QSettings("halo", "gui").remove("appearance/theme")
 
     t("no errors anywhere", not errors, "\n".join(errors))

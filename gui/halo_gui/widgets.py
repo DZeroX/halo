@@ -139,7 +139,7 @@ def icon_color(w):
     """The colour a button's icon is drawn in: its text colour, per variant."""
     from .theme import THEME
     variant = w.property("variant")
-    if variant == "primary" or (variant is None and isinstance(w, QPushButton) and w.isDefault()):
+    if variant == "primary":
         return THEME.t["primary_fg"]
     if variant == "destructive":
         return THEME.t["destructive_fg"]
@@ -165,14 +165,41 @@ def set_icon(w, name):
 
 
 def retint():
-    """After a theme change: redraw named icons and badges in the new colours."""
+    """After a theme change: redraw named icons, badges and dim labels in the
+    new colours (the stylesheet colours dim labels; the native look reads
+    the palette colour they were given, so give them the current one)."""
     from .icons import icon
+    dim = QApplication.palette().color(QPalette.ColorRole.PlaceholderText)
     for w in QApplication.allWidgets():
         name = w.property("haloIcon")
         if name and hasattr(w, "setIcon"):
             w.setIcon(icon(name, icon_color(w)))
         if isinstance(w, Badge):
             w.set(w.text(), w.color)
+        elif isinstance(w, QLabel) and w.property("muted"):
+            pal = w.palette()
+            pal.setColor(QPalette.ColorRole.WindowText, dim)
+            w.setPalette(pal)
+
+
+def action(menu, name, text, slot):
+    """A menu item with a named icon; menus made with themed_menu() redraw
+    it in the current theme each time they open."""
+    from .icons import icon
+    a = menu.addAction(icon(name), text, slot)
+    a.setProperty("haloIcon", name)
+    return a
+
+
+def themed_menu(menu):
+    def retint_actions():
+        from .icons import icon
+        for a in menu.actions():
+            name = a.property("haloIcon")
+            if name:
+                a.setIcon(icon(name))
+    menu.aboutToShow.connect(retint_actions)
+    return menu
 
 
 class Card(QFrame):

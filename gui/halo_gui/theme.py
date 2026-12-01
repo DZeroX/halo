@@ -12,9 +12,11 @@ ISC), recoloured per theme by icons.py.
 """
 
 import os
+import sys
+import tempfile
 
 from PyQt6.QtCore import QObject, QSettings, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPalette
+from PyQt6.QtGui import QColor, QFont, QFontDatabase, QImageReader, QPalette
 from PyQt6.QtWidgets import QApplication, QStyleFactory
 
 from . import paths
@@ -92,8 +94,10 @@ class Theme(QObject):
         self.scheme = "light"         # what a themed mode resolved to
         self.t = TOKENS["light"]
         self._app = None
-        self._native = None           # (style name, palette, font) before the first apply
+        self._native = None           # the desktop's style name, from before the first apply
         self._font_family = None
+        self._asset_dir = None
+        self.problem = ""             # why halo's look could not be used, if it could not
         self._watching = False
         self.base_style = None        # the style under the stylesheet: "fusion" or the desktop's
 
@@ -113,27 +117,41 @@ class Theme(QObject):
         app = app or self._app or QApplication.instance()
         self._app = app
         if self._native is None:
-            self._native = (app.style().name(), QPalette(app.palette()), QFont(app.font()))
-            self.base_style = self._native[0]
+            self._native = app.style().name()
+            self.base_style = self._native
         if mode is not None:
             self.mode = mode if mode in MODES else "system"
         if not self._watching:
             self._watching = True
             app.styleHints().colorSchemeChanged.connect(self._scheme_changed)
+        if self.mode != "native":
+            self.problem = svg_problem()
+            sheet = None
+            if not self.problem:
+                self.scheme = self._resolve(app)
+                self.t = TOKENS[self.scheme]
+                try:
+                    sheet = self.stylesheet()
+                except OSError as e:
+                    self.problem = "cannot write the theme's images: %s" % e
+            if self.problem:
+                print("halo gui: using the desktop's style (%s)" % self.problem, file=sys.stderr)
+                self.mode = "native"
         if self.mode == "native":
-            self.scheme = "dark" if self._native[1].color(QPalette.ColorRole.Window).lightness() < 128 else "light"
-            self.t = TOKENS[self.scheme]
             app.setStyleSheet("")
-            if self.base_style != self._native[0]:
-                style = QStyleFactory.create(self._native[0])
+            if self.base_style != self._native:
+                style = QStyleFactory.create(self._native)
                 if style is not None:
                     app.setStyle(style)
-                self.base_style = self._native[0]
-            app.setPalette(self._native[1])
-            app.setFont(self._native[2])
-        else:
-            self.scheme = self._resolve(app)
+                self.base_style = self._native
+            # Empty palette and the desktop's font: Qt goes back to the
+            # desktop's current ones (not a copy from startup) and keeps
+            # following them.
+            app.setPalette(QPalette())
+            app.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont))
+            self.scheme = "dark" if app.palette().color(QPalette.ColorRole.Window).lightness() < 128 else "light"
             self.t = TOKENS[self.scheme]
+        else:
             # app.style() is Qt's stylesheet wrapper once a stylesheet is set
             # (no name), so whether Fusion is on is kept here.
             if self.base_style != "fusion":
@@ -141,7 +159,7 @@ class Theme(QObject):
                 self.base_style = "fusion"
             app.setPalette(self.palette())
             app.setFont(self.font())
-            app.setStyleSheet(self.stylesheet())
+            app.setStyleSheet(sheet)
         self._recolor_status()
         self.changed.emit()
 
@@ -151,7 +169,9 @@ class Theme(QObject):
         return "dark" if app.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
 
     def _scheme_changed(self, _scheme):
-        if self.mode == "system":
+        # System follows the desktop; Native re-reads its palette (for the
+        # status colours and labels that take their colour from it).
+        if self.mode in ("system", "native"):
             self.apply()
 
     def _recolor_status(self):
@@ -169,7 +189,7 @@ class Theme(QObject):
                 fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
                 family = family or (fams[0] if fams else None)
             self._font_family = family or ""
-        base = self._native[2]
+        base = QFontDatabase.systemFont(QFontDatabase.SystemFont.GeneralFont)
         f = QFont(base)
         if self._font_family:
             f.setFamilies([self._font_family])
@@ -206,8 +226,19 @@ class Theme(QObject):
         scheme's colours. Written once per scheme to the user's cache."""
         from .icons import lucide_svg
         base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-        d = os.path.join(base, "halo", "gui-theme", self.scheme)
-        os.makedirs(d, exist_ok=True)
+        try:
+            d = os.path.join(base, "halo", "gui-theme", self.scheme)
+            os.makedirs(d, exist_ok=True)
+            probe = os.path.join(d, ".write-test")
+            with open(probe, "wb"):
+                pass
+            os.unlink(probe)
+        except OSError:
+            # Read-only or full cache: a private temporary folder instead.
+            if self._asset_dir is None:
+                self._asset_dir = tempfile.mkdtemp(prefix="halo-gui-theme-")
+            d = os.path.join(self._asset_dir, self.scheme)
+            os.makedirs(d, exist_ok=True)
         t = self.t
         files = {
             "check.svg": lucide_svg("check", t["primary_fg"], width=3),
@@ -237,8 +268,23 @@ class Theme(QObject):
 
     def stylesheet(self):
         t = dict(self.t)
-        t.update({"a_" + k: v for k, v in self.assets().items()})
+        # Quoted, so a cache path with a space or a parenthesis is one token
+        # whatever Qt's CSS parser makes of unquoted ones.
+        t.update({"a_" + k: '"%s"' % v.replace("\\", "\\\\").replace('"', '\\"')
+                  for k, v in self.assets().items()})
         return QSS % t
+
+
+def svg_problem():
+    """Why halo's look cannot be drawn here, or "" if it can: its icons,
+    check marks and arrows are SVG, which needs Qt's SVG module (qt6-svg)."""
+    try:
+        from PyQt6.QtSvg import QSvgRenderer  # noqa: F401
+    except ImportError:
+        return "PyQt6.QtSvg is missing; install qt6-svg"
+    if b"svg" not in [bytes(f) for f in QImageReader.supportedImageFormats()]:
+        return "Qt cannot read SVG images; install qt6-svg"
+    return ""
 
 
 QSS = """
@@ -270,8 +316,6 @@ QPushButton:hover, QToolButton:hover { background: %(accent)s; }
 QPushButton:pressed, QToolButton:pressed, QToolButton:checked { background: %(accent_strong)s; }
 QPushButton:focus, QToolButton:focus { border-color: %(ring)s; }
 QPushButton:disabled, QToolButton:disabled { color: %(muted_fg)s; background: %(muted)s; border-color: %(border)s; }
-QPushButton:default { background: %(primary)s; color: %(primary_fg)s; border-color: %(primary)s; }
-QPushButton:default:hover { background: %(primary_hover)s; border-color: %(primary_hover)s; }
 QPushButton[variant="primary"] { background: %(primary)s; color: %(primary_fg)s; border-color: %(primary)s; }
 QPushButton[variant="primary"]:hover { background: %(primary_hover)s; border-color: %(primary_hover)s; }
 QPushButton[variant="destructive"] {

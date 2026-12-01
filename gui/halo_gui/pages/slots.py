@@ -3,7 +3,6 @@ from PyQt6.QtWidgets import QComboBox, QMenu, QSplitter, QTextBrowser, QToolButt
 
 from .. import dialogs as D
 from .. import widgets as W
-from ..icons import icon
 from . import Page
 
 
@@ -237,31 +236,31 @@ class SlotsPage(Page):
         btn = QToolButton()
         btn.setText("Actions")
         btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(btn)
+        menu = W.themed_menu(QMenu(btn))
         run = self.ctx.run
         if not s.get("empty"):
-            menu.addAction(icon("view-refresh"), "Resolve quant",
+            W.action(menu, "view-refresh", "Resolve quant",
                            lambda: run(["models", "refresh", slot], "Resolve quant for %s" % slot))
-            menu.addAction(icon("download"), "Download" if s.get("status") != "downloaded"
+            W.action(menu, "download", "Download" if s.get("status") != "downloaded"
                            else "Download again (resume or repair)",
                            lambda: run(["models", "pull", slot], "Download %s" % slot))
-            menu.addAction(icon("view-sort"), "Compare quants…",
+            W.action(menu, "view-sort", "Compare quants…",
                            lambda: D.QuantsDialog(self.ctx, slot, self).exec())
             if (s.get("kind") or "chat") == "chat":
-                menu.addAction(icon("media-seek-forward"), "Speculative decoding…",
+                W.action(menu, "media-seek-forward", "Speculative decoding…",
                                lambda: self.edit_spec(slot))
-            menu.addAction(icon("configure"), "Server flags for %s…" % s.get("selected"),
+            W.action(menu, "configure", "Server flags for %s…" % s.get("selected"),
                            lambda: self.edit_flags(s.get("selected")))
             if s.get("status") == "downloaded":
-                menu.addAction(icon("speedometer"), "Benchmark",
+                W.action(menu, "speedometer", "Benchmark",
                                lambda: self.ctx.go("bench", slot=slot))
                 if (s.get("kind") or "chat") == "chat":
-                    menu.addAction(icon("dialog-messages"), "Chat with it",
+                    W.action(menu, "dialog-messages", "Chat with it",
                                    lambda: self.ctx.go("chat", slot=slot))
             menu.addSeparator()
-        menu.addAction(icon("edit-delete"), "Remove weights…", lambda: self.remove(slot))
+        W.action(menu, "edit-delete", "Remove weights…", lambda: self.remove(slot))
         if slot in self.user_slots:
-            menu.addAction(icon("list-remove"), "Remove this slot…", lambda: self.remove_slot(slot))
+            W.action(menu, "list-remove", "Remove this slot…", lambda: self.remove_slot(slot))
         btn.setMenu(menu)
         return btn
 

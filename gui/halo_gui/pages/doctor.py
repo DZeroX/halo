@@ -1,7 +1,9 @@
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QTreeWidget, QTreeWidgetItem
 
 from .. import widgets as W
 from ..icons import icon
+from ..theme import THEME
 from . import Page
 
 ICONS = {"ok": "dialog-ok", "warn": "dialog-warning", "bad": "dialog-error", "error": "dialog-error",
@@ -26,6 +28,20 @@ class DoctorPage(Page):
         self.events = []
         self.ran = False
         self.job = None
+        THEME.changed.connect(self.retint)
+
+    def set_icon(self, item):
+        kind = item.data(0, Qt.ItemDataRole.UserRole)
+        color = COLORS.get(kind)
+        item.setIcon(0, icon(ICONS.get(kind, ""), color.name() if color is not None else None))
+
+    def retint(self):
+        """Redraw the result icons in the new theme's colours."""
+        for i in range(self.tree.topLevelItemCount()):
+            top = self.tree.topLevelItem(i)
+            for item in [top] + [top.child(j) for j in range(top.childCount())]:
+                if item.data(0, Qt.ItemDataRole.UserRole):
+                    self.set_icon(item)
 
     def on_show(self):
         if not self.ran:
@@ -64,8 +80,8 @@ class DoctorPage(Page):
             self.section.setExpanded(True)
             return
         item = QTreeWidgetItem([msg])
-        color = COLORS.get(kind)
-        item.setIcon(0, icon(ICONS.get(kind, ""), color.name() if color is not None else None))
+        item.setData(0, Qt.ItemDataRole.UserRole, kind)
+        self.set_icon(item)
         if self.section is None:
             self.tree.addTopLevelItem(item)
         else:

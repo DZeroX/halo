@@ -589,18 +589,20 @@ class Tray:
             a = m.addAction("   working: %s" % job.title)
             a.setEnabled(False)
         m.addSeparator()
-        m.addAction(icon("window"), "Open halo", lambda: ctx.go("dashboard"))
+        # The desktop's own icons: on Plasma the shell draws this menu in its
+        # own colours, which halo's light or dark choice cannot know.
+        m.addAction(QIcon.fromTheme("window"), "Open halo", lambda: ctx.go("dashboard"))
         if svc.get("active"):
-            m.addAction(icon("media-playback-stop"), "Stop router", lambda: ctx.run(["stop"], "Stop the router"))
-            m.addAction(icon("view-refresh"), "Restart router",
+            m.addAction(QIcon.fromTheme("media-playback-stop"), "Stop router", lambda: ctx.run(["stop"], "Stop the router"))
+            m.addAction(QIcon.fromTheme("view-refresh"), "Restart router",
                         lambda: ctx.run(["restart"], "Restart the router"))
-            m.addAction(icon("media-eject"), "Unload all models",
+            m.addAction(QIcon.fromTheme("media-eject"), "Unload all models",
                         lambda: ctx.run(["unload", "all"], "Unload every model", queued=False))
         elif svc.get("installed"):
-            m.addAction(icon("media-playback-start"), "Start router",
+            m.addAction(QIcon.fromTheme("media-playback-start"), "Start router",
                         lambda: ctx.run(["start"], "Start the router"))
         # Slot switching.
-        slots = m.addMenu(icon("view-list-details"), "Slots")
+        slots = m.addMenu(QIcon.fromTheme("view-list-details"), "Slots")
         opts = (ctx.store.options or {}).get("slots") or {}
         for s in ctx.store.slots():
             sub = slots.addMenu("%s: %s" % (s["slot"], s.get("selected") or "none"))
@@ -617,7 +619,7 @@ class Tray:
                            ("config", "Settings")):
             m.addAction(label, lambda p=pid: ctx.go(p))
         m.addSeparator()
-        m.addAction(icon("application-exit"), "Quit halo GUI", ctx.quit)
+        m.addAction(QIcon.fromTheme("application-exit"), "Quit halo GUI", ctx.quit)
 
 
 def _private_dir(path):

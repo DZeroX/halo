@@ -1173,7 +1173,10 @@ tray; quit from the tray menu or with --quit.
   --quit              quit the running app (it asks first if work is running)
 
 {B}Notes{R}
-  Needs PyQt6 (pacman -S python-pyqt6); halo prints that line, never runs it.
+  Needs PyQt6 with its SVG module (pacman -S python-pyqt6 qt6-svg); halo
+  prints that line, never runs it.
+  Appearance (sidebar menu): light, dark, following the system, or the
+  desktop's own style. HALO_GUI_THEME=light|dark|system|native overrides it.
 """,
     'models-info|info|models-readme|readme': """\
 {B}halo models info <hf-repo>{R}

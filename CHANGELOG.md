@@ -114,8 +114,14 @@ in light and dark. It follows Plasma's light or dark setting as it changes,
 and the Appearance menu at the bottom of the sidebar picks light, dark,
 system, or the desktop's own style (Breeze, as before). Each page's main
 action is highlighted, and confirmations show a red button for anything that
-deletes. The font and icons ship with the app, so nothing is installed.
-Quitting while a background read is still running no longer aborts the app.
+deletes. The font and icons ship with the app; the icons, check marks and
+arrows are SVG, so the app now needs `qt6-svg` (optional for Arch's
+`python-pyqt6`): `halo gui` prints the pacman line when it is missing, and
+without it the app falls back to the desktop's style. The tray menu keeps
+the desktop's icons, since Plasma draws it in the panel's colours. If the
+cache can't be written, the theme's images go to a temporary folder.
+Quitting while a background read is still running no longer aborts the app,
+and it waits only for reads already under way.
 
 **Safety sweep of the CLI.** A review of everything outside the desktop app
 found 53 problems; all are fixed, each with a test (four new suites:
