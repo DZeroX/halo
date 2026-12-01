@@ -523,6 +523,19 @@ try:
     finally:
         os.environ.pop("GIT_DIR")
     _sh.rmtree(os.path.join(parent, ".git"))
+    # A bare repository is not a clone of its own either.
+    bare = os.path.join(sb, "pincheck", "bare")
+    subprocess.run(["git", "init", "-q", "--bare", bare], check=True)
+    assert _setup.is_clone(bare) is False, "a bare repository"
+    # A relative folder: git() pins an absolute --work-tree.
+    calls = []
+    real_run = _setup.run
+    _setup.run = lambda argv, **kw: calls.append(argv) or 0
+    try:
+        _setup.git("-C", "rel/dir", "status")
+    finally:
+        _setup.run = real_run
+    assert calls[0][3:5] == ["--work-tree", os.path.abspath("rel/dir")], calls
     # llama.cpp.installed counts without llama-server (rollback needs it);
     # halo's record does not.
     os.unlink(os.path.join(h.bin_dir, "llama-server"))
@@ -552,7 +565,9 @@ try:
     # git that cannot answer (a folder owned by another user): unknown, and setup says why.
     gstub = os.path.join(sb, "pincheck", "gitstub")
     os.makedirs(gstub, exist_ok=True)
-    open(gstub + "/git", "w").write("#!/bin/sh\necho 'fatal: detected dubious ownership in repository' >&2\nexit 128\n")
+    # As git prints it: the reason first, a hint after.
+    open(gstub + "/git", "w").write("#!/bin/sh\necho 'fatal: detected dubious ownership in repository' >&2\n"
+                                    "echo 'To add an exception, call: git config --global --add safe.directory x' >&2\nexit 128\n")
     os.chmod(gstub + "/git", 0o755)
     old_path = os.environ["PATH"]
     os.environ["PATH"] = gstub + ":" + old_path

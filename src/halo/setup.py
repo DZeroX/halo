@@ -66,6 +66,7 @@ def is_clone(d: str) -> bool | None:
         return False
     env = git_env()
     env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(d))
+    env["LC_ALL"] = "C"                  # git's messages are read below: untranslated
     try:
         r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, env=env, timeout=30)
@@ -73,9 +74,11 @@ def is_clone(d: str) -> bool | None:
         CLONE_ERRORS[d] = str(e)
         return None
     if r.returncode != 0:
-        if "not a git repository" in r.stderr:
+        # Not a repository, or one without a work tree (bare): not a clone.
+        if "not a git repository" in r.stderr or "must be run in a work tree" in r.stderr:
             return False
-        CLONE_ERRORS[d] = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "git failed"
+        fatal = [ln for ln in r.stderr.splitlines() if ln.startswith(("fatal:", "error:"))]
+        CLONE_ERRORS[d] = (fatal or r.stderr.strip().splitlines() or ["git failed"])[0]
         return None
     try:
         return os.path.samefile(r.stdout.strip(), d)
@@ -96,12 +99,17 @@ def not_a_clone(d: str) -> bool:
 def clone_check(d: str, die) -> bool:
     """For setup and update: True to update the clone in d, False to clone
     afresh; die(msg) when d is something else or git cannot say."""
-    state = is_clone(d)
+    state = is_clone(d)                  # asked once: every branch below uses this answer
     if state is None:
         raise die("git cannot read %s: %s" % (d, CLONE_ERRORS.get(d, "unknown error")))
-    if not_a_clone(d):
-        raise die("%s is not a git clone of its own; move it away, then try again" % d)
-    return bool(state)
+    if state is False:
+        try:
+            full = os.path.isdir(d) and bool(os.listdir(d))
+        except OSError:
+            full = True
+        if full:
+            raise die("%s is not a git clone of its own; move it away, then try again" % d)
+    return state
 
 
 def capture(argv: list[str]) -> tuple[int, str]:
@@ -118,7 +126,8 @@ def git(*args: str) -> int:
     no passed-in config (core.worktree, core.bare) moves where fetch and
     reset --hard write."""
     if len(args) >= 2 and args[0] == "-C":
-        args = ("-C", args[1], "--work-tree", args[1], *args[2:])
+        # Absolute: git reads a relative --work-tree from inside -C's folder.
+        args = ("-C", args[1], "--work-tree", os.path.abspath(args[1]), *args[2:])
     return run(["git", *args], env=git_env())
 
 
@@ -435,7 +444,10 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
     previous = ""
     repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
     if clone_check(h.build_dir, o.die):
-        previous = llama_installed_sha(h)
+        # Installed means llama-server is there: after it was removed, setup
+        # starts over at the tested pin, with no rollback target.
+        if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK):
+            previous = llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
             raise o.die("could not fetch llama.cpp source. Network issue?")
         if git("-C", h.build_dir, "reset", "--hard", "origin/master") != 0:
@@ -994,7 +1006,10 @@ def update_rollback(h: Halo) -> None:
     lkg_file = os.path.join(h.data_dir, "last-known-good.sha")
     if not os.path.isfile(lkg_file):
         raise o.die("no previous build recorded; nothing to roll back to")
-    if is_clone(h.build_dir) is not True:
+    state = is_clone(h.build_dir)
+    if state is None:
+        raise o.die("git cannot read %s: %s" % (h.build_dir, CLONE_ERRORS.get(h.build_dir, "unknown error")))
+    if state is False:
         raise o.die("llama.cpp is not built yet. Run: halo setup")
     with open(lkg_file) as fh:
         target = fh.readline().rstrip("\n")
