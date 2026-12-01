@@ -886,21 +886,22 @@ def safe_url(url: str) -> str:
 # What kind of failure git's or ssh's text describes, for a URL that holds a
 # login: halo then names the kind and quotes none of the text (which may
 # repeat the login or a password in forms no rule can recognize for sure).
-_GIT_FAILURES = (
-    (r"Permission denied \(publickey\)", "ssh refused the key (Permission denied (publickey))"),
+_GIT_FAILURES = (     # first match wins: the more specific kinds come first
     (r"Permission denied \([^)]*password|Permission denied, please try again|terminal prompts disabled"
      r"|could not read (Username|Password) for", "it asks for credentials"),
+    (r"Permission denied \(publickey", "ssh refused the key (Permission denied (publickey))"),
     (r"Host key verification failed", "ssh could not verify the host key"),
     (r"Authentication failed for|HTTP Basic: Access denied|The requested URL returned error: 40[13]",
      "the login was refused"),
     (r"Could not resolve host(name)?\b|Temporary failure in name resolution|Name or service not known",
      "the host name could not be resolved"),
-    (r"Connection refused|Couldn't connect to server|Failed to connect to ", "the connection was refused"),
-    (r"Connection timed out|Operation timed out|timed out after", "the connection timed out"),
+    (r"Connection timed out|Operation timed out|timed out after|Connection timeout", "the connection timed out"),
+    (r"Connection refused|Couldn't connect to server", "the connection was refused"),
     (r"fatal: repository '[^']*' not found|Repository not found|does not appear to be a git repository"
      r"|The requested URL returned error: 404", "the repository was not found there"),
     (r"SSL certificate problem|server certificate verification failed|unable to get local issuer certificate"
-     r"|gnutls_handshake\(\) failed", "the TLS certificate check failed"),
+     r"|gnutls_handshake\(\) failed|SSL: no alternative certificate|SSL: certificate subject name|SSL_connect"
+     r"|SSL_ERROR|OpenSSL SSL_", "the TLS connection or its certificate check failed"),
 )
 
 
@@ -918,21 +919,38 @@ def has_login(url: str) -> bool:
     return False
 
 
+def url_user(url: str) -> str:
+    """The user part of url's authority (or of an scp form), '' if none."""
+    m = _SCHEME_START.match(url)
+    if m:
+        auth = re.split(r"[/?#]", m.group("rest"), maxsplit=1)[0]
+        return auth.rsplit("@", 1)[0] if "@" in auth else ""
+    head = url.split(":", 1)[0]
+    if ":" in url and "/" not in head:      # scp form: the user ends at the last @ before host:
+        m2 = re.match(r"^(?P<user>.*)@[^@/:\s]+:", url)
+        return m2.group("user") if m2 else ""
+    return ""
+
+
 def classify_git_failure(err: str) -> str:
     for pattern, kind in _GIT_FAILURES:
         if re.search(pattern, err):
             return kind
-    return "git failed; its message is not shown, as the repository address holds a login"
+    return "git failed; its message is not shown, as it may repeat what the address hides"
 
 
 # An scp-style user@host: in other tools' text (ssh prints one, also for a
 # URL git rewrote through url.<base>.insteadOf): any user but git is hidden.
-_SCP_IN_TEXT = re.compile(r"(?<![\w@/.:-])(?P<user>[^\s@'\"/]+)@(?P<host>[A-Za-z0-9.-]+:)")
+_SCP_IN_TEXT = re.compile(r"(?<![\w/.:-])(?P<user>[^\s'\"/]+)@(?P<host>[A-Za-z0-9.-]+:)")
 
 
 def redact_text(text: str) -> str:
     text = redact(text)
     return _SCP_IN_TEXT.sub(lambda m: m.group(0) if m.group("user") == "git" else "***@" + m.group("host"), text)
+
+
+NO_ANSWER = "no answer within 60 seconds"      # halo's own reasons, safe to show as they are
+GIT_DID_NOT_RUN = "git could not run"
 
 
 def ls_remote_head(url: str) -> tuple[int, str, str]:
@@ -952,9 +970,9 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
                            text=True, errors="replace", env=env, timeout=60)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
-        return 124, "", "no answer within 60 seconds"
-    except OSError as e:
-        return 127, "", e.strerror or "git could not run"
+        return 124, "", NO_ANSWER
+    except OSError:
+        return 127, "", GIT_DID_NOT_RUN
 
 
 def remote_head(url: str) -> tuple[str, str]:
@@ -965,12 +983,14 @@ def remote_head(url: str) -> tuple[str, str]:
     if rc != 0:
         generic = ("fatal: Could not read from remote repository.", "Please make sure you have the correct access",
                    "and the repository exists.")
-        if rc in (124, 127):                   # halo's own words: no answer, or git did not run
+        if err in (NO_ANSWER, GIT_DID_NOT_RUN):   # halo's own words, not git's
             return "", "git could not read %s (%s)" % (shown, err)
-        if has_login(url):
-            # The URL holds a login: name the kind of failure, quote nothing.
+        if has_login(url) or shown != url:
+            # The URL holds a login, or something else halo hides (a query
+            # or fragment that may carry a token): name the kind of failure
+            # and quote none of git's text, which may repeat it in any form.
             said = classify_git_failure(err)
-            if said.startswith("ssh refused the key") and ":" in url.split("@", 1)[0].split("://")[-1]:
+            if said.startswith("ssh refused the key") and ":" in url_user(url):
                 said = "it asks for credentials"   # a password in the URL ssh cannot be given here
             if said == "it asks for credentials":
                 said = "it asks for credentials, and this check does not prompt for them"

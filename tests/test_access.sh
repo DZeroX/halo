@@ -850,11 +850,26 @@ try:
             assert "no answer within 60 seconds" in _setup.remote_head("https://u:tk9@h/r")[1]
             # No login (a fragment only): git's own words, redacted.
             _setup.ls_remote_head = lambda url: (128, "", "fatal: something odd\n")
-            assert "something odd" in _setup.remote_head("https://host/r.git#main")[1]
+            assert "something odd" in _setup.remote_head("https://host/r.git")[1]
+            assert "not shown" in _setup.remote_head("https://host/r.git#tok")[1], "a hidden fragment: kind only"
             # An scp login git rewrote in (insteadOf) is hidden in git's text too.
             _setup.ls_remote_head = lambda url: (128, "", "bob:TK9@host: Permission denied (publickey).\n")
             why = _setup.remote_head("ssh://host/r")[1]
             assert "TK9" not in why and "Permission denied" in why, why
+            for u, err, want in (("ssh://bob@h/r", "bob@h: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).\n",
+                                  "refused the key"),
+                                 ("https://u:tk9@h/r", "fatal: unable to access 'https://h/r/': Failed to connect to h "
+                                  "port 443 after 130000 ms: Connection timed out\n", "timed out"),
+                                 ("ssh://host:2222/llama@b4500", "Permission denied (publickey).\n", "refused the key"),
+                                 ("https://u:tk9@h/r", "SSL: no alternative certificate subject name matches\n", "TLS"),
+                                 ("ssh://host/r?tok=SEC9", "fatal: '/r?tok=SEC9' does not appear to be a git repository\n",
+                                  "not found there")):
+                _setup.ls_remote_head = lambda url, err=err: (128, "", err)
+                why = _setup.remote_head(u)[1]
+                assert want in why and "SEC9" not in why and "tk9" not in why, (u, why)
+            _setup.ls_remote_head = lambda url: (124, "", "fatal: unable to access 'https://u:pw9@h/r/': x")
+            assert "pw9" not in _setup.remote_head("https://u:pw9@h/r")[1]
+            assert "p@ss" not in _setup.redact_text("bob:p@ss@host: Permission denied (publickey).")
             # A local path: git's own reason, untouched.
             _setup.ls_remote_head = lambda url: (128, "", "fatal: '%s' does not appear to be a git repository\n" % url)
             why = _setup.remote_head("/home/me/src/llama@b4500")[1]
