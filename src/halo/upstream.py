@@ -118,7 +118,7 @@ def missing_server_flags(h: Halo, binary: str) -> list[str] | None:
         # the config write itself, not twice.
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             text = render(h)
-    except BaseException:
+    except Exception:          # HaloExit included; Ctrl-C is not swallowed
         return None
     need = server_flags_in_use(text, os.path.join(h.bin_dir, "llama-server"))
     if not need:
@@ -158,15 +158,36 @@ def supports_validate(binary: str) -> bool:
     return b"-validate" in r.stdout
 
 
+def unit_env_files(h: Halo) -> list[str] | None:
+    """The files the installed unit loads (EnvironmentFile=, its drop-ins
+    included, read as systemd does: spaces, an optional '-' and quotes), or
+    None when there is no unit."""
+    unit = os.path.join(h.unit_dir, h.service)
+    if not os.path.isfile(unit):
+        return None
+    import glob
+    out: list[str] = []
+    for path in [unit, *sorted(glob.glob(glob.escape(unit + ".d") + "/*.conf"))]:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            m = re.match(r"^\s*EnvironmentFile\s*=\s*(.*?)\s*$", line)
+            if not m:
+                continue
+            if not m.group(1):
+                out = []          # an empty assignment resets the list
+                continue
+            for item in m.group(1).split():
+                out.append(item.lstrip("-").strip("'\""))
+    return out
+
+
 def unit_loads_router_env(h: Halo) -> bool:
-    """Whether the installed unit file loads router.env (an uncommented
-    EnvironmentFile line), as the unit this halo writes does."""
-    try:
-        with open(os.path.join(h.unit_dir, h.service), encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-    except OSError:
-        return False
-    return re.search(r"(?m)^EnvironmentFile=-?%s$" % re.escape(h.router_env_file), text) is not None
+    """Whether the installed unit loads router.env, as the unit this halo writes does."""
+    return h.router_env_file in (unit_env_files(h) or [])
 
 
 def config_keys_missing(h: Halo) -> list[str]:
@@ -193,9 +214,23 @@ def compatibility_report(h: Halo) -> None:
     o = h.out
     server = os.path.join(h.bin_dir, "llama-server")
     swap = os.path.join(h.bin_dir, "llama-swap")
-    if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK)):
+    loads = unit_env_files(h)
+    missing_keys = config_keys_missing(h)
+    unit_off = loads is not None and h.router_env_file not in loads
+    if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK) or unit_off or missing_keys):
         return
     o.say("Compatibility")
+    # The unit and the key files first: they matter even without binaries.
+    if unit_off:
+        if h.apikeys_file in loads:
+            o.warn("the service unit is from an older halo and loads apikeys.env itself")
+        else:
+            o.warn("the service unit does not load %s (it loads: %s)"
+                   % (h.router_env_file, ", ".join(loads) or "no key file"))
+        o.note("halo restart (or halo start) writes the current one")
+    if missing_keys:
+        o.bad("the router config needs %s, which router.env does not have" % ", ".join(missing_keys))
+        o.note("The router will not start like this. Fix: halo restart")
     if os.access(server, os.X_OK):
         missing = missing_server_flags(h, server)
         if missing is None:
@@ -205,13 +240,6 @@ def compatibility_report(h: Halo) -> None:
             o.note("A model using them will not load. Roll back with: halo update --rollback")
         else:
             o.ok("llama-server accepts every flag the router config uses")
-    if os.path.isfile(os.path.join(h.unit_dir, h.service)) and not unit_loads_router_env(h):
-        o.warn("the service unit is from an older halo and loads apikeys.env itself")
-        o.note("halo restart (or halo start) writes the current one")
-    missing_keys = config_keys_missing(h)
-    if missing_keys:
-        o.bad("the router config needs %s, which router.env does not have" % ", ".join(missing_keys))
-        o.note("The router will not start like this. Fix: halo restart")
     if os.access(swap, os.X_OK) and os.path.isfile(h.swap_config) and supports_validate(swap):
         good, msg = swap_validates(swap, h.swap_config)
         if good:

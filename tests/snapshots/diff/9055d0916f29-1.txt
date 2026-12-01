@@ -11,10 +11,11 @@ when the memory plan says text mode fits, else the first. Embedding, rerank
 and speech slots load on demand and then stay in every mode; further heavy
 models swap with each other; image and video slots load on demand and unload
 the chat models first.
-'halo start' (when the router is stopped) and 'halo restart' both write the
-router config, its key files and the service unit from your settings first,
-and stop on a setting that is not valid; restart also restarts a running
-router, so run it after changing settings or upgrading.
+'halo start' (when the router is stopped, after 'halo setup' made the first
+config) and 'halo restart' both write the router config, its key files and
+the service unit from your settings first, and stop on a setting that is not
+valid; restart also restarts a running router, so run it after changing
+settings or upgrading.
 
 Examples
   halo start

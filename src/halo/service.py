@@ -95,17 +95,6 @@ def port_in_use(port: str) -> bool:
     return False
 
 
-def warn_unknown_flags(h: Halo) -> None:
-    """Say when the installed llama-server lacks a flag the config just
-    written uses (an older build): a model using it would not load."""
-    from . import upstream
-    server = os.path.join(h.bin_dir, "llama-server")
-    if os.access(server, os.X_OK):
-        missing = upstream.missing_server_flags(h, server)
-        if missing:
-            h.out.warn("llama-server does not accept: %s. Update it: halo update" % " ".join(missing))
-
-
 def cmd_start(h: Halo, args: list[str]) -> None:
     o = h.out
     if not os.path.isfile(h.swap_config):
@@ -121,7 +110,6 @@ def cmd_start(h: Halo, args: list[str]) -> None:
     # now, so they always fit each other whatever wrote them before.
     write_swap_config(h)
     setup_service(h, quiet=True)
-    warn_unknown_flags(h)
     with open(h.swap_config) as fh:
         if not any(line.startswith('  "') for line in fh):
             raise o.die("no models downloaded. Run: halo models pull all")
@@ -148,7 +136,6 @@ def cmd_restart(h: Halo, args: list[str]) -> None:
     o = h.out
     write_swap_config(h)
     setup_service(h, quiet=True)
-    warn_unknown_flags(h)
     clear_start_limit(h)
     if systemctl("restart", h.service, quiet=False) != 0:
         raise o.die("failed to restart. Check: halo logs")
