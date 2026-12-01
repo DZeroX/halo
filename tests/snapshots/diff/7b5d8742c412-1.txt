@@ -6,8 +6,9 @@ halo image <prompt> [--slot S] [--size WxH] [--steps N] [--cfg X] [--seed N]
 
 Makes pictures with your image slot's model and saves each as a PNG with a
 JSON file beside it recording the prompt, seed, model and settings. Files go
-to ~/Pictures/halo unless -o names a file or a directory. The prompt can also
-come on stdin. Steps, guidance and size default to the model's own settings
+to ~/Pictures/halo unless -o names a file or a directory. Nothing is ever
+replaced: an -o file name whose picture, .json or (with -n) NAME-N files
+exist is refused before the job runs. The prompt can also come on stdin. Steps, guidance and size default to the model's own settings
 from the catalog; --seed makes a result repeatable.
 
 The router runs one mode at a time (text, image or video), so the first

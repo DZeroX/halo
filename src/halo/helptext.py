@@ -716,9 +716,14 @@ scripts pass --yes, and get exit code 3 without it.
 {B}Notes{R}
   'hf download' never removes anything, so switching quants leaves both sets
   on disk. This is what removes the old one.
-  A slot with no resolved file list is skipped, not guessed at.
-  Draft models in use (halo models spec) and the parts of image and video
-  models (encoders, VAEs) are kept.
+  A slot with no resolved file list is skipped, not guessed at, and so is a
+  slot whose resolved files are not all downloaded yet (what is there may be
+  what the router serves until you pull).
+  Draft models in use (halo models spec), the parts of image and video
+  models (encoders, VAEs) and the weights saved profiles use (all but
+  autosave-* ones, unless HALO_PROFILE_ON_AC/_ON_BATTERY names them) are kept.
+  In a directory that is no longer a slot, only weights go; other files are
+  listed and left alone. Only folders this empties are removed.
   Deletion is confined to the models directory; LoRAs live elsewhere
   (~/.local/share/halo/loras) and are never touched.
 """,
@@ -854,8 +859,9 @@ and restart first.
 
 Makes pictures with your image slot's model and saves each as a PNG with a
 JSON file beside it recording the prompt, seed, model and settings. Files go
-to ~/Pictures/halo unless -o names a file or a directory. The prompt can also
-come on stdin. Steps, guidance and size default to the model's own settings
+to ~/Pictures/halo unless -o names a file or a directory. Nothing is ever
+replaced: an -o file name whose picture, .json or (with -n) NAME-N files
+exist is refused before the job runs. The prompt can also come on stdin. Steps, guidance and size default to the model's own settings
 from the catalog; --seed makes a result repeatable.
 
 The router runs one mode at a time (text, image or video), so the first
@@ -883,7 +889,8 @@ slot's model.
 Makes a clip with your video slot's model, with a soundtrack when the model
 makes one (describe the sound in the prompt). Clips with sound are AVI;
 --no-audio writes a silent WebM. Files go to ~/Videos/halo with a JSON file
-beside each, unless -o names a file or a directory. --image animates a
+beside each, unless -o names a file or a directory (never replacing a file,
+its .json included). --image animates a
 picture (the first frame); --end-image sets the last one. --lora works as
 for images, from the video slot's LoRA folder. Length and size
 default to the model's settings from the catalog; a few seconds of video
@@ -964,7 +971,7 @@ Anything changed is backed up beside it first (<file>.halo-backup-<date>).
 {B}Examples{R}
   halo export opencode              {D}# see it, and where it goes{R}
   halo export opencode --write      {D}# put it there{R}
-  halo export fish --write          {D}# OPENAI_* variables in every new fish shell{R}
+  halo export fish --write          {D}# HALO_BASE_URL, HALO_API_KEY in every new fish shell{R}
 """,
     'mcp': """\
 {B}halo mcp [--allow-mutations]{R}

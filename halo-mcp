@@ -206,6 +206,43 @@ def str_arg(a, key, maxlen=4000):
     return v
 
 
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")
+
+
+def _image_magic(head):
+    return (head.startswith(b"\x89PNG\r\n\x1a\n") or head.startswith(b"\xff\xd8\xff")
+            or (head[:4] == b"RIFF" and head[8:12] == b"WEBP") or head.startswith(b"BM")
+            or head[:6] in (b"GIF87a", b"GIF89a"))
+
+
+def image_arg(v, key):
+    """A picture a model's tool call may hand to the image model. Its result
+    comes back attached to the reply, so img2img could read out any file:
+    only picture files (by name and by content) under your home folder, and
+    none in a hidden file or folder (~/.ssh, ~/.config, ...)."""
+    if not isinstance(v, str) or not v or len(v) > 4000 or "\0" in v:
+        raise ToolError("%s must be a picture file path" % key)
+    home = os.path.realpath(os.path.expanduser("~"))
+    p = os.path.realpath(os.path.expanduser(v))
+    rel = os.path.relpath(p, home)
+    if rel == "." or rel == ".." or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+        raise ToolError("%s must be a picture in your home folder" % key)
+    if any(part.startswith(".") for part in rel.split(os.sep)):
+        raise ToolError("%s: pictures in hidden files or folders are not allowed" % key)
+    if not p.lower().endswith(IMAGE_EXT):
+        raise ToolError("%s must be a picture file (%s)" % (key, " ".join(IMAGE_EXT)))
+    try:
+        if not os.path.isfile(p):
+            raise ToolError("%s: no such picture file" % key)
+        with open(p, "rb") as fh:
+            head = fh.read(16)
+    except OSError:
+        raise ToolError("%s: cannot read the picture" % key) from None
+    if not _image_magic(head):
+        raise ToolError("%s is not a picture file" % key)
+    return p
+
+
 def gen_args(a, kind):
     prompt = str_arg(a, "prompt", 8000)
     if not prompt or not prompt.strip():
@@ -222,10 +259,12 @@ def gen_args(a, kind):
         v = int_arg(a, key, lo, hi)
         if v is not None:
             args += [flag, str(v)]
-    for key, flag in (("negative", "--negative"), ("image", "--image"), ("out", "-o")):
+    for key, flag in (("negative", "--negative"), ("out", "-o")):
         v = str_arg(a, key)
         if v:
             args += [flag, v]
+    if a.get("image"):
+        args += ["--image", image_arg(a["image"], "image")]
     out = str_arg(a, "out")
     if out:
         # A model's tool call must not replace files: only a new file or a directory.
@@ -240,10 +279,11 @@ def gen_args(a, kind):
         n = int_arg(a, "n", 1, 8)
         if n:
             args += ["-n", str(n)]
-        for r in a.get("ref") or []:
-            if not isinstance(r, str) or not r or len(r) > 4000:
-                raise ToolError("ref must be a list of file paths")
-            args += ["--ref", r]
+        refs = a.get("ref") or []
+        if not isinstance(refs, list):
+            raise ToolError("ref must be a list of file paths")
+        for r in refs:
+            args += ["--ref", image_arg(r, "ref")]
     else:
         secs = a.get("seconds")
         if secs is not None:
@@ -253,9 +293,8 @@ def gen_args(a, kind):
         fps = int_arg(a, "fps", 1, 60)
         if fps:
             args += ["--fps", str(fps)]
-        v = str_arg(a, "end_image")
-        if v:
-            args += ["--end-image", v]
+        if a.get("end_image"):
+            args += ["--end-image", image_arg(a["end_image"], "end_image")]
         if a.get("audio") is False:
             args.append("--no-audio")
     # The prompt goes on stdin, so no prompt can read as an option.
@@ -315,8 +354,9 @@ TOOLS = [
      "The router runs one mode at a time, so this unloads the chat models first; the next chat request reloads "
      "them, which takes a minute.",
      dict(GEN_COMMON, n={"type": "integer", "minimum": 1, "maximum": 8, "description": "how many (default 1)"},
-          image={"type": "string", "description": "a picture file to start from (img2img)"},
-          ref={"type": "array", "items": {"type": "string"}, "description": "reference picture files, for editing"}),
+          image={"type": "string", "description": "a picture file under your home folder to start from (img2img)"},
+          ref={"type": "array", "items": {"type": "string"},
+               "description": "reference picture files under your home folder, for editing"}),
      ["prompt"], GEN_OUT, lambda a: gen_args(a, "image"), False, (False, False, False)),
     ("generate_video", "Generate a video",
      "Make a short clip, with sound when the model makes one, and save it (AVI with sound, else WebM). Takes "
@@ -324,8 +364,8 @@ TOOLS = [
      dict(GEN_COMMON, seconds={"type": "number", "exclusiveMinimum": 0, "maximum": 60,
                                "description": "length (default: the model's)"},
           fps={"type": "integer", "minimum": 1, "maximum": 60, "description": "frames per second"},
-          image={"type": "string", "description": "a picture file to animate (the first frame)"},
-          end_image={"type": "string", "description": "a picture file for the last frame"},
+          image={"type": "string", "description": "a picture file under your home folder to animate (the first frame)"},
+          end_image={"type": "string", "description": "a picture file under your home folder for the last frame"},
           audio={"type": "boolean", "description": "false for a silent WebM (default true)"}),
      ["prompt"], GEN_OUT, lambda a: gen_args(a, "video"), False, (False, False, False)),
     ("telemetry", "Telemetry", "GPU busy, power, temperature, GTT in use, battery and memory right now.",

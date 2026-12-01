@@ -15,9 +15,14 @@ Examples
 Notes
   'hf download' never removes anything, so switching quants leaves both sets
   on disk. This is what removes the old one.
-  A slot with no resolved file list is skipped, not guessed at.
-  Draft models in use (halo models spec) and the parts of image and video
-  models (encoders, VAEs) are kept.
+  A slot with no resolved file list is skipped, not guessed at, and so is a
+  slot whose resolved files are not all downloaded yet (what is there may be
+  what the router serves until you pull).
+  Draft models in use (halo models spec), the parts of image and video
+  models (encoders, VAEs) and the weights saved profiles use (all but
+  autosave-* ones, unless HALO_PROFILE_ON_AC/_ON_BATTERY names them) are kept.
+  In a directory that is no longer a slot, only weights go; other files are
+  listed and left alone. Only folders this empties are removed.
   Deletion is confined to the models directory; LoRAs live elsewhere
   (~/.local/share/halo/loras) and are never touched.
 --- stderr

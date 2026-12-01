@@ -144,7 +144,9 @@ def config_source(h: Halo, key: str) -> str:
         return "env"
     try:
         with open(h.config_file) as fh:
-            if any(re.match(r"^[ \t\n\r\f\v]*%s=" % re.escape(key), line) for line in fh):
+            from .files import assignment_re
+            pat = assignment_re(key)
+            if any(pat.match(line) for line in fh):
                 return "file"
     except OSError:
         pass

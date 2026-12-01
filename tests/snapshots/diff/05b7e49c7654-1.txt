@@ -2,6 +2,7 @@ $ halo --yes export mcp --write
 rc=0
   [ ok ] registered halo as an MCP server for Claude Code
 --- files
+cfg/fish/conf.d/halo.fish 4706f974a3ecb6ca
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
@@ -9,7 +10,6 @@ cfg/halo/slots.conf 95e39509905bcef2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
 data/halo/models/embed/e.gguf e3b0c44298fc1c14
 home/.aider.conf.yml a5eb6f45afb130d1
-home/.config/fish/conf.d/halo.fish 9afdb5235b1628a4
 home/.config/opencode/opencode.json d41b8371fd182a88
 home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
 home/.pi/agent/mcp.json 650e12964f3492b5

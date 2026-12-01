@@ -431,16 +431,16 @@ try:
     # Where it goes, and Apply.
     integ.target.setCurrentIndex([t for _l, t in integ.TARGETS].index("fish"))
     wait_for(lambda: integ.doc.get("target") == "fish", 8000)
-    t("destination shown", "~/.config/fish/conf.d/halo.fish" in integ.dest.text(), integ.dest.text())
+    # Under $XDG_CONFIG_HOME (the sandbox's cfg), where install.sh puts fish files.
+    fish = os.path.join(sb, "cfg", "fish", "conf.d", "halo.fish")
+    t("destination shown", fish in integ.dest.text(), integ.dest.text())
     t("steps shown", "fish loads" in integ.steps.text(), integ.steps.text()[:80])
-    t("apply says what it will do", integ.apply_btn.text() == "Create ~/.config/fish/conf.d/halo.fish",
-      integ.apply_btn.text())
+    t("apply says what it will do", integ.apply_btn.text() == "Create " + fish, integ.apply_btn.text())
     infos = []
     W.info = lambda parent, title, text: infos.append(text)
     integ.apply()
     idle(ctx)
-    fish = os.path.join(sb, "home", ".config", "fish", "conf.d", "halo.fish")
-    t("apply writes the file", os.path.isfile(fish) and "OPENAI_BASE_URL" in open(fish).read())
+    t("apply writes the file", os.path.isfile(fish) and "HALO_BASE_URL" in open(fish).read())
     t("and the page now says it exists", wait_for(lambda: integ.doc.get("exists") is True, 8000))
     pi_dir = os.path.join(sb, "home", ".pi", "agent")
     os.makedirs(pi_dir)

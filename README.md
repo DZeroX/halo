@@ -613,7 +613,7 @@ it there after asking:
 ```bash
 halo export opencode              # the config, where it goes, and the steps
 halo export opencode --write      # merge it into ~/.config/opencode/opencode.json
-halo export fish --write          # OPENAI_* variables for every new fish shell
+halo export fish --write          # HALO_BASE_URL and HALO_API_KEY for every new fish shell
 ```
 
 | Client | Goes in | `--write` |
@@ -624,8 +624,8 @@ halo export fish --write          # OPENAI_* variables for every new fish shell
 | `continue` | `~/.continue/config.yaml` | creates it; an existing one is never rewritten |
 | `openwebui` | `~/open-webui.env` (for `docker run --env-file`) | writes it; or add the connection in Open WebUI's admin settings instead |
 | `litellm` | `~/.config/litellm/halo.yaml` | creates it; an existing one is never rewritten |
-| `env` | `~/.config/halo/client.env` | writes it; source it from `~/.bashrc` or `~/.zshrc` |
-| `fish` | `~/.config/fish/conf.d/halo.fish` | writes it; fish loads it in every new shell |
+| `env` | `~/.config/halo/client.env` | writes it (`HALO_BASE_URL`, `HALO_API_KEY`, `HALO_MODEL`; it never sets `OPENAI_*` for every program); source it from `~/.bashrc` or `~/.zshrc` |
+| `fish` | `$XDG_CONFIG_HOME/fish/conf.d/halo.fish` (`~/.config/fish/...`) | writes the same `HALO_*` variables; fish loads it in every new shell |
 | `mcp` | Claude Code's user settings | runs `claude mcp add --scope user halo -- halo mcp` |
 | `codex` | `~/.codex/config.toml` | creates it (Responses API); an existing one is never rewritten |
 | `qwen-code` | `~/.qwen/settings.json` | merges halo's slots into its OpenAI-compatible models; your default model is kept |
@@ -661,7 +661,10 @@ tool runs the `halo` CLI, so the same checks and locks apply. It speaks MCP
 still writing), a cancelled request stops its halo process, results come as
 structured content too, and halo's state, catalog, memory plan and router log
 are readable as resources (`halo://state`, `halo://catalog`, `halo://plan`,
-`halo://logs`).
+`halo://logs`). The generation tools take starting and reference pictures
+only from picture files (checked by name and content) under your home folder,
+not in hidden files or folders, since the result comes back to the client; and
+their `out` never replaces a file.
 
 Images: with `HALO_VISION=1` (`halo config --set HALO_VISION=1`, then
 `halo restart`) a chat model whose vision projector (`mmproj`) is downloaded
@@ -790,7 +793,9 @@ and the image model to load, and the next chat request switches back.
 mode needs.
 
 `halo image` and `halo video` save each result with a JSON file beside it
-recording the prompt, seed, model and settings. Size, steps and length
+recording the prompt, seed, model and settings. They never replace a file:
+`-o` naming a file refuses before the job starts if it, its `.json`, or (with
+`-n`) a numbered `NAME-N` file exists. Size, steps and length
 default to the model's own settings from the catalog. `--seed` repeats a
 result, `--image` starts from a picture (for video, the first frame) and
 `--ref` gives an editing model reference pictures. See `halo help image` and
@@ -854,14 +859,21 @@ halo config --set HALO_PROFILE_ON_BATTERY=battery --set HALO_PROFILE_ON_AC=docke
 ```
 
 A profile holds `config.env`, slot choices (with speculative decoding), your
-catalog additions and resolved quants. With the recorder running (`halo
+catalog additions and resolved quants. It never holds API keys or
+`HALO_LISTEN`: who can reach the router changes only with `halo expose`, so
+loading a profile keeps the current exposure (an older profile that sets
+`HALO_LISTEN` has it ignored, with a note). Loading merges the profile's
+resolved quants into `resolved.json`, so models it doesn't mention keep theirs. With the recorder running (`halo
 monitor enable`), the last line makes halo switch profiles when you unplug and
 plug back in, restarting a running router so the profile applies.
 
 Profiles can be shared (`halo profile export <name> <file.tar.gz>`, `halo
 profile import <file>`). An imported profile may only set halo's own settings
-and slot choices — anything else is refused — and every load checks that
-again, because the guard loads profiles with nobody watching.
+and slot choices — anything else is refused, including server flags in its
+catalog additions that `halo models flags` would not accept — and every load
+checks that again, because the guard loads profiles with nobody watching. An
+import that fails these checks leaves an existing profile of that name as it
+was.
 
 ## Watching the machine
 
@@ -982,9 +994,15 @@ halo models rm coder           # delete one slot's weights (asks; --dry-run prev
 ```
 
 `clean` compares what is on disk against the resolved file list and removes
-the difference, along with directories that no longer match a slot. It skips
-any slot with no resolved list rather than guessing, and keeps draft models in
-use and the encoder and VAE parts of image and video models. LoRAs live
+the difference, along with the weights in directories that no longer match a
+slot (other files there are listed and left alone). It skips any slot with no
+resolved list rather than guessing, and any slot whose resolved files are not
+all downloaded yet (after a refresh or a profile load, what is there may be
+what the router serves). It keeps draft models in use, the encoder and VAE
+parts of image and video models, and the weights your saved profiles use
+(including the ones `HALO_PROFILE_ON_AC`/`_ON_BATTERY` name; `autosave-*`
+profiles only when named there), and says which it kept for a profile. It
+removes only the folders it empties, and `--dry-run` lists those too. LoRAs live
 outside the models directory and are never touched. The app's Disk page previews and asks the same way.
 
 The Hugging Face cache under `~/.cache/huggingface` is shown by `disk` but

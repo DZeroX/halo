@@ -14,8 +14,10 @@ import json
 import os
 import random
 import re
+import threading
 import time
 from collections.abc import Callable
+from contextlib import contextmanager
 from typing import Any
 
 from . import jsonfmt, router
@@ -211,16 +213,73 @@ def busy_path(key: str) -> str:
     return os.path.join(base, "halo", "busy", re.sub(r"[^A-Za-z0-9._-]", "_", key))
 
 
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # someone else's process
+    return True
+
+
+def clear_dead_markers(directory: str, stale: float = 30) -> None:
+    """Remove markers left by jobs whose process is gone (killed, crashed):
+    a stale marker no longer counts, but should not pile up either."""
+    try:
+        entries = list(os.scandir(directory))
+    except OSError:
+        return
+    now = time.time()
+    for e in entries:
+        try:
+            if now - e.stat(follow_symlinks=False).st_mtime < stale:
+                continue
+            with open(e.path) as fh:
+                pid = int(fh.read().split()[0])
+        except (OSError, ValueError, IndexError):
+            continue
+        if pid > 0 and not _pid_alive(pid):
+            try:
+                os.unlink(e.path)
+            except OSError:
+                pass
+
+
 def mark_busy(key: str, token: str) -> None:
     """One marker per job (key.token), so two jobs on one model do not clear
     each other's; the guard counts any fresh key.* marker."""
     p = busy_path(key) + "." + token
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
+        fresh = not os.path.exists(p)
         with open(p, "w") as fh:
             fh.write("%d\n" % os.getpid())
+        if fresh:
+            clear_dead_markers(os.path.dirname(p))
     except OSError:
         pass
+
+
+@contextmanager
+def keep_busy(key: str, token: str, every: float = 10):
+    """Keep a job's marker fresh from a thread while the caller blocks (the
+    first request of a job waits for the model to load, which may take
+    minutes; the guard treats a marker older than 30 s as stale)."""
+    stop = threading.Event()
+
+    def beat() -> None:
+        while not stop.wait(every):
+            mark_busy(key, token)
+
+    mark_busy(key, token)
+    t = threading.Thread(target=beat, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        t.join(timeout=every + 1)
 
 
 def clear_busy(key: str, token: str) -> None:
@@ -295,9 +354,9 @@ def run(h: Halo, slot: str, body: dict[str, Any], on_progress: Callable[[dict[st
     call) cancels the job on the server too."""
     key = S.swap_key(h, slot)
     token = "%d-%d" % (os.getpid(), random.randint(0, 2**31))
-    mark_busy(key, token)
     try:
-        jid = submit(h, slot, body)
+        with keep_busy(key, token):
+            jid = submit(h, slot, body)
     except BaseException:
         clear_busy(key, token)
         raise
@@ -346,10 +405,64 @@ def media_ext(body: dict[str, Any]) -> str:
     return EXT.get(fmt, fmt)
 
 
-def check_out(out: str, body: dict[str, Any], no_overwrite: bool = False) -> None:
+def _split_out(h: Halo, kind: str, out: str, ext: str) -> tuple[str, str]:
+    """(directory, fixed file name or "") for an -o value."""
+    if not out:
+        return output_dir(h, kind), ""
+    out = os.path.expanduser(out)
+    if os.path.isdir(out) or out.endswith("/"):
+        return out, ""
+    fixed = os.path.basename(out)
+    if not os.path.splitext(fixed)[1]:
+        fixed += "." + ext
+    return os.path.dirname(out) or ".", fixed
+
+
+def _sidecar(path: str) -> str:
+    return os.path.splitext(path)[0] + ".json"
+
+
+def planned_paths(h: Halo, kind: str, body: dict[str, Any], out: str, count: int, ext: str,
+                  stamp: str = "") -> list[str]:
+    """The media files a job of `count` outputs saves to (each with its .json
+    sidecar beside it). A fixed -o name gives NAME, or NAME-1, NAME-2, ...;
+    otherwise names are made from the time and the prompt, moved on to a free
+    name when a file (or its sidecar) is already there."""
+    target_dir, fixed = _split_out(h, kind, out, ext)
+    if fixed:
+        if count == 1:
+            return [os.path.join(target_dir, fixed)]
+        stem, e = os.path.splitext(fixed)
+        return [os.path.join(target_dir, "%s-%d%s" % (stem, i + 1, e)) for i in range(count)]
+    stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
+    words = re.sub(r"[^a-z0-9]+", "-", body["prompt"].lower()).strip("-")[:40].rstrip("-") or kind
+    paths = []
+    for i in range(count):
+        base_name = "%s-%s%s.%s" % (stamp, words, "-%d" % (i + 1) if count > 1 else "", ext)
+        paths.append(_free_name(target_dir, base_name, taken=paths))
+    return paths
+
+
+def _free_name(target_dir: str, base_name: str, taken: list[str] | None = None) -> str:
+    """target_dir/base_name, or base_N, so that neither it nor its sidecar
+    exists (nor is already planned)."""
+    stem, ext = os.path.splitext(base_name)
+    name, n = base_name, 2
+    while True:
+        p = os.path.join(target_dir, name)
+        if not (os.path.lexists(p) or os.path.lexists(_sidecar(p)) or p in (taken or [])
+                or _sidecar(p) in [_sidecar(t) for t in taken or []]):
+            return p
+        name = "%s_%d%s" % (stem, n, ext)
+        n += 1
+
+
+def check_out(out: str, body: dict[str, Any], no_overwrite: bool = True, h: Halo | None = None,
+              kind: str = "") -> None:
     """Refuse an -o that would go wrong, before the job runs: a file name
-    with another extension (x.json would be overwritten by the sidecar), or,
-    with no_overwrite, a file that exists."""
+    with another extension (x.json would be overwritten by the sidecar), or
+    a file name whose media or sidecar files exist (NAME.json, and NAME-N.ext
+    with -n). Generation never replaces a file."""
     if not out:
         return
     out = os.path.expanduser(out)
@@ -359,13 +472,47 @@ def check_out(out: str, body: dict[str, Any], no_overwrite: bool = False) -> Non
     want = media_ext(body)
     if ext and ext != want and not (want == "jpg" and ext == "jpeg"):
         raise GenError("-o %s: this makes a .%s file; name it .%s or give a directory" % (out, want, want))
-    if no_overwrite and (os.path.lexists(out) or os.path.lexists(out + "." + want)):
-        raise GenError("%s exists; give a new file name or a directory" % out)
+    if not no_overwrite:
+        return
+    count = 1 if body.get("video_frames") else int(body.get("batch_count") or 1)
+    if h is not None:
+        paths = planned_paths(h, kind or ("video" if body.get("video_frames") else "image"), body, out, count, want)
+    else:
+        d, fixed = os.path.dirname(out) or ".", os.path.basename(out)
+        if not os.path.splitext(fixed)[1]:
+            fixed += "." + want
+        stem, e = os.path.splitext(fixed)
+        names = [fixed] if count == 1 else ["%s-%d%s" % (stem, i + 1, e) for i in range(count)]
+        paths = [os.path.join(d, n) for n in names]
+    for p in paths:
+        for q in (p, _sidecar(p)):
+            if os.path.lexists(q):
+                raise GenError("%s exists; generation never replaces a file. Give a new file name or a directory" % q)
+
+
+def _create(path: str, data: bytes) -> None:
+    """Write a new file; fails with FileExistsError rather than replace one,
+    even if it appeared a moment ago."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fd = -1
+            fh.write(data)
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
 
 
 def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str = "") -> list[str]:
     """Write the job's media next to a JSON sidecar. out may be a file (one
-    output) or a directory; empty means ~/Pictures/halo or ~/Videos/halo."""
+    output) or a directory; empty means ~/Pictures/halo or ~/Videos/halo.
+    Nothing is ever replaced: every file is created new, and a name taken
+    meanwhile moves on to NAME_2 and so on."""
     kind = S.slot_kind(h, slot)
     res = job.get("result") or {}
     fmt = res.get("output_format") or body.get("output_format") or ("avi" if kind == "video" else "png")
@@ -373,17 +520,8 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
     blobs = [b for b in blobs if isinstance(b, str) and b]
     if not blobs:
         raise GenError("the job finished without any output")
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    words = re.sub(r"[^a-z0-9]+", "-", body["prompt"].lower()).strip("-")[:40].rstrip("-") or kind
-    target_dir, fixed = output_dir(h, kind), ""
-    if out:
-        out = os.path.expanduser(out)
-        if os.path.isdir(out) or out.endswith("/"):
-            target_dir = out
-        else:
-            target_dir, fixed = os.path.dirname(out) or ".", os.path.basename(out)
-            if not os.path.splitext(fixed)[1]:
-                fixed += "." + EXT.get(fmt, fmt)
+    ext = EXT.get(fmt, fmt)
+    target_dir, _fixed = _split_out(h, kind, out, ext)
     os.makedirs(target_dir, exist_ok=True)
     meta = {"slot": slot, "model": S.selected_for_slot(h, slot), "kind": kind, "prompt": body["prompt"],
             "negative": body.get("negative_prompt"), "seed": body["seed"], "width": body["width"],
@@ -393,27 +531,28 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             "seconds": round((job.get("progress") or {}).get("elapsed_ms", 0) / 1000, 1),
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     paths = []
-    for i, b in enumerate(blobs):
-        if fixed and len(blobs) == 1:
-            name = fixed
-        elif fixed:
-            stem, ext = os.path.splitext(fixed)
-            name = "%s-%d%s" % (stem, i + 1, ext)
-        else:
-            name = "%s-%s%s.%s" % (stamp, words, "-%d" % (i + 1) if len(blobs) > 1 else "", EXT.get(fmt, fmt))
-            # Never overwrite an earlier result with the same prompt and second.
-            n = 2
-            base_name = name
-            while os.path.lexists(os.path.join(target_dir, name)):
-                stem, ext = os.path.splitext(base_name)
-                name = "%s_%d%s" % (stem, n, ext)
-                n += 1
-        p = os.path.join(target_dir, name)
-        with open(p, "wb") as fh:
-            fh.write(base64.b64decode(b))
-        with open(os.path.splitext(p)[0] + ".json", "w") as fh:
-            fh.write(jsonfmt.pretty(dict(meta, seed=body["seed"] + i if kind == "image" else body["seed"],
-                                         file=os.path.basename(p))) + "\n")
+    for i, (b, want) in enumerate(zip(blobs, planned_paths(h, kind, body, out, len(blobs), ext), strict=True)):
+        data = base64.b64decode(b)
+        p = want
+        while True:
+            try:
+                _create(p, data)
+            except FileExistsError:
+                # Taken since the check: the next free name, never a replacement.
+                p = _free_name(os.path.dirname(want), os.path.basename(want))
+                continue
+            side = jsonfmt.pretty(dict(meta, seed=body["seed"] + i if kind == "image" else body["seed"],
+                                       file=os.path.basename(p))) + "\n"
+            try:
+                _create(_sidecar(p), side.encode())
+            except FileExistsError:
+                os.unlink(p)
+                p = _free_name(os.path.dirname(want), os.path.basename(want))
+                continue
+            except BaseException:
+                os.unlink(p)
+                raise
+            break
         paths.append(p)
     return paths
 
@@ -430,7 +569,7 @@ def generate(h: Halo, kind: str, opts: dict[str, Any], slot: str = "", out: str 
     if miss:
         raise GenError("%s needs %s, which is not built yet. Build it with: %s" % (slot, miss, S.server_build_hint(miss)))
     body = build_body(h, slot, opts)
-    check_out(out, body)
+    check_out(out, body, True, h, S.slot_kind(h, slot))
     job = run(h, slot, body, on_progress, should_cancel)
     files = save(h, slot, body, job, out)
     return {"slot": slot, "model": S.selected_for_slot(h, slot), "files": files, "seed": body["seed"],

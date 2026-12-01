@@ -1,6 +1,7 @@
 """Profiles: named snapshots of the setup (settings, slot choices, your
 catalog additions and resolved quants) that can be switched, diffed,
-exported and imported. Profiles never hold API keys."""
+exported and imported. Profiles never hold API keys, nor HALO_LISTEN: the
+network exposure changes only with `halo expose`."""
 
 from __future__ import annotations
 
@@ -13,12 +14,39 @@ import sys
 import tempfile
 import time
 
-from . import jsonfmt
+from . import files, jsonfmt
+from . import slots as S
 from .context import Halo
 from .modelcmds import confirm
 from .settings import config_keys, regen_fresh, valid_profile_name
 
 PROFILE_FILES = ("config.env", "slots.conf", "models.user.json", "resolved.json")
+# Settings a profile never saves or loads, like the API keys (which live in
+# apikeys.env): who can reach the router changes only with `halo expose`.
+NOT_IN_PROFILES = ("HALO_LISTEN",)
+
+
+def _read_text(path: str) -> str | None:
+    try:
+        with open(path) as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def drop_unprofiled(text: str) -> tuple[str, list[str]]:
+    """config.env text without the settings profiles leave alone, and the
+    lines that were taken out."""
+    pats = [files.assignment_re(k) for k in NOT_IN_PROFILES]
+    kept, dropped = [], []
+    for ln in text.splitlines(keepends=True):
+        (dropped if any(p.match(ln) for p in pats) else kept).append(ln)
+    return "".join(kept), dropped
+
+
+def _listen_note(h: Halo, name: str) -> None:
+    h.out.note("profile '%s' sets HALO_LISTEN; ignored: profiles never change who can reach the router "
+               "(use 'halo expose')" % name)
 
 
 def profile_dir(h: Halo) -> str:
@@ -84,6 +112,11 @@ def user_catalog_ok(path: str) -> bool:
                 return False
             if not _safe(orv(m.get("args"), "")):
                 return False
+            # Server arguments reach llama-server's command line: only the
+            # flags halo accepts for `models flags extra=` may appear.
+            margs = orv(m.get("args"), "")
+            if margs and not S.valid_extra_flags(margs):
+                return False
             for k, v in _entries(orv(m.get("parts"), {})):
                 if not key_ok(k):
                     return False
@@ -99,6 +132,9 @@ def user_catalog_ok(path: str) -> bool:
             if not _id(k):
                 return False
             if not all(_safe(x if isinstance(x, str) else jsonfmt.compact(x)) for _k, x in _entries(v)):
+                return False
+            extra = orv(v.get("extra"), "")
+            if extra and not (isinstance(extra, str) and S.valid_extra_flags(extra)):
                 return False
         return True
     except (OSError, ValueError, AttributeError, TypeError):
@@ -157,29 +193,70 @@ def profile_save(h: Halo, name: str, note: str) -> None:
         except OSError:
             pass
         src = os.path.join(h.config_dir, f)
-        if os.path.isfile(src):
-            shutil.copy(src, os.path.join(d, f))
+        if not os.path.isfile(src):
+            continue
+        if f == "config.env":
+            text = _read_text(src)
+            if text is not None:
+                with open(os.path.join(d, f), "w") as fh:
+                    fh.write(drop_unprofiled(text)[0])
+                continue
+        shutil.copy(src, os.path.join(d, f))
     with open(os.path.join(d, "meta.json"), "w") as fh:
         fh.write(jsonfmt.pretty({"created": int(time.time()), "note": note, "halo": h.version}) + "\n")
 
 
+def _json_obj(path: str) -> dict | None:
+    """A JSON object file's contents; None when missing or not an object."""
+    try:
+        with open(path) as fh:
+            d = jsonfmt.load(fh)
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def resolved_changes(h: Halo, name: str) -> list[str]:
+    """The models whose resolved entry the profile would change: loading
+    merges the profile's entries into the current resolved.json."""
+    prof = _json_obj(os.path.join(profile_dir(h), name, "resolved.json")) or {}
+    cur = _json_obj(h.resolved_file) or {}
+    return sorted(k for k, v in prof.items() if cur.get(k) != v)
+
+
 def diff_text(h: Halo, name: str) -> str:
     out = ""
-    for f in PROFILE_FILES:
-        if f == "resolved.json":
-            continue
-        cur = os.path.join(h.config_dir, f)
-        prof = os.path.join(profile_dir(h), name, f)
-        try:
-            r = subprocess.run(["diff", "-uN", "--label", "current/" + f, "--label", "%s/%s" % (name, f), cur, prof],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            d = r.stdout.decode("utf-8", "replace").rstrip("\n")
-        except OSError:
-            d = ""
-        if not os.path.exists(cur) and not os.path.exists(prof):
-            d = ""
-        if d:
-            out += d + "\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        for f in PROFILE_FILES:
+            if f == "resolved.json":
+                continue
+            cur = os.path.join(h.config_dir, f)
+            prof = os.path.join(profile_dir(h), name, f)
+            exists = os.path.exists(cur) or os.path.exists(prof)
+            if f == "config.env":
+                # HALO_LISTEN is neither saved nor loaded, so it is no difference.
+                sides = []
+                for side, p in (("cur", cur), ("prof", prof)):
+                    text = _read_text(p)
+                    q = os.path.join(tmp, side)
+                    if text is not None:
+                        with open(q, "w") as fh:
+                            fh.write(drop_unprofiled(text)[0])
+                    sides.append(q)
+                cur, prof = sides
+            try:
+                r = subprocess.run(["diff", "-uN", "--label", "current/" + f, "--label", "%s/%s" % (name, f), cur,
+                                    prof], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                d = r.stdout.decode("utf-8", "replace").rstrip("\n")
+            except OSError:
+                d = ""
+            if not exists:
+                d = ""
+            if d:
+                out += d + "\n"
+    changed = resolved_changes(h, name)
+    if changed:
+        out += "resolved.json: the profile has other files for %s\n" % ", ".join(changed)
     return out
 
 
@@ -196,10 +273,23 @@ def profile_diff(h: Halo, name: str) -> None:
 
 def profile_load(h: Halo, name: str) -> None:
     o = h.out
+    pd = os.path.join(profile_dir(h), name)
     for f in ("config.env", "slots.conf"):
-        p = os.path.join(profile_dir(h), name, f)
+        p = os.path.join(pd, f)
         if os.path.isfile(p) and not profile_file_ok(h, p, f):
             raise o.die("profile '%s': %s sets something other than halo settings; not loading it" % (name, f))
+    # Checked on every load, not only on import: the guard loads profiles
+    # unattended, and a profile's files may have been edited since.
+    p = os.path.join(pd, "models.user.json")
+    if os.path.isfile(p) and not user_catalog_ok(p):
+        raise o.die("profile '%s': models.user.json has ids, slots or values halo does not accept; not loading it"
+                    % name)
+    p = os.path.join(pd, "resolved.json")
+    if os.path.isfile(p) and _json_obj(p) is None:
+        raise o.die("profile '%s': resolved.json is not a JSON object; not loading it" % name)
+    prof_cfg = _read_text(os.path.join(pd, "config.env"))
+    if prof_cfg is not None and drop_unprofiled(prof_cfg)[1]:
+        _listen_note(h, name)
     d = diff_text(h, name)
     if not d:
         o.ok("profile '%s' already matches" % name)
@@ -213,10 +303,37 @@ def profile_load(h: Halo, name: str) -> None:
         return
     auto = "autosave-" + time.strftime("%Y%m%d-%H%M%S")
     profile_save(h, auto, "before loading %s" % name)
+    cur_cfg = _read_text(h.config_file)
+    keep_lines = drop_unprofiled(cur_cfg)[1] if cur_cfg is not None else []
     for f in PROFILE_FILES:
-        src = os.path.join(profile_dir(h), name, f)
+        src = os.path.join(pd, f)
         dst = os.path.join(h.config_dir, f)
-        if os.path.isfile(src):
+        if f == "config.env":
+            # The profile's settings, with this machine's HALO_LISTEN kept.
+            text = drop_unprofiled(prof_cfg)[0] if prof_cfg is not None else ""
+            if keep_lines:
+                if text and not text.endswith("\n"):
+                    text += "\n"
+                text += "".join(keep_lines)
+                if not text.endswith("\n"):
+                    text += "\n"
+            if prof_cfg is not None or keep_lines:
+                files.atomic_write(dst, text, prefix=".config.", mode=0o644)
+            else:
+                try:
+                    os.unlink(dst)
+                except OSError:
+                    pass
+        elif f == "resolved.json":
+            # Merged: the profile's quants for its models; what is resolved
+            # for every other model stays.
+            prof = _json_obj(src)
+            if prof is None:
+                continue
+            merged = _json_obj(dst) or {}
+            merged.update(prof)
+            files.atomic_write(dst, jsonfmt.pretty(merged) + "\n", prefix=".resolved.", mode=0o644)
+        elif os.path.isfile(src):
             tmp = os.path.join(h.config_dir, ".%s.new" % f)
             shutil.copy(src, tmp)
             os.replace(tmp, dst)
@@ -260,19 +377,16 @@ def profile_import(h: Halo, path: str, as_name: str) -> None:
                        stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
     if any(re.match(r"^[lhcbp]", line) for line in v.splitlines()):
         raise o.die("%s contains links or special files" % path)
+    as_name = as_name or top
+    if not valid_profile_name(as_name):
+        raise o.usage("not a valid profile name: %s" % as_name)
+    dest = os.path.join(profile_dir(h), as_name)
     with tempfile.TemporaryDirectory() as tmp:
         if subprocess.run(["tar", "-xzf", path, "-C", tmp, "--no-same-owner", "--no-same-permissions"],
                           stdin=subprocess.DEVNULL).returncode != 0:
             raise o.die("could not unpack %s" % path)
-        as_name = as_name or top
-        if not valid_profile_name(as_name):
-            raise o.usage("not a valid profile name: %s" % as_name)
-        dest = os.path.join(profile_dir(h), as_name)
-        if os.path.isdir(dest):
-            if not confirm(h, "Replace existing profile '%s'?" % as_name):
-                o.note("kept")
-                return
-            shutil.rmtree(dest, ignore_errors=True)
+        # Everything is checked before anything is replaced: a bad archive
+        # leaves an existing profile of that name as it was.
         for f in ("config.env", "slots.conf", "models.user.json", "resolved.json", "meta.json"):
             p = os.path.join(tmp, top, f)
             if not os.path.isfile(p):
@@ -290,15 +404,49 @@ def profile_import(h: Halo, path: str, as_name: str) -> None:
                     raise o.die("%s in %s is not valid JSON" % (f, path)) from None
                 if f == "models.user.json" and not user_catalog_ok(p):
                     raise o.die("models.user.json in %s has ids, slots or values halo does not accept" % path)
-        os.makedirs(dest, exist_ok=True)
-        for f in ("config.env", "slots.conf", "models.user.json", "resolved.json", "meta.json"):
-            p = os.path.join(tmp, top, f)
-            if os.path.isfile(p):
-                shutil.copyfile(p, os.path.join(dest, f))
-                os.chmod(os.path.join(dest, f), 0o644)
-    if not os.path.isfile(os.path.join(dest, "meta.json")):
-        with open(os.path.join(dest, "meta.json"), "w") as fh:
-            fh.write(jsonfmt.pretty({"created": int(time.time()), "note": "imported from %s" % os.path.basename(path)}) + "\n")
+                if f in ("resolved.json", "meta.json") and not isinstance(doc, dict):
+                    raise o.die("%s in %s is not a JSON object" % (f, path))
+        if os.path.isdir(dest) and not confirm(h, "Replace existing profile '%s'?" % as_name):
+            o.note("kept")
+            return
+        # Unpacked beside the profile under a hidden name (never listed as a
+        # profile), then swapped in.
+        os.makedirs(profile_dir(h), exist_ok=True)
+        new = os.path.join(profile_dir(h), ".%s.new" % as_name)
+        old = os.path.join(profile_dir(h), ".%s.old" % as_name)
+        for stale in (new, old):
+            shutil.rmtree(stale, ignore_errors=True)
+        os.makedirs(new)
+        try:
+            dropped = False
+            for f in ("config.env", "slots.conf", "models.user.json", "resolved.json", "meta.json"):
+                p = os.path.join(tmp, top, f)
+                if not os.path.isfile(p):
+                    continue
+                q = os.path.join(new, f)
+                if f == "config.env":
+                    text, gone = drop_unprofiled(_read_text(p) or "")
+                    dropped = dropped or bool(gone)
+                    with open(q, "w") as fh:
+                        fh.write(text)
+                else:
+                    shutil.copyfile(p, q)
+                os.chmod(q, 0o644)
+            if not os.path.isfile(os.path.join(new, "meta.json")):
+                with open(os.path.join(new, "meta.json"), "w") as fh:
+                    fh.write(jsonfmt.pretty({"created": int(time.time()),
+                                             "note": "imported from %s" % os.path.basename(path)}) + "\n")
+            if os.path.isdir(dest):
+                os.rename(dest, old)
+            os.rename(new, dest)
+        except BaseException:
+            shutil.rmtree(new, ignore_errors=True)
+            if os.path.isdir(old) and not os.path.exists(dest):
+                os.rename(old, dest)
+            raise
+        shutil.rmtree(old, ignore_errors=True)
+    if dropped:
+        _listen_note(h, as_name)
     o.ok("imported profile '%s'. Review it with: halo profile show %s" % (as_name, as_name))
 
 
