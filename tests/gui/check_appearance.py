@@ -172,4 +172,29 @@ chat_tab = win.pages["chat"].chat
 css = chat_tab.view.document().defaultStyleSheet()
 t("chat code blocks and thinking use the theme's colours",
   TH.TOKENS["light"]["muted"] in css and "td.think" in css, css)
+
+# Links carry no colour of their own, so they follow the theme.
+link_html = W.markdown_html("[docs](http://example.org)")
+t("Markdown links take the theme's link colour", "<a " in link_html and "color:#" not in link_html, link_html)
+t("runs of spaces in Markdown are kept", "white-space: pre-wrap" in W.rich_css())
+# A finished Compare pane recolours on a theme change.
+from PyQt6.QtWidgets import QTextBrowser as _TB
+
+cmp_tab = win.pages["chat"].compare
+pane_view = _TB()
+cmp_tab.panes["probe"] = {"view": pane_view, "stat": QLabel(), "text": "```\ncode\n```",
+                          "reasoning": "hmm", "running": False}
+cmp_tab._render(cmp_tab.panes["probe"])
+TH.apply(app, "dark")
+t("a finished Compare pane takes the new theme's colours",
+  TH.TOKENS["dark"]["muted"] in pane_view.document().defaultStyleSheet(), pane_view.document().defaultStyleSheet())
+del cmp_tab.panes["probe"]
+# The primary OK button carries no desktop icon drawn for an outline button.
+dlg = _TID("Save profile", "Name", "", win)
+dlg.show()
+QTest.qWait(50)
+ok_btn = next(b for b in dlg.findChild(_BB).buttons() if dlg.findChild(_BB).buttonRole(b) == _BB.ButtonRole.AcceptRole)
+t("the primary OK button has no stray icon", ok_btn.icon().isNull())
+dlg.close()
 TH.apply(app, "native")
+t("Native: thinking is shaded too", "td.think { background-color: #" in W.rich_css(), W.rich_css())

@@ -15,6 +15,7 @@ import subprocess as _sp
 
 from halo import context as _context
 from halo import telemetry as _tel
+from halo.output import HaloExit
 
 
 class _Exec(Exception):
@@ -22,27 +23,40 @@ class _Exec(Exception):
 
 def _launch(missing):
     """Run cmd_gui with `missing` modules failing to import; returns
-        (output, argv it would exec or None, exception)."""
-    real_run, real_exec = _tel.subprocess.run, _tel.os.execve
+    (output, argv it would exec or None, the CLI's exit or None). Only the
+    telemetry module's own `subprocess` and `os` names are replaced, so the
+    app's background work keeps the real ones."""
+    real_sub, real_os = _tel.subprocess, _tel.os
 
-    def fake_run(cmd, *a, **kw):
-        if cmd[-1].startswith("import ") and any(m in cmd[-1] for m in missing):
-            return _sp.CompletedProcess(cmd, 1)
-        return real_run(cmd, *a, **kw)
+    class Sub:
+        DEVNULL = _sp.DEVNULL
+        CompletedProcess = _sp.CompletedProcess
 
-    def fake_exec(path, argv, env):
-        raise _Exec(argv)
-    _tel.subprocess.run, _tel.os.execve = fake_run, fake_exec
+        @staticmethod
+        def run(cmd, *a, **kw):
+            if cmd[-1].startswith("import ") and any(m in cmd[-1] for m in missing):
+                return _sp.CompletedProcess(cmd, 1)
+            return real_sub.run(cmd, *a, **kw)
+
+    class Os:
+        def __getattr__(self, name):
+            return getattr(real_os, name)
+
+        @staticmethod
+        def execve(path, argv, env):
+            raise _Exec(argv)
+
+    _tel.subprocess, _tel.os = Sub, Os()
     buf, argv, exc = io.StringIO(), None, None
     try:
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
             _tel.cmd_gui(_context.Halo({}), ["--page", "slots"])
     except _Exec as e:
         argv = e.args[0]
-    except BaseException as e:      # the CLI's die()
+    except HaloExit as e:           # the CLI's die()
         exc = e
     finally:
-        _tel.subprocess.run, _tel.os.execve = real_run, real_exec
+        _tel.subprocess, _tel.os = real_sub, real_os
     return buf.getvalue(), argv, exc
 
 out_, argv_, exc_ = _launch(["PyQt6.QtSvg"])

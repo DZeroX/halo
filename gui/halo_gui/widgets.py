@@ -5,7 +5,7 @@ import html
 import time
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPalette, QPen
+from PyQt6.QtGui import QBrush, QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPalette, QPen
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -605,7 +605,12 @@ def markdown_html(text):
     doc.setMarkdown(text)
     out = doc.toHtml()
     m = re.search(r"<body[^>]*>(.*)</body>", out, re.S)
-    return m.group(1) if m else html.escape(text)
+    if not m:
+        return html.escape(text)
+    # Qt writes the palette's link colour into each link; drop it so links
+    # follow rich_css() (and a theme change) instead of the colour at render.
+    return re.sub(r"(<a [^>]*>.*?</a>)",
+                  lambda a: re.sub(r"\s*color:#[0-9a-fA-F]{6};", "", a.group(1)), m.group(1), flags=re.S)
 
 
 def think_html(reasoning):
@@ -619,10 +624,14 @@ def rich_css():
     """The stylesheet for chat and Markdown views: code blocks, tables and
     thinking in the theme's colours."""
     from .theme import THEME
+    # pre-wrap as Qt's own Markdown view has it: runs of spaces are kept.
+    keep = "p, li { white-space: pre-wrap; }"
     if not THEME.active():
-        return ".think { color: gray; }"
+        shade = QApplication.palette().color(QPalette.ColorRole.AlternateBase).name()
+        link = QApplication.palette().color(QPalette.ColorRole.Link).name()
+        return keep + " td.think { background-color: %s; color: gray; } a { color: %s; }" % (shade, link)
     t = THEME.t
-    return ("pre { background-color: %(muted)s; }"
+    return (keep + " pre { background-color: %(muted)s; }"
             " table { border-color: %(border)s; border-style: solid; }"
             " td.think { background-color: %(muted)s; color: %(muted_fg)s; }"
             " a { color: %(link)s; }" % dict(t, link=THEME.status("blue")))
@@ -691,6 +700,11 @@ class Dialog(QDialog):
                     if b.property("variant") is None and box.buttonRole(b) in (
                             QDialogButtonBox.ButtonRole.AcceptRole, QDialogButtonBox.ButtonRole.YesRole):
                         set_variant(b, "primary")
+                        from .theme import THEME
+                        if THEME.active() and not b.property("haloIcon"):
+                            # The desktop's dialog-ok is drawn for an outline
+                            # button and vanishes on the filled one.
+                            b.setIcon(QIcon())
         super().showEvent(ev)
 
 

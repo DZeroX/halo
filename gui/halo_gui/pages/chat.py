@@ -340,7 +340,7 @@ class ChatTab(QWidget):
         self.view.setOpenExternalLinks(True)
         ml.addWidget(self.view, 1)
         from ..theme import THEME
-        THEME.changed.connect(self.show_messages)   # code blocks and thinking take the theme's colours
+        THEME.changed.connect(self._retheme)
         self.stats = W.dim_label("")
         ml.addWidget(self.stats)
         self.input = QPlainTextEdit()
@@ -715,6 +715,12 @@ class ChatTab(QWidget):
         # stay where you scrolled to.
         bar.setValue(bar.maximum() if follow or at_bottom else min(value, bar.maximum()))
 
+    def _retheme(self):
+        # Code blocks and thinking take the theme's colours; a desktop notice
+        # that changes nothing here (a font, Native's palette) redraws nothing.
+        if self.view.document().defaultStyleSheet() != W.rich_css():
+            self.show_messages()
+
     def show_messages(self, live=False, follow=False):
         state = self._scroll_state()
         # Finished messages never change: render each once.
@@ -774,6 +780,8 @@ class CompareTab(QWidget):
         lay.addLayout(self.panes_box, 1)
         self.queue = []
         self.panes = {}
+        from ..theme import THEME
+        THEME.changed.connect(self._retheme)
         self.stream = None
         self._dirty = []
         self._render_queued = False
@@ -885,6 +893,11 @@ class CompareTab(QWidget):
         for p in dirty:
             if any(p is q for q in self.panes.values()):
                 self._render(p)
+
+    def _retheme(self):
+        """Code blocks and thinking take the new theme's colours."""
+        for p in list(self.panes.values()):
+            self._render(p)
 
     def _render(self, p):
         try:
