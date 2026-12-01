@@ -300,7 +300,7 @@ def submit(h: Halo, slot: str, body: dict[str, Any]) -> str:
     doc = _call(h, "POST", "%s/%s" % (upstream(h, slot), "vid_gen" if kind == "video" else "img_gen"), body,
                 timeout=1800)
     jid = doc.get("id")
-    if not isinstance(jid, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", jid):
+    if not valid_job_id(jid):
         raise GenError("the server did not return a job")
     return jid
 
@@ -323,9 +323,14 @@ def loaded(h: Halo, slot: str) -> bool | None:
                for r in running)
 
 
+def valid_job_id(jid: Any) -> bool:
+    """Whether a job id the server gave is safe in a URL path. One rule for
+    submit, status, cancel and the desktop app."""
+    return isinstance(jid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", jid) is not None
+
+
 def _job_id(jid: str) -> str:
-    """A job id the server gave, checked before it goes into a URL path."""
-    if not isinstance(jid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", jid):
+    if not valid_job_id(jid):
         raise GenError("the server answered with an unexpected job id")
     return jid
 
@@ -338,7 +343,7 @@ def status(h: Halo, slot: str, jid: str) -> dict[str, Any]:
 
 
 def cancel(h: Halo, slot: str, jid: str) -> None:
-    if loaded(h, slot) is False or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", str(jid)):
+    if loaded(h, slot) is False or not valid_job_id(jid):
         return
     try:
         _call(h, "POST", "%s/jobs/%s/cancel" % (upstream(h, slot), jid), {}, timeout=30)
@@ -408,9 +413,9 @@ def output_dir(h: Halo, kind: str) -> str:
     return os.path.join(h.home, sub, "halo")
 
 
-def media_ext(body: dict[str, Any]) -> str:
-    fmt = body.get("output_format") or "png"
-    return EXT.get(fmt, fmt)
+def media_ext(body: dict[str, Any], kind: str = "image") -> str:
+    fmt = body.get("output_format") or ("avi" if kind == "video" else "png")
+    return EXT.get(fmt) or ("avi" if kind == "video" else "png")
 
 
 def _split_out(h: Halo, kind: str, out: str, ext: str) -> tuple[str, str]:
@@ -477,7 +482,7 @@ def check_out(out: str, body: dict[str, Any], no_overwrite: bool = True, h: Halo
     if os.path.isdir(out) or out.endswith("/"):
         return
     ext = os.path.splitext(out)[1].lower().lstrip(".")
-    want = media_ext(body)
+    want = media_ext(body, kind or "image")
     if ext and ext != want and not (want == "jpg" and ext == "jpeg"):
         raise GenError("-o %s: this makes a .%s file; name it .%s or give a directory" % (out, want, want))
     if not no_overwrite:
@@ -528,11 +533,10 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
     blobs = [b for b in blobs if isinstance(b, str) and b]
     if not blobs:
         raise GenError("the job finished without any output")
-    # The server's answer names the format; only a known one becomes a file
-    # extension (a name with a slash would otherwise leave the folder).
-    if fmt not in EXT:
-        raise GenError("the server answered with an unknown format: %r" % str(fmt)[:40])
-    ext = EXT[fmt]
+    # Only a known format becomes a file extension (a name from the server
+    # with a slash would leave the folder); an unknown one falls back to what
+    # halo asked for, so a finished job is never thrown away.
+    ext = EXT.get(fmt) or media_ext(body, kind)
     target_dir, _fixed = _split_out(h, kind, out, ext)
     os.makedirs(target_dir, exist_ok=True)
     meta = {"slot": slot, "model": S.selected_for_slot(h, slot), "kind": kind, "prompt": body["prompt"],

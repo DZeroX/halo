@@ -26,6 +26,8 @@ models:
     capabilities:
       context: 131072
       in: [text]
+      out: [text]
+      tools: true
   "fast":
     cmd: >
       'SB/data/halo/bin/llama-server'
@@ -46,6 +48,8 @@ models:
     capabilities:
       context: 65536
       in: [text]
+      out: [text]
+      tools: true
   "reason":
     cmd: >
       'SB/data/halo/bin/llama-server'
@@ -66,6 +70,8 @@ models:
     capabilities:
       context: 131072
       in: [text]
+      out: [text]
+      tools: true
 
 routing:
   router:

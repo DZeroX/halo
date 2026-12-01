@@ -107,8 +107,8 @@ packages, does not write to `/etc`, and does not rebuild your initramfs.
 
 | Written | |
 |---|---|
-| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`, `models.json`, `uninstall.sh`) and the desktop app, and the tests (`tests/`); what `setup`/`update` installed (`upstream.installed.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private); your LoRAs (`loras/<slot>/`); and a marker per running image or video job (`busy/`) that tells the guard not to unload that model |
-| `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600), and `client.env` from `halo export env` |
+| `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`, `models.json`, `uninstall.sh`) and the desktop app, and the tests (`tests/`); what `setup`/`update` installed (`upstream.installed.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private); your LoRAs (`loras/<slot>/`); a marker per running image or video job (`busy/`) that tells the guard not to unload that model; and sd-server's own folders (`sd-server/`: its scripts, previews and model catalog) |
+| `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600, and the same keys for the model servers in `upstream.keys`, mode 600), and `client.env` from `halo export env` |
 | `~/.config/systemd/user/halo-swap.service` | the router, a **user** unit, not a system one |
 | `~/.config/systemd/user/halo-monitor.service` | only after `halo monitor enable`: the telemetry recorder and guard |
 | `~/.local/share/applications/halo.desktop`, `~/.local/share/icons/.../halo.svg` | only after `halo gui --install-desktop` |
@@ -716,8 +716,12 @@ servers behind the router (llama-server, sd-server) each listen on their own
 loopback port and require the same keys, from `~/.config/halo/upstream.keys`
 (mode 600, rewritten with every key change): a web page or another program
 that finds such a port gets 401, while the router forwards your client's key
-unchanged. Clients send it as `Authorization: Bearer` or `x-api-key`; the
-router also takes Basic, but the model servers do not. halo itself,
+unchanged. Clients send it as `Authorization: Bearer <key>` (spelled
+exactly so) or `x-api-key`; the router also takes Basic and other spellings,
+but the model servers do not. whisper-server (speech-to-text slots) has no
+key option and answers any web origin, so while one is loaded a web page
+could send it audio and read the transcription; it cannot read your files.
+halo itself,
 the app, the guard and `halo export` use the first key automatically, and
 connect to wherever the router listens (a Tailscale-only router refuses
 loopback). Changes restart a running router so they apply at once. Firewall

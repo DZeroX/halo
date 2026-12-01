@@ -72,15 +72,11 @@ def write_upstream_keys(h: Halo) -> None:
     keys there, a web page or another local program that finds that port
     gets 401 instead of a model, and the router forwards the client's own
     Authorization header, so requests through it still pass."""
-    keys = []
-    try:
-        with open(h.apikeys_file) as fh:
-            for line in fh:
-                name, sep, value = line.strip().partition("=")
-                if sep and name.startswith("HALO_KEY_") and value:
-                    keys.append(value)
-    except OSError:
-        pass
+    keys = S.apikey_values(h)
+    if not keys:
+        # An empty file would let llama-server run with no key at all (and
+        # stop sd-server from starting): refuse instead.
+        raise h.out.die("no usable API key in %s (an empty value?). Make one: halo apikey new" % h.apikeys_file)
     files.atomic_write(h.upstream_keys_file, "".join(k + "\n" for k in keys), prefix=".upstream.", mode=0o600)
 
 
@@ -319,10 +315,18 @@ def render(h: Halo) -> str:
         w('    proxy: "http://127.0.0.1:${PORT}"\n')
         w("    ttl: %s\n" % ttl)
         # What /v1/models advertises. llama-swap would read it from the
-        # server's /props, which the server's key now keeps from it.
+        # server's /props, which the server's key now keeps from it. The
+        # context is per request: --ctx-size split over --parallel, unless
+        # the cache is unified.
         w("    capabilities:\n")
-        w("      context: %s\n" % (int(ctx) if ctx.isdigit() else 0))
+        par = int(o_par or "1")
+        unified = re.search(r"(^|\s)(--kv-unified|-kvu)(\s|$)", e_extra) is not None
+        n_ctx = int(ctx) if ctx.isdigit() else 0
+        if n_ctx:
+            w("      context: %d\n" % (n_ctx if unified or par <= 1 else n_ctx // par))
         w("      in: [text%s]\n" % (", image" if proj else ""))
+        w("      out: [text]\n")
+        w("      tools: true\n")
         if key == slot:
             continue
         plain: list[str] = []

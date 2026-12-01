@@ -219,6 +219,34 @@ run apikey revoke phone --yes >/dev/null
 check "the new key was in it" test -n "$phone"
 check "a revoked key leaves the key file" bash -c "! grep -qxF -- '$phone' '$keys'"
 expect "  the others stay" "$(sort "$keys")" "$(sed -n 's/^HALO_KEY_[A-Za-z0-9_]*=//p' "$sb/cfg/halo/apikeys.env" | sort)"
+# Keys are read as systemd reads them: one pair of quotes dropped.
+cp "$sb/cfg/halo/apikeys.env" "$sb/apikeys.save"
+printf 'HALO_KEY_q="sk-quoted"\n' >>"$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
+check "a quoted key reaches the servers without its quotes" grep -qx 'sk-quoted' "$keys"
+# No usable key: refuse, rather than start servers with none.
+printf 'HALO_KEY_local=\n' >"$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null; rc=$?
+check "an empty key value is refused" bash -c "[ $rc -ne 0 ] && grep -q 'no usable API key' '$sb/stderr'"
+check "  and the key file is not emptied" test -s "$keys"
+cp "$sb/apikeys.save" "$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
+# What /v1/models advertises: per-request context, text out, tools.
+run models flags qwen3.6-35b --set parallel=2 --set ctx=65536 >/dev/null
+check "a model with two parallel slots advertises half its context" has "context: 32768"
+check "chat models say they take tools" has "tools: true"
+run models flags qwen3.6-35b --set "extra=--kv-unified" >/dev/null
+check "  a unified cache advertises it whole" has "context: 65536"
+run models flags qwen3.6-35b --unset parallel --unset ctx --unset extra >/dev/null 2>&1
+check "server answers are checked" python3 - "$repo" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/src")
+from halo import gen
+ok = gen.valid_job_id("job_18c_00000001") and not gen.valid_job_id("x" * 129) \
+    and not gen.valid_job_id("../x") and not gen.valid_job_id(None)
+ok = ok and gen.media_ext({"output_format": "png/../../x"}) == "png" and gen.media_ext({}, "video") == "avi"
+sys.exit(0 if ok else 1)
+PY
 
 echo "Paths with spaces"
 sp="$sb/my data"

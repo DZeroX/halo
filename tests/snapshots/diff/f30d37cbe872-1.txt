@@ -5,7 +5,7 @@ error: key names are letters, digits and _ (up to 32)
 cfg/fish/conf.d/halo.fish e98aff4234796d26
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env efbe3de854d8a58d
-cfg/halo/llama-swap.yaml 4130e8fc5702b73c
+cfg/halo/llama-swap.yaml 3269e740626f6ac5
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a

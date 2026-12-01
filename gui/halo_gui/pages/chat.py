@@ -1143,7 +1143,8 @@ class GenTab(QWidget):
                 return  # ended meanwhile
             jid = d.get("id") if isinstance(d, dict) else None
             # It goes into the poll and cancel URLs: only a plain id.
-            if not isinstance(jid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", jid):
+            _h, gen = self.halo()
+            if gen is None or not gen.valid_job_id(jid):
                 return self.finish("cancelled" if self.cancelled else "error: the server did not return a job")
             self.job = jid
             self.fails = 0

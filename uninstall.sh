@@ -254,7 +254,7 @@ if [ -d "$DATA_DIR" ]; then
     note "Removing everything except them instead:"
     # Everything halo puts here but the models and LoRAs (and install.sh's
     # staging copies, should an install have been interrupted).
-    SUBS="llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache busy __pycache__ src.new src.old gui.new gui.old"
+    SUBS="llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache busy sd-server __pycache__ src.new src.old gui.new gui.old"
     subs_found=0
     for sub in $SUBS; do
       if [ -e "$DATA_DIR/$sub" ]; then

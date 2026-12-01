@@ -693,16 +693,31 @@ def apikey_names(h: Halo) -> list[str]:
     return out
 
 
-def apikey_first(h: Halo) -> str:
+def apikey_values(h: Halo) -> list[str]:
+    """Every key's value, read as the router gets them: systemd's
+    EnvironmentFile drops one pair of surrounding quotes, so this does too.
+    Empty values are left out."""
+    out = []
     try:
         with open(h.apikeys_file) as fh:
-            for line in fh.read().splitlines():
-                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line)
-                if m:
-                    return m.group(1)
+            lines = fh.read().splitlines()
     except OSError:
-        pass
-    return ""
+        return out
+    for line in lines:
+        m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line)
+        if not m:
+            continue
+        v = m.group(1).strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+            v = v[1:-1]
+        if v:
+            out.append(v)
+    return out
+
+
+def apikey_first(h: Halo) -> str:
+    values = apikey_values(h)
+    return values[0] if values else ""
 
 
 def lora_dir(h: Halo, slot: str) -> str:

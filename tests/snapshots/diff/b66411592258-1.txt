@@ -8,7 +8,7 @@ rc=0
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env 66163caf347e6092
 cfg/halo/config.env a8e71e76444aaf09
-cfg/halo/llama-swap.yaml 852997e4351ed255
+cfg/halo/llama-swap.yaml 5131a7d258bdf759
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

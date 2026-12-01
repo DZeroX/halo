@@ -10,7 +10,7 @@ cfg/fish/conf.d/halo.fish e98aff4234796d26
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env e7cb8da05425ea1f
 cfg/halo/config.env bfb64e10e9dcc60f
-cfg/halo/llama-swap.yaml 0929ded1921aed8b
+cfg/halo/llama-swap.yaml 699e5c85bd31dfff
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
