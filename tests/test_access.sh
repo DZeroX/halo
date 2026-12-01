@@ -768,7 +768,7 @@ try:
             _setup.ls_remote_head = lambda url: (128, "", "fatal: unable to access '%s/': Could not resolve host\n"
                                                  "fatal: Could not read from remote repository.\n" % url)
             sha, why = _setup.remote_head(sec)
-            assert sha == "" and "SECRET" not in why and "Could not resolve host" in why, why
+            assert sha == "" and "SECRET" not in why and "could not be resolved" in why, why
             assert _setup.safe_url(sec) == "https://***@example.invalid/r.git"
             assert _setup.safe_url("ssh://git@github.com/o/r.git") == "ssh://git@github.com/o/r.git", "a login stays"
             assert _setup.safe_url("git@github.com:o/r.git") == "git@github.com:o/r.git"
@@ -776,7 +776,7 @@ try:
             assert _setup.safe_url("bob:TOK@host:o/r.git") == "***@host:o/r.git"
             assert _setup.safe_url("https://ghp_TOKEN@github.com/o/r") == "https://***@github.com/o/r", "token as user"
             assert "pa/ss" not in _setup.safe_url("https://bob:pa/ss@host/r.git"), _setup.safe_url("https://bob:pa/ss@host/r.git")
-            for u, want in (("https://bob:pa?ss@host/r.git", "https://***@host/r.git"),
+            for u, want in (("https://bob:pa?ss@host/r.git", "https://***"),
                             ("ssh://git@h:2222/o/r.git", "ssh://git@h:2222/o/r.git"),
                             ("https://bob:2024/pw@host/r.git", "https://***"),
                             ("https://bob:/pw@host/r", "https://***"),
@@ -806,7 +806,7 @@ try:
             assert "Permission denied" in why, why
             _setup.ls_remote_head = lambda url: (128, "", "bob:TOK@host: Permission denied (publickey).\n")
             why = _setup.remote_head("bob:TOK@host:o/r.git")[1]
-            assert "TOK" not in why and "not shown" in why, why
+            assert "TOK" not in why and "refused the key" in why, why
             _setup.ls_remote_head = lambda url: (128, "", "u:tokx@h: Permission denied (publickey).\n")
             why = _setup.remote_head("ssh://u:tokx@h/r")[1]
             assert "tokx" not in why, why
@@ -815,7 +815,7 @@ try:
             assert "tokx" not in why, why
             _setup.ls_remote_head = lambda url: (128, "", "Please login as the user tokx.\nssh: Could not resolve hostname h\n")
             why = _setup.remote_head("ssh://ssh:tokx@h/r")[1]
-            assert "tokx" not in why and "Could not resolve hostname" in why, why
+            assert "tokx" not in why and "could not be resolved" in why, why
             _setup.ls_remote_head = lambda url: (128, "", "fatal: '//u:tokx@h/x' does not appear to be a git repository\n")
             why = _setup.remote_head("my_scheme://u:tokx@h/x")[1]
             assert "tokx" not in why, why
@@ -829,6 +829,18 @@ try:
                 got = _setup.safe_url(u)
                 assert got == want and "tok" not in got, (u, got, want)
             assert "tok" not in _setup.safe_url("my_scheme://u:tok@h/x")
+            assert "abc" not in _setup.safe_url("https://h?access_token=abc@def")
+            # A URL holding a login: the kind of failure, none of git's text.
+            for u, err in (("ssh://tokq@h/o/r@x.git", "tokq@h: Permission denied (publickey).\n"),
+                           ("ssh://bob:pa/ssq@h/r", "ssh: Could not resolve hostname bob:pa: Name or service not known\n"),
+                           ("ssh://ab@h/r", "ab@h: Permission denied (publickey).\n")):
+                _setup.ls_remote_head = lambda url, err=err: (128, "", err)
+                why = _setup.remote_head(u)[1]
+                assert "tokq" not in why and "pa/ss" not in why and "bob:pa" not in why and "ab@" not in why, why
+            # A local path: git's own reason, untouched.
+            _setup.ls_remote_head = lambda url: (128, "", "fatal: '%s' does not appear to be a git repository\n" % url)
+            why = _setup.remote_head("/home/me/src/llama@b4500")[1]
+            assert "does not appear to be a git repository" in why, why
             assert "SECRET" not in _setup.clone_failure(sec, "x")
             _setup.ls_remote_head = real_cap2
             # A URL that looks like an option is never taken as one (local, no network).
