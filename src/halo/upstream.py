@@ -346,9 +346,21 @@ def compatibility_report(h: Halo) -> None:
             o.ok("llama-swap accepts the router config")
         else:
             o.bad("llama-swap rejects the router config: %s" % (msg.splitlines()[-1] if msg else "no reason given"))
-    lock = shipped(h)
-    have = installed(h)
-    sha = (have.get("llama.cpp") or {}).get("commit") or ""
-    want = (lock.get("llama.cpp") or {}).get("commit") or ""
-    if sha and want and sha != want and (os.access(server, os.X_OK) or os.access(swap, os.X_OK)):
-        o.note("llama.cpp %s is newer than the tested pin %s (halo update moved it)" % (sha[:12], want[:12]))
+    pin_note(h, o, server)
+
+
+def pin_note(h: Halo, o, server: str) -> None:
+    """Say when the installed llama.cpp is not the tested pin: only with
+    llama-server installed, and only for the repository the pin covers (a
+    build from HALO_LLAMA_CPP_REPO's other repository is not pinned)."""
+    if not os.access(server, os.X_OK):
+        return
+    lock = shipped(h).get("llama.cpp") or {}
+    want, lock_repo = lock.get("commit") or "", (lock.get("repo") or "").rstrip("/")
+    if lock_repo and h.var("HALO_LLAMA_CPP_REPO", lock_repo).rstrip("/") != lock_repo:
+        return
+    from .setup import llama_installed_sha
+    sha = (installed(h).get("llama.cpp") or {}).get("commit") or llama_installed_sha(h)
+    if sha and want and not (sha.startswith(want) or want.startswith(sha)):
+        o.note("llama.cpp %s differs from the tested pin %s (halo update or a rollback moved it)"
+               % (sha[:12], want[:12]))
