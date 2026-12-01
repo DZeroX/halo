@@ -315,20 +315,30 @@ def lock_held(path: str) -> bool:
     belong to another process. A non-blocking shared probe fails only while
     someone holds the exclusive lock, and is let go at once."""
     try:
-        ino = os.stat(path).st_ino
+        st = os.stat(path)
     except OSError:
         return False
     # /proc/locks lists every held flock without touching it, so a command
     # starting at this instant never sees our probe as a holder. Its device
-    # column is the filesystem's, which on btrfs differs from st_dev, so the
-    # inode alone identifies the file.
+    # column is the filesystem's, which on btrfs differs from st_dev (and
+    # inode numbers repeat across subvolumes): a line with this inode on our
+    # device is ours; one on another device is checked with the probe below.
+    dev = "%02x:%02x" % (os.major(st.st_dev), os.minor(st.st_dev))
+    maybe = False
     try:
         with open("/proc/locks", encoding="ascii", errors="replace") as fh:
             for line in fh:
                 f = line.split()
-                if len(f) >= 6 and f[1] == "FLOCK" and f[3] == "WRITE" and f[5].rsplit(":", 1)[-1] == str(ino):
+                if len(f) < 6 or f[1] != "FLOCK" or f[3] != "WRITE":
+                    continue
+                d, _, ino = f[5].rpartition(":")
+                if ino != str(st.st_ino):
+                    continue
+                if d == dev:
                     return True
-        return False
+                maybe = True
+        if not maybe:
+            return False
     except OSError:
         pass                # no /proc: probe the lock itself, briefly
     try:
@@ -357,8 +367,9 @@ def lock_holder(h: Halo) -> tuple[int, str, str] | None:
     parts = line.split("\t", 2)
     pid = parts[0]
     if not re.fullmatch(r"[0-9]+", pid):
-        # Held, but the holder has not written its record yet.
-        return 0, "0", ""
+        # Held, but the holder has not written its record yet: who and since
+        # when are unknown (0 and ""), not pid 0 since 1970.
+        return 0, "", ""
     return int(pid), (parts[1] if len(parts) > 1 else "") or "0", parts[2] if len(parts) > 2 else ""
 
 
@@ -367,7 +378,14 @@ def lock_json(h: Halo) -> dict[str, Any]:
     if not holder:
         return {"held": False}
     pid, epoch, cmd = holder
-    return {"held": True, "pid": pid, "since": _num(epoch) if _num(epoch) is not None else 0, "command": cmd}
+    doc: dict[str, Any] = {"held": True}
+    if pid:
+        doc["pid"] = pid
+    if _num(epoch):
+        doc["since"] = _num(epoch)
+    if cmd:
+        doc["command"] = cmd
+    return doc
 
 
 def hf_cli(h: Halo) -> str:

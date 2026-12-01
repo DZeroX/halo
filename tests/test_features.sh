@@ -610,7 +610,10 @@ check "and says so" grep -q "created the API key 'local'" <<<"$out"
 run expose local >/dev/null
 rm -f "$sb/cfg/halo/apikeys.env"
 run config --set HALO_LISTEN=0.0.0.0 >/dev/null; rc=$?
-expect "config --set refuses lan without a key" "$rc" "2"
+expect "config --set lan without a key makes one" "$rc" "0"
+check "the local key" grep -q '^HALO_KEY_local=' "$sb/cfg/halo/apikeys.env"
+run config --set HALO_LISTEN=127.0.0.1 >/dev/null
+rm -f "$sb/cfg/halo/apikeys.env"
 out=$(run apikey new test --json)
 key=$(jq -r 'select(.ev == "key") | .key' <<<"$out")
 check "key generated" bash -c "[[ '$key' =~ ^sk-[A-Za-z0-9]{40,}$ ]]"

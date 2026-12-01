@@ -337,8 +337,11 @@ def config_set(h: Halo, args: list[str]) -> None:
         if why:
             raise o.usage(why)
         if key == "HALO_LISTEN" and not is_loopback(value) and not S.apikey_names(h):
-            raise o.usage("HALO_LISTEN=%s would serve beyond this machine without a key; create one first: halo apikey new"
-                          % value)
+            # The router always requires a key; make it now, as expose does.
+            from . import swapconfig
+            name = swapconfig.ensure_api_key(h)
+            if name:
+                swapconfig.notice(h, swapconfig.created_key_note(name, "the router requires one beyond this machine"))
     for key in unsets:
         if not config_type(h, key):
             raise o.usage("unknown setting %s (see: halo config --show)" % key)

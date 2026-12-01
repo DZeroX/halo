@@ -553,8 +553,8 @@ def bytes_present(h: Halo, mid: str, target: str) -> int:
     """What of a model is already in target: its finished files and hf's
     partial downloads (which resume)."""
     have = 0
-    names = S.resolved_files(h, mid) + [f for _r, _p, f in S.resolved_parts(h, mid) if f]
-    for f in dict.fromkeys(names):
+    names = list(dict.fromkeys(S.resolved_files(h, mid) + [f for _r, _p, f in S.resolved_parts(h, mid) if f]))
+    for f in names:
         p = os.path.join(target, f)
         try:
             if os.path.isfile(p):
@@ -563,8 +563,11 @@ def bytes_present(h: Halo, mid: str, target: str) -> int:
             pass
     cache = os.path.join(target, ".cache", "huggingface", "download")
     if os.path.isdir(cache):
+        # hf keeps a partial file as <its path>.<etag>.incomplete: count only
+        # this model's, not another quant's leftovers in the same slot.
+        mine = tuple(os.path.join(cache, f) + "." for f in names)
         for x in find_iter(cache):
-            if x.endswith(".incomplete"):
+            if x.endswith(".incomplete") and mine and x.startswith(mine):
                 try:
                     have += os.lstat(x).st_size
                 except OSError:

@@ -426,10 +426,15 @@ def group_by_quant(files, include=None):
     if projectors and groups:
         projectors.sort(key=lambda item: (item[1] is None, item[1] or 0))
         proj_path, proj_size = projectors[0]
+        if proj_size is None:
+            # Count it as nothing rather than make every quant's size unknown,
+            # which would switch the budget off altogether.
+            sys.stderr.write("warning: %s: the Hub gives no size for the projector; the fit leaves it out\n"
+                             % clean(proj_path))
         for bucket in groups.values():
             bucket["files"].append(proj_path)
             if bucket["bytes"] is not None:
-                bucket["bytes"] = None if proj_size is None else bucket["bytes"] + proj_size
+                bucket["bytes"] += proj_size or 0
 
     for bucket in groups.values():
         bucket["files"].sort()
@@ -535,7 +540,7 @@ def choose_quant(groups, budget_bytes, preferred=None, ceiling=None):
                 return quant, "above ceiling; nothing smaller offered"
             return quant, "best fit"
 
-    known = [q for q in ranked if groups[q]["bytes"] is not None]
+    known = [q for q in candidates if groups[q]["bytes"] is not None]
     if not known:
         return (at_or_below or candidates)[0], "sizes unknown; best ranked shown"
     smallest = min(known, key=lambda q: groups[q]["bytes"])

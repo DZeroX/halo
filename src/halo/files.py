@@ -14,7 +14,10 @@ from .context import Halo
 
 def atomic_write(path: str, text: str, prefix: str | None = None, mode: int | None = None) -> None:
     """Write text to path via a same-directory temp file. Without `mode` the
-    file ends up 0600, as mktemp made it in bash."""
+    file ends up 0600, as mktemp made it in bash. A symlink is written
+    through (dotfiles kept elsewhere stay linked), not replaced."""
+    if os.path.islink(path):
+        path = os.path.realpath(path)
     d = os.path.dirname(path) or "."
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=prefix or ("." + os.path.basename(path) + "."), dir=d)

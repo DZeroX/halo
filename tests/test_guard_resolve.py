@@ -192,6 +192,63 @@ try:
       swapconfig.preload_keys(halo(), ["fast", "heavy"], slots, groups), ["fast"])
     plan_mod.plan_doc = real_plan
     swapconfig.S.slot_kind = real_kind
+
+    # --- review fixes ---
+    import builtins
+    from halo import views as V
+    from halo import files as F
+    from halo import diskcmds as D
+    from halo import lock as L
+    lk = os.path.join(sb, "rv.lock")
+    open(lk, "w").close()
+    st = os.stat(lk)
+    real_open = builtins.open
+
+    def proc_locks(text):
+        def fake(path, *a, **kw):
+            if path == "/proc/locks":
+                return io.StringIO(text)
+            return real_open(path, *a, **kw)
+        return fake
+    mine = "%02x:%02x:%d" % (os.major(st.st_dev), os.minor(st.st_dev), st.st_ino)
+    other = "ff:ee:%d" % st.st_ino
+    builtins.open = proc_locks("1: FLOCK  ADVISORY  WRITE 999 %s 0 EOF\n" % mine)
+    t("a lock on this file's device is held", V.lock_held(lk), True)
+    builtins.open = proc_locks("1: FLOCK  ADVISORY  WRITE 999 %s 0 EOF\n" % other)
+    t("the same inode on another device is checked, not trusted", V.lock_held(lk), False)
+    builtins.open = proc_locks("")
+    t("no line: free", V.lock_held(lk), False)
+    builtins.open = real_open
+
+    # atomic_write writes through a symlink.
+    real_file = os.path.join(sb, "dotfiles-slots.conf")
+    link = os.path.join(sb, "cfg", "halo", "link-slots.conf")
+    with real_open(real_file, "w") as fh:
+        fh.write("old\n")
+    os.symlink(real_file, link)
+    F.atomic_write(link, "new\n", mode=0o644)
+    t("a symlinked file stays a link", os.path.islink(link), True)
+    with real_open(real_file) as fh:
+        t("and its target gets the new text", fh.read(), "new\n")
+
+    # Only this model's partial downloads count toward what is present.
+    tgt = os.path.join(sb, "slotdir")
+    cache = os.path.join(tgt, ".cache", "huggingface", "download")
+    os.makedirs(cache)
+    for name, size in (("mine-Q6.gguf.abc123.incomplete", 7), ("other-Q5.gguf.def456.incomplete", 1000)):
+        with real_open(os.path.join(cache, name), "wb") as fh:
+            fh.truncate(size)
+    real_rf, real_rp = D.S.resolved_files, D.S.resolved_parts
+    D.S.resolved_files = lambda _h, _m: ["mine-Q6.gguf"]
+    D.S.resolved_parts = lambda _h, _m: []
+    t("another quant's partial download does not count", D.bytes_present(halo(), "m", tgt), 7)
+    D.S.resolved_files, D.S.resolved_parts = real_rf, real_rp
+
+    # A held lock whose record is not written yet names no pid 0 or 1970.
+    real_holder = V.lock_holder
+    V.lock_holder = lambda _h: (0, "", "")
+    t("lock_json leaves unknown parts out", V.lock_json(halo()), {"held": True})
+    V.lock_holder = real_holder
 finally:
     hubcmds.hubcall = real_hubcall
     shutil.rmtree(sb, ignore_errors=True)

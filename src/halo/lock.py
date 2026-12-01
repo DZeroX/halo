@@ -56,11 +56,17 @@ class Lock:
             text = ""
             if holder:
                 pid, epoch, cmd = holder
+                bits = []
+                if cmd:
+                    bits.append("halo %s" % cmd)
+                if pid:
+                    bits.append("pid %s" % pid)
                 try:
-                    since = time.strftime("%H:%M:%S", time.localtime(int(epoch)))
+                    if epoch and int(epoch) > 0:
+                        bits.append("since %s" % time.strftime("%H:%M:%S", time.localtime(int(epoch))))
                 except (ValueError, OverflowError):
-                    since = "?"
-                text = " (halo %s, pid %s, since %s)" % (cmd, pid, since)
+                    pass
+                text = " (%s)" % ", ".join(bits) if bits else ""
             raise h.out.die("another halo command is running%s" % text, 75)
         os.ftruncate(fd, 0)
         os.write(fd, ("%d\t%d\t%s\n" % (os.getpid(), int(time.time()), h.argv_text or "?")).encode())

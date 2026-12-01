@@ -435,7 +435,12 @@ t("pin of an unknown size says so", hr.choose_quant(_g14, 67 * GIB, "Q4_K_M"), (
 t("all unknown: best ranked, said so", hr.choose_quant(G(Q4_K_M=None, Q2_K=None), 67 * GIB),
   ("Q4_K_M", "sizes unknown; best ranked shown"))
 _g14p = hr.group_by_quant([("m-Q4_0.gguf", 9), ("mmproj-F16.gguf", None)])
-t("unknown projector size: group unknown", _g14p["Q4_0"]["bytes"], None)
+# An unknown projector size counts as nothing (with a warning), so the weights'
+# known sizes still decide the fit instead of the budget switching off.
+t("unknown projector size: the weights still decide", _g14p["Q4_0"]["bytes"], 9)
+t("and the projector is still attached", "mmproj-F16.gguf" in _g14p["Q4_0"]["files"], True)
+# Unquantized formats are never chosen by the fallback.
+t("the fallback never picks BF16", hr.choose_quant(G(Q4_K_M=None, Q2_K=None, BF16=5), 67 * GIB)[0] != "BF16", True)
 
 
 def _capture(fn, *args):
