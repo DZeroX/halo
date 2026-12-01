@@ -149,7 +149,13 @@ def foreign_message(d: str, then: str = "try again") -> str:
 
 def not_a_folder_message(d: str, then: str = "try again") -> str:
     if os.path.islink(d):
-        what = "a symlink to a file, not a folder" if os.path.exists(d) else "a broken symlink"
+        try:
+            os.stat(d)
+            what = "a symlink to something that is not a folder"
+        except FileNotFoundError:
+            what = "a broken symlink"
+        except OSError as e:
+            what = "a symlink halo cannot follow (%s)" % e.strerror
     else:
         what = "a file, not a folder"
     return "%s is %s; move it away, then %s" % (d, what, then)
@@ -646,11 +652,16 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
     d = os.path.join(h.data_dir, name)
     os.makedirs(h.data_dir, exist_ok=True)
     os.makedirs(h.bin_dir, exist_ok=True)
+    # Like llama.cpp: only a first install (no binary yet) takes the tested
+    # commit; an installed one, cloned or re-cloned, goes to the newest.
+    pinned = not os.access(os.path.join(h.bin_dir, target), os.X_OK)
     if clone_check(d, BuildFailed):
         if git("-C", d, "fetch", "--depth", "1", "origin", "master") != 0:
             raise BuildFailed("could not fetch %s. Network issue?" % name)
         if git("-C", d, "reset", "--hard", "origin/master") != 0:
             raise BuildFailed("could not update %s" % name)
+        if pinned:
+            checkout_pin(h, name, d, clone_origin(d) or h.var(repo_var, default_repo))
         if submodules and git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive") != 0:
             raise BuildFailed("could not update its submodules")
     else:
@@ -658,9 +669,6 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
         repo = h.var(repo_var, default_repo)
         if git("clone", "--depth", "1", *extra, repo, d) != 0:
             raise BuildFailed("could not clone %s. Network issue?" % name)
-        # Like llama.cpp: only a first install takes the tested commit; a
-        # re-clone of an installed one stays at the newest.
-        pinned = not os.access(os.path.join(h.bin_dir, target), os.X_OK)
         if pinned:
             checkout_pin(h, name, d, repo)
         if pinned and submodules and same_repo(upstream.pin(h, name).get("repo") or "", repo):
@@ -788,9 +796,10 @@ AUX_BUILDS = (("whisper.cpp", "whisper-server"), ("stable-diffusion.cpp", "sd-se
 
 
 def aux_installed(h: Halo, name: str, target: str) -> bool:
-    # Its folder and binary are there: update then rebuilds it, and says why
-    # when the folder is not a clone halo can use, instead of skipping it.
-    return os.path.isdir(os.path.join(h.data_dir, name)) and os.access(os.path.join(h.bin_dir, target), os.X_OK)
+    # Its binary is there and something stands where its source belongs:
+    # update then rebuilds it, and says why when that is not a clone halo can
+    # use (a foreign folder, a stray file), instead of skipping it.
+    return os.path.lexists(os.path.join(h.data_dir, name)) and os.access(os.path.join(h.bin_dir, target), os.X_OK)
 
 
 def hf_venv_python(h: Halo) -> str:
@@ -1150,7 +1159,8 @@ def update_rollback(h: Halo) -> None:
             raise o.die("could not clone llama.cpp. Network issue?")
     if capture(["git", "-C", h.build_dir, "cat-file", "-e", target + "^{commit}"])[0] != 0:
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", target) != 0:
-            raise o.die("could not fetch %s. Network issue?" % target)
+            raise o.die("could not fetch %s from %s: the network is down, or the commit is not in that repository "
+                        "(HALO_LLAMA_CPP_REPO names the one it came from)" % (target, clone_origin(h.build_dir) or "origin"))
     if git("-C", h.build_dir, "reset", "--hard", target) != 0:
         raise o.die("could not check out %s" % target)
     # With binaries to move on from, it records `current` as the target, so

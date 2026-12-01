@@ -641,6 +641,8 @@ try:
         finally:
             _setup.write_swap_config = real_swap
             _setup.capture = real_capture
+            _setup.git = lambda *a: 0
+            _setup.build_llama_cpp = lambda hh, previous: calls.__setitem__("previous", previous)
         assert any(c[:1] == ("clone",) for c in gitcalls), "the removed source is fetched again"
         assert built.get("previous") == "", "no return target without binaries"
         _setup.build_llama_cpp = lambda hh, previous: calls.__setitem__("previous", previous)
@@ -650,6 +652,29 @@ try:
         dangling = os.path.join(sb, "pincheck", "dangling")
         os.symlink(os.path.join(sb, "pincheck", "nowhere"), dangling)
         assert "a broken symlink" in _setup.not_a_folder_message(dangling)
+        # update --check names a stray file where an aux source belongs.
+        wbin = os.path.join(h.bin_dir, "whisper-server")
+        open(wbin, "w").write("#!/bin/sh\n")
+        os.chmod(wbin, 0o755)
+        wdir = os.path.join(h.data_dir, "whisper.cpp")
+        _sh.rmtree(wdir, ignore_errors=True)
+        open(wdir, "w").write("x")
+        assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "not skipped"
+        os.environ["HALO_LLAMA_SWAP_API"] = "file://" + os.path.join(sb, "pincheck", "none")   # no network
+        hq = context.Halo({"json": True})
+        buf = io.StringIO()
+        real_cap = _setup.capture
+        _setup.capture = lambda argv: (1, "")     # no network in the check
+        try:
+            with contextlib.redirect_stdout(buf):
+                _setup.update_check(hq)
+        finally:
+            _setup.capture = real_cap
+        os.environ.pop("HALO_LLAMA_SWAP_API", None)
+        rep = json.loads(buf.getvalue())
+        assert "is a file, not a folder" in (rep["whisper_cpp"]["problem"] or ""), rep["whisper_cpp"]
+        os.unlink(wdir)
+        os.unlink(wbin)
         # A stray file where the folder belongs: said so, not 'git cannot read'.
         stray = os.path.join(sb, "pincheck", "strayfile")
         open(stray, "w").write("x")
