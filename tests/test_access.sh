@@ -346,20 +346,21 @@ check "  a unified cache advertises it whole" has "context: 65536"
 run models flags qwen3.6-35b --set "extra=--parallel 4" >/dev/null
 check "  --parallel in the extra flags counts (it wins on the command line)" has "context: 16384"
 run models flags qwen3.6-35b --unset parallel --unset ctx --unset extra >/dev/null 2>&1
-check "doctor reads the unit's key file as systemd does (spaces, quotes, drop-ins)" python3 - "$repo" "$sb" <<'PY'
+check "doctor: without systemd, the unit file's own key line counts" python3 - "$repo" "$sb" <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[1] + "/src")
 sb = sys.argv[2]
 os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/ucfg", "XDG_DATA_HOME": sb + "/data"})
 from halo import context, upstream
 h = context.Halo({})
-os.makedirs(h.unit_dir + "/" + h.service + ".d", exist_ok=True)
-open(h.unit_dir + "/" + h.service, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.apikeys_file)
-assert not upstream.unit_loads_router_env(h)
-open(h.unit_dir + "/" + h.service + ".d/keys.conf", "w").write('[Service]\n  EnvironmentFile = -"%s"  \n' % h.router_env_file)
-ok = upstream.unit_loads_router_env(h)
-open(h.unit_dir + "/" + h.service + ".d/keys.conf", "w").write("[Service]\nEnvironmentFile=\n")
-ok = ok and upstream.unit_env_files(h) == []
+os.makedirs(h.unit_dir, exist_ok=True)
+unit = h.unit_dir + "/" + h.service
+open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.apikeys_file)
+ok = not upstream.unit_loads_router_env(h)
+open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
+ok = ok and upstream.unit_loads_router_env(h)
+os.unlink(unit)
+ok = ok and upstream.unit_env_files(h) is None
 sys.exit(0 if ok else 1)
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"

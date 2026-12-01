@@ -327,7 +327,8 @@ the chat models first.
 config) and 'halo restart' both write the router config, its key files and
 the service unit from your settings first, and stop on a setting that is not
 valid; restart also restarts a running router, so run it after changing
-settings or upgrading.
+settings or upgrading. 'halo doctor' checks that the installed servers take
+every flag the config uses.
 
 {B}Examples{R}
   halo start

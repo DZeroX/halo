@@ -158,31 +158,37 @@ def supports_validate(binary: str) -> bool:
     return b"-validate" in r.stdout
 
 
-def unit_env_files(h: Halo) -> list[str] | None:
-    """The files the installed unit loads (EnvironmentFile=, its drop-ins
-    included, read as systemd does: spaces, an optional '-' and quotes), or
-    None when there is no unit."""
-    unit = os.path.join(h.unit_dir, h.service)
-    if not os.path.isfile(unit):
+def unit_file_loads(h: Halo) -> list[str] | None:
+    """The key files the main unit file names, in the exact form halo writes
+    (EnvironmentFile=-PATH under [Service]); None when there is no unit."""
+    try:
+        with open(os.path.join(h.unit_dir, h.service), encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
         return None
-    import glob
-    out: list[str] = []
-    for path in [unit, *sorted(glob.glob(glob.escape(unit + ".d") + "/*.conf"))]:
-        try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                lines = fh.read().splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            m = re.match(r"^\s*EnvironmentFile\s*=\s*(.*?)\s*$", line)
-            if not m:
-                continue
-            if not m.group(1):
-                out = []          # an empty assignment resets the list
-                continue
-            for item in m.group(1).split():
-                out.append(item.lstrip("-").strip("'\""))
-    return out
+    return re.findall(r"(?m)^EnvironmentFile=-?(/\S*)$", text)
+
+
+def unit_env_files(h: Halo) -> list[str] | None:
+    """The key files the service really loads, as systemd reports them
+    (drop-ins, specifiers and all); None when there is no unit. Without a
+    reachable systemd, what the main unit file names."""
+    try:
+        r = subprocess.run(["systemctl", "--user", "show", "-p", "LoadState", "-p", "FragmentPath",
+                            "-p", "EnvironmentFiles", h.service],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        r = None
+    unit = os.path.join(h.unit_dir, h.service)
+    # systemd's answer counts only for the unit file halo manages (a test
+    # sandbox, or another XDG_CONFIG_HOME, has its own).
+    if r is not None and r.returncode == 0 and ("FragmentPath=%s\n" % unit) in r.stdout + "\n":
+        return [m.group(1) for m in re.finditer(r"(?m)^EnvironmentFiles=(.*?)(?: \(ignore_errors=\w+\))?$",
+                                                  r.stdout) if m.group(1)]
+    if r is not None and r.returncode == 0 and "LoadState=not-found" in r.stdout and not os.path.isfile(unit):
+        return None
+    return unit_file_loads(h)
 
 
 def unit_loads_router_env(h: Halo) -> bool:
@@ -222,12 +228,18 @@ def compatibility_report(h: Halo) -> None:
     o.say("Compatibility")
     # The unit and the key files first: they matter even without binaries.
     if unit_off:
-        if h.apikeys_file in loads:
+        if h.router_env_file in (unit_file_loads(h) or []):
+            # The unit file is right; something layered on it is not.
+            o.warn("a drop-in for %s overrides its key file (systemd loads: %s)"
+                   % (h.service, ", ".join(loads) or "no key file"))
+            o.note("Remove or fix it: systemctl --user edit %s" % h.service)
+        elif h.apikeys_file in loads:
             o.warn("the service unit is from an older halo and loads apikeys.env itself")
+            o.note("halo restart (or halo start) writes the current one")
         else:
             o.warn("the service unit does not load %s (it loads: %s)"
                    % (h.router_env_file, ", ".join(loads) or "no key file"))
-        o.note("halo restart (or halo start) writes the current one")
+            o.note("halo restart (or halo start) writes the current one")
     if missing_keys:
         o.bad("the router config needs %s, which router.env does not have" % ", ".join(missing_keys))
         o.note("The router will not start like this. Fix: halo restart")
