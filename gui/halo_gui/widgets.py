@@ -596,6 +596,44 @@ class JobConsole(LogView):
             self.add("  %s %s" % (kind, extra), BLUE)
 
 
+def markdown_html(text):
+    """Markdown to HTML via Qt, keeping the result inline-friendly."""
+    import re
+
+    from PyQt6.QtGui import QTextDocument
+    doc = QTextDocument()
+    doc.setMarkdown(text)
+    out = doc.toHtml()
+    m = re.search(r"<body[^>]*>(.*)</body>", out, re.S)
+    return m.group(1) if m else html.escape(text)
+
+
+def think_html(reasoning):
+    """A model's thinking, as a shaded box above its answer (Qt's rich text
+    has no left border, but a table cell takes a background)."""
+    return ('<table width="100%%" cellspacing="0" cellpadding="8" class="think"><tr><td class="think">'
+            "<i>Thinking</i><br>%s</td></tr></table>" % html.escape(reasoning).replace("\n", "<br>"))
+
+
+def rich_css():
+    """The stylesheet for chat and Markdown views: code blocks, tables and
+    thinking in the theme's colours."""
+    from .theme import THEME
+    if not THEME.active():
+        return ".think { color: gray; }"
+    t = THEME.t
+    return ("pre { background-color: %(muted)s; }"
+            " table { border-color: %(border)s; border-style: solid; }"
+            " td.think { background-color: %(muted)s; color: %(muted_fg)s; }"
+            " a { color: %(link)s; }" % dict(t, link=THEME.status("blue")))
+
+
+def set_rich_html(view, text):
+    """setHtml with rich_css(): the stylesheet must be in place first."""
+    view.document().setDefaultStyleSheet(rich_css())
+    view.setHtml(text)
+
+
 # --- dialogs -----------------------------------------------------------------------
 
 
@@ -643,6 +681,18 @@ class Dialog(QDialog):
         QTimer.singleShot(0, self.deleteLater)
         return result
 
+    def showEvent(self, ev):
+        # The button that accepts (OK, Save, Add) is the dialog's primary
+        # action; marked once, not by focus, so it never changes as you tab.
+        if not getattr(self, "_variants_set", False):
+            self._variants_set = True
+            for box in self.findChildren(QDialogButtonBox):
+                for b in box.buttons():
+                    if b.property("variant") is None and box.buttonRole(b) in (
+                            QDialogButtonBox.ButtonRole.AcceptRole, QDialogButtonBox.ButtonRole.YesRole):
+                        set_variant(b, "primary")
+        super().showEvent(ev)
+
 
 class TextDialog(Dialog):
     """Shows text (or Markdown) with Copy and an optional Save."""
@@ -655,7 +705,7 @@ class TextDialog(Dialog):
         view = QTextEdit()
         view.setReadOnly(True)
         if markdown:
-            view.setMarkdown(text)
+            set_rich_html(view, markdown_html(text))
         else:
             view.setPlainText(text)
             if mono:

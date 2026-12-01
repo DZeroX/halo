@@ -121,7 +121,9 @@ style, saying why in the Appearance menu. Native mode follows desktop font
 and colour changes as they happen. The tray menu keeps the desktop's icons,
 since Plasma draws it in the panel's colours. If the cache can't be
 written, the theme's images go to a private folder in the runtime directory.
-Quitting while a background read is still running no longer aborts the app,
+Dialogs highlight their OK button. In Chat, Compare and model cards, code
+blocks get a shaded background, tables thin borders, and a model's thinking
+a shaded box. Quitting while a background read is still running no longer aborts the app,
 and it waits only for reads already under way.
 
 **Safety sweep of the CLI.** A review of everything outside the desktop app

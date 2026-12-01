@@ -140,8 +140,7 @@ def message_html(role, content, reasoning, model, stats, live=False):
         html.escape(model or "assistant"), html.escape(stats))
     think = ""
     if reasoning:
-        think = ("<div style='color:gray; border-left: 3px solid gray; padding-left: 6px'>"
-                 "<i>Thinking</i><br>%s</div>" % html.escape(reasoning).replace("\n", "<br>"))
+        think = W.think_html(reasoning)
     body = render_markdown_html(content) if content else ("<i style='color:gray'>…</i>" if live else "")
     return head + think + body
 
@@ -152,13 +151,7 @@ def cached_message_html(role, content, reasoning, model, stats):
 
 
 def render_markdown_html(text):
-    """Markdown to HTML via Qt, keeping the result inline-friendly."""
-    from PyQt6.QtGui import QTextDocument
-    doc = QTextDocument()
-    doc.setMarkdown(text)
-    out = doc.toHtml()
-    m = re.search(r"<body[^>]*>(.*)</body>", out, re.S)
-    return m.group(1) if m else html.escape(text)
+    return W.markdown_html(text)
 
 
 class Sampling(QGroupBox):
@@ -346,6 +339,8 @@ class ChatTab(QWidget):
         self.view = QTextBrowser()
         self.view.setOpenExternalLinks(True)
         ml.addWidget(self.view, 1)
+        from ..theme import THEME
+        THEME.changed.connect(self.show_messages)   # code blocks and thinking take the theme's colours
         self.stats = W.dim_label("")
         ml.addWidget(self.stats)
         self.input = QPlainTextEdit()
@@ -726,7 +721,7 @@ class ChatTab(QWidget):
         parts = [cached_message_html(m["role"], m.get("content") or "", m.get("reasoning") or "",
                                      m.get("model") or "", m.get("stats") or "")
                  for m in self.messages]
-        self.view.setHtml("".join(parts))
+        W.set_rich_html(self.view, "".join(parts))
         self._live_start = None
         if live or self.stream:
             # The answer being streamed goes after a mark; later updates
@@ -900,11 +895,10 @@ class CompareTab(QWidget):
             # Thinking shows greyed above the answer, as in the Chat tab.
             think = ""
             if p["reasoning"]:
-                think = ("<div style='color:gray; border-left: 3px solid gray; padding-left: 6px'>"
-                         "<i>Thinking</i><br>%s</div>" % html.escape(p["reasoning"]).replace("\n", "<br>"))
+                think = W.think_html(p["reasoning"])
             bar = p["view"].verticalScrollBar()
             value, at_bottom = bar.value(), bar.value() >= bar.maximum() - 4
-            p["view"].setHtml(think + (render_markdown_html(p["text"]) if p["text"] else ""))
+            W.set_rich_html(p["view"], think + (render_markdown_html(p["text"]) if p["text"] else ""))
             bar.setValue(bar.maximum() if at_bottom else min(value, bar.maximum()))
         except RuntimeError:
             pass   # the pane went away with a new comparison
