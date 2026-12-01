@@ -553,12 +553,20 @@ try:
         os.makedirs(p)
         make(p)
         assert _setup.is_clone(p) is False, name
-    subprocess.run(["git", "-C", other_repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True,
-                   env=dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                            GIT_COMMITTER_EMAIL="t@t"))
+    # A linked worktree shares its main repository's objects and shallow
+    # file: not a plain clone of its own either (with the user's global git
+    # config kept out of these calls).
+    genv = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    subprocess.run(["git", "-C", other_repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=genv)
     wt = os.path.join(sb, "pincheck", "worktree")
-    subprocess.run(["git", "-C", other_repo, "worktree", "add", "-q", wt], check=True)
-    assert _setup.is_clone(wt) is True, "a real linked worktree"
+    subprocess.run(["git", "-C", other_repo, "worktree", "add", "-q", wt], check=True, env=genv)
+    assert _setup.is_clone(wt) is False, "a linked worktree"
+    try:
+        _setup.clone_check(wt, _setup.BuildFailed)
+        raise SystemExit("clone_check accepted a worktree")
+    except _setup.BuildFailed as e:
+        assert "worktree, submodule" in str(e), e
     # setup with llama-server gone starts over (tested pin, no rollback
     # target, stale records removed); update keeps its rollback target.
     calls = {}

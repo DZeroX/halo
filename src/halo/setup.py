@@ -56,42 +56,24 @@ CLONE_ERRORS: dict[str, str] = {}      # folder -> why git could not say (for me
 
 
 def _own_git_dir(d: str) -> str:
-    """The repository that belongs to d alone, or '' when d/.git could lead
-    elsewhere: d/.git as a real directory (not a symlink), or a linked
-    worktree's gitfile whose target links back to d/.git (git's own
-    worktree back-link). A symlink, or a gitfile into another repository
-    (a submodule, a hand-made pointer), is not d's own: halo only ever makes
-    plain clones, and fetch and reset --hard must not reach anything else."""
+    """d/.git when it is a real directory (not a symlink): the plain clone
+    halo makes. Anything else is not d's own to fetch and reset in: a
+    symlink or gitfile can lead into another repository, and a linked
+    worktree or submodule shares objects, refs and the shallow file with
+    its main repository, which `fetch --depth 1` would turn shallow."""
     g = os.path.join(d, ".git")
-    if os.path.islink(g):
-        return ""
-    if os.path.isdir(g):
-        return g
-    try:
-        with open(g, "rb") as fh:
-            data = fh.read().decode("utf-8", "surrogateescape")
-    except OSError:
-        return ""
-    if not data.startswith("gitdir: "):               # git's exact prefix
-        return ""
-    target = data[len("gitdir: "):].rstrip("\r\n")   # git strips only the line end
-    target = target if os.path.isabs(target) else os.path.join(d, target)
-    try:
-        with open(os.path.join(target, "gitdir"), "rb") as fh:
-            back = fh.read().decode("utf-8", "surrogateescape").rstrip("\r\n")
-        return target if os.path.samefile(back, g) else ""
-    except OSError:
-        return ""
+    return g if os.path.isdir(g) and not os.path.islink(g) else ""
 
 
 def is_clone(d: str) -> bool | None:
     """Whether d is a git repository of its own: True, False, or None when
     git cannot say (not installed, a folder owned by another user, a stalled
     mount; the reason goes to CLONE_ERRORS). The repository git opens must
-    be d's own (d/.git, or its gitfile's target): an empty or broken d/.git
+    be d's own: an empty or broken d/.git
     inside another repository (dotfiles kept in git) makes git open that
-    other one, and fetch and reset --hard must never reach it. Asking for
-    the repository, not the work tree, keeps core.bare out of the answer."""
+    other one, and fetch and reset --hard must never reach it. Only a real
+    d/.git directory counts (see _own_git_dir). Asking for the repository,
+    not the work tree, keeps core.bare out of the answer."""
     if not os.path.exists(os.path.join(d, ".git")):
         return False
     env = git_env()
@@ -148,6 +130,10 @@ def clone_check(d: str, die) -> bool:
     if state is None:
         raise die("git cannot read %s: %s" % (d, CLONE_ERRORS.get(d, "unknown error")))
     if not_a_clone(d, state):
+        g = os.path.join(d, ".git")
+        if os.path.islink(g) or (os.path.exists(g) and not os.path.isdir(g)):
+            raise die("%s is a worktree, submodule or linked checkout; halo needs a plain clone of its own there "
+                      "(its shallow fetch would change the repository it links to). Move it away, then try again" % d)
         raise die("%s is not a git clone of its own; move it away, then try again" % d)
     return state
 
@@ -486,15 +472,6 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
     # setup with llama-server gone starts over: the tested pin, and no
     # record of the earlier install (dropped once the new build is in).
     fresh = not update and not os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
-    if fresh:
-        # Nothing of it is installed any more: its record must not outlive a
-        # build that fails (the new one writes its own on success).
-        try:
-            os.unlink(os.path.join(h.data_dir, "llama.cpp.installed"))
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            o.warn("could not remove the earlier install's record: %s" % e)
     if clone_check(h.build_dir, o.die):
         previous = "" if fresh else llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
@@ -509,15 +486,18 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
             raise o.die("could not clone llama.cpp. Network issue?")
         checkout_pin(h, "llama.cpp", h.build_dir, repo)
-    build_llama_cpp(h, previous)
     if fresh:
-        # The rollback target of the earlier install: not this one's.
-        try:
-            os.unlink(os.path.join(h.data_dir, "last-known-good.sha"))
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            o.warn("could not remove the earlier install's rollback target: %s" % e)
+        # Nothing of the earlier install is left: both its records go
+        # together, so a build that fails leaves no half of them behind (the
+        # new build writes its own on success).
+        for f in ("llama.cpp.installed", "last-known-good.sha"):
+            try:
+                os.unlink(os.path.join(h.data_dir, f))
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                o.warn("could not remove %s of the earlier install: %s" % (f, e))
+    build_llama_cpp(h, previous)
 
 
 def checkout_pin(h: Halo, name: str, d: str, repo: str) -> None:
