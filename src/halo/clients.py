@@ -179,6 +179,14 @@ def cmd_export(h: Halo, args: list[str]) -> None:
             host = "localhost"
         url = "http://%s:%s/v1" % (host, h.var("HALO_PORT"))
     key = S.apikey_first(h)
+    if not key and write:
+        # The router always requires a key: write the real one, not a
+        # placeholder that stops working when the router gets its key.
+        from . import swapconfig
+        name = swapconfig.ensure_api_key(h)
+        if name:
+            swapconfig.notice(h, swapconfig.created_key_note(name) + "; restart the router to use it: halo restart")
+        key = S.apikey_first(h)
     rows = export_rows(h)
     if not rows and target != "mcp":
         raise o.die("no models downloaded yet. Run: halo models pull all")
@@ -192,7 +200,9 @@ def cmd_export(h: Halo, args: list[str]) -> None:
             second = s
             break
     names = S.apikey_names(h)
-    hint = ("Contains the API key '%s'; keep the file private." % names[0]) if key else ""
+    hint = ("Contains the API key '%s'; keep the file private." % names[0]) if key else (
+        "No API key yet, so this shows the placeholder 'local'. 'halo restart' creates the key; "
+        "then run this again, or use --write.")
     k = key or "local"
     mode, command, steps, content, path = "write", "", [], "", ""
     if target == "pi":

@@ -143,6 +143,17 @@ run --json models flags qwen3.6-35b --set ctx=8192 >"$sb/out" 2>"$sb/err"
 check "a --json command that writes the config makes one too" grep -q '^HALO_KEY_local=' "$sb/cfg/halo/apikeys.env"
 check "and its events stay JSON" bash -c "jq -e . '$sb/out' >/dev/null"
 check "with the note as an event" bash -c "jq -e 'select(.ev == \"warn\") | .msg | test(\"created the API key\")' '$sb/out' >/dev/null"
+# Exports carry the real key, never a placeholder the router would refuse.
+rm -f "$sb/cfg/halo/apikeys.env"
+out=$(run --json export env)
+check "a printed export without a key says how to get one" jqe '.hint | test("halo restart")' "$out"
+check "and creates no key" test ! -e "$sb/cfg/halo/apikeys.env"
+run export env --write --yes >/dev/null 2>&1
+check "export --write creates the key it needs" grep -q '^HALO_KEY_local=sk-' "$sb/cfg/halo/apikeys.env"
+check "and writes that key, not the placeholder" bash -c "grep -q \"HALO_API_KEY=\$(grep -o 'sk-[A-Za-z0-9_-]*' '$sb/cfg/halo/apikeys.env' | head -1)\" '$sb/cfg/halo/halo.env' 2>/dev/null || grep -rq \"\$(grep -o 'sk-[A-Za-z0-9_-]*' '$sb/cfg/halo/apikeys.env' | head -1)\" '$sb/home' '$sb/cfg'"
+# A refused extra flag is named.
+run models flags qwen3.6-35b --set "extra=--top-k 20 --tools all" >/dev/null
+check "a refused extra flag is named" grep -q -- "--tools" "$sb/stderr"
 out=$(run apikey revoke local --yes); rc=$?
 expect "revoking the last key works" "$rc" "0"
 check "it says a new one took its place" grep -q "that was the last key" <<<"$out"

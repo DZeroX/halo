@@ -212,8 +212,9 @@ def models_flags_set(h: Halo, args: list[str]) -> None:
             if v not in S.CACHE_TYPES:
                 raise o.usage("%s must be one of: f32 f16 bf16 q8_0 q4_0 q4_1 iq4_nl q5_0 q5_1" % k)
         elif k == "extra":
-            if not S.valid_extra_flags(v):
-                raise o.usage("extra must be llama-server flags like '--flag' or '--flag value'")
+            problem = S.extra_flags_problem(v)
+            if problem:
+                raise o.usage("extra: %s" % problem)
         else:
             raise o.usage("unknown key '%s' (keys: %s)" % (k, OVERRIDE_KEYS))
     for k in unsets:
