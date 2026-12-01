@@ -527,9 +527,14 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
     Nothing is ever replaced: every file is created new, and a name taken
     meanwhile moves on to NAME_2 and so on."""
     kind = S.slot_kind(h, slot)
-    res = job.get("result") or {}
-    fmt = res.get("output_format") or body.get("output_format") or ("avi" if kind == "video" else "png")
-    blobs = [res.get("b64_json")] if kind == "video" else [i.get("b64_json") for i in res.get("images") or []]
+    # The server's answer is checked, never trusted: odd values become a
+    # GenError (which every caller reports), not a crash.
+    res = job.get("result")
+    res = res if isinstance(res, dict) else {}
+    server_fmt = res.get("output_format")
+    fmt = server_fmt or body.get("output_format") or ("avi" if kind == "video" else "png")
+    images = res.get("images") if isinstance(res.get("images"), list) else []
+    blobs = [res.get("b64_json")] if kind == "video" else [i.get("b64_json") for i in images if isinstance(i, dict)]
     blobs = [b for b in blobs if isinstance(b, str) and b]
     if not blobs:
         raise GenError("the job finished without any output")
@@ -546,12 +551,16 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             "frames": body.get("video_frames"), "fps": body.get("fps"), "lora": body.get("lora"),
             # A format the server named that halo does not know: the file is
             # named after what halo asked for, so say what it really holds.
-            **({"server_format": str(fmt)[:40]} if not (isinstance(fmt, str) and fmt in EXT) else {}),
-            "seconds": round((job.get("progress") or {}).get("elapsed_ms", 0) / 1000, 1),
+            **({"server_format": str(server_fmt)[:40]}
+               if server_fmt and not (isinstance(server_fmt, str) and server_fmt in EXT) else {}),
+            "seconds": _elapsed(job),
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     paths = []
     for i, (b, want) in enumerate(zip(blobs, planned_paths(h, kind, body, out, len(blobs), ext), strict=True)):
-        data = base64.b64decode(b)
+        try:
+            data = base64.b64decode(b, validate=True)
+        except (ValueError, TypeError):
+            raise GenError("the server's output is not valid base64") from None
         p = want
         while True:
             try:
@@ -574,6 +583,12 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             break
         paths.append(p)
     return paths
+
+
+def _elapsed(job: dict[str, Any]) -> float:
+    prog = job.get("progress")
+    ms = prog.get("elapsed_ms") if isinstance(prog, dict) else None
+    return round(ms / 1000, 1) if isinstance(ms, (int, float)) else 0.0
 
 
 def generate(h: Halo, kind: str, opts: dict[str, Any], slot: str = "", out: str = "",

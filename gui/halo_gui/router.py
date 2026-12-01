@@ -34,9 +34,10 @@ def api_key():
         return _key_cache[1]
     key = None
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8", errors="replace") as fh:
             for line in fh:
-                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line.strip())
+                # The raw line, as halo's slots.apikey_items reads it.
+                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line.rstrip("\r\n"))
                 v = m.group(1).strip() if m else ""
                 # As systemd reads it (and halo's slots.unquote_key): one pair of quotes dropped.
                 if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":

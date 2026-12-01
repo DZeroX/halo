@@ -30,10 +30,13 @@ def add_api_key(h: Halo, name: str) -> str:
     key = new_key()
     os.makedirs(h.config_dir, exist_ok=True)
     try:
-        with open(h.apikeys_file) as fh:
+        with open(h.apikeys_file, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         text = ""
+    # A same-named line (an empty HALO_KEY_x=, which counts as no key) is
+    # replaced, never left beside the new one.
+    text = "".join(ln for ln in text.splitlines(keepends=True) if not ln.startswith("HALO_KEY_%s=" % name))
     if text and not text.endswith("\n"):
         text += "\n"
     files.atomic_write(h.apikeys_file, text + "HALO_KEY_%s=%s\n" % (name, key), prefix=".apikeys.", mode=0o600)
@@ -362,7 +365,10 @@ def advertised_ctx(ctx: str, par: str, extra: str) -> int:
     flags come last on its command line, so they win. --ctx-size split over
     --parallel, unless the KV cache is unified. 0 when it cannot be known
     here (--fit-ctx, or a size of 0, which means the model's own)."""
-    toks = extra.split()
+    toks = []
+    for t in extra.split():
+        # --flag=value spells the same as --flag value.
+        toks += t.split("=", 1) if t.startswith("-") and "=" in t else [t]
     unified = False
     for i, t in enumerate(toks):
         nxt = toks[i + 1] if i + 1 < len(toks) else ""
@@ -374,7 +380,7 @@ def advertised_ctx(ctx: str, par: str, extra: str) -> int:
             unified = True
         elif t in ("--no-kv-unified", "-no-kvu"):
             unified = False
-        elif t == "--fit-ctx":
+        elif t in ("--fit-ctx", "-fitc"):
             return 0
     if not (ctx.isdigit() and par.isdigit()) or int(ctx) == 0:
         return 0

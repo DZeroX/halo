@@ -678,19 +678,9 @@ def spec_flags_for(h: Halo, slots: list[str]) -> str:
 
 
 def apikey_names(h: Halo) -> list[str]:
-    try:
-        if os.path.getsize(h.apikeys_file) == 0:
-            return []
-        with open(h.apikeys_file) as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        return []
-    out = []
-    for line in lines:
-        m = re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=", line)
-        if m:
-            out.append(m.group(1))
-    return out
+    """The keys with a value (apikey_items' rule, which the router config
+    and the servers' key file use too): an empty HALO_KEY_x= is no key."""
+    return [n for n, _v in apikey_items(h)]
 
 
 def unquote_key(v: str) -> str:
@@ -707,7 +697,7 @@ def apikey_items(h: Halo) -> list[tuple[str, str]]:
     """(name, value) for every key with a value, in file order."""
     out = []
     try:
-        with open(h.apikeys_file) as fh:
+        with open(h.apikeys_file, encoding="utf-8", errors="replace") as fh:
             lines = fh.read().splitlines()
     except OSError:
         return out

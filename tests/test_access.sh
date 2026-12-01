@@ -241,11 +241,13 @@ run _regen >/dev/null
 check "a key with no value is left out of the router config" lacks 'HALO_KEY_old'
 check "  the others stay" has 'HALO_KEY_q'
 
-# No usable key: refuse, rather than start servers with none.
+# An empty value is no key: a real one replaces it, never beside it.
 printf 'HALO_KEY_local=\n' >"$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null; rc=$?
-check "an empty key value is refused" bash -c "[ $rc -ne 0 ] && grep -q 'no usable API key' '$sb/stderr'"
-check "  and the key file is not emptied" test -s "$keys"
+expect "an empty key is replaced by a real one" "$rc" "0"
+expect "  one line for it, not two" "$(grep -c '^HALO_KEY_local=' "$sb/cfg/halo/apikeys.env")" "1"
+check "  and the servers get it" grep -q '^sk-' "$keys"
+expect "  every reader agrees it exists" "$(run apikey show local | grep -c '^sk-')" "1"
 cp "$sb/apikeys.save" "$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null
 # What /v1/models advertises: per-request context, text out, tools.
@@ -258,10 +260,25 @@ check "  a unified cache advertises it whole" has "context: 65536"
 run models flags qwen3.6-35b --set "extra=--parallel 4" >/dev/null
 check "  --parallel in the extra flags counts (it wins on the command line)" has "context: 16384"
 run models flags qwen3.6-35b --unset parallel --unset ctx --unset extra >/dev/null 2>&1
-check "server answers are checked" python3 - "$repo" <<'PY'
-import sys
+check "server answers are checked" python3 - "$repo" "$sb" <<'PY'
+import os, sys
 sys.path.insert(0, sys.argv[1] + "/src")
-from halo import gen
+from halo import context, gen
+os.environ.update({"HOME": sys.argv[2] + "/home", "XDG_CONFIG_HOME": sys.argv[2] + "/cfg",
+                   "XDG_DATA_HOME": sys.argv[2] + "/data"})
+h = context.Halo({})
+body = {"prompt": "p", "seed": 1, "width": 8, "height": 8, "output_format": "png"}
+out = sys.argv[2] + "/home/genout/"
+# Odd answers: a GenError, never a crash; a null elapsed time still saves.
+for job in ({"result": "x"}, {"result": {"images": ["x"]}}, {"result": {"images": [{"b64_json": "!!"}]}}):
+    try:
+        gen.save(h, "paint", body, job, out)
+        sys.exit("saved a bad answer: %r" % job)
+    except gen.GenError:
+        pass
+files = gen.save(h, "paint", body, {"result": {"images": [{"b64_json": "UE5H"}]}, "progress": {"elapsed_ms": None}}, out)
+if not files:
+    sys.exit("nothing saved")
 ok = gen.valid_job_id("job_18c_00000001") and not gen.valid_job_id("x" * 129) \
     and not gen.valid_job_id("../x") and not gen.valid_job_id(None)
 ok = ok and gen.media_ext({"output_format": "png/../../x"}) == "png" and gen.media_ext({}, "video") == "avi"
