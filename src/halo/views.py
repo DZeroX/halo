@@ -205,10 +205,10 @@ def models_options_json(h: Halo) -> dict[str, Any]:
 
 # -- version, status, state -----------------------------------------------------------
 
-def _run(cmd: list[str]) -> subprocess.CompletedProcess | None:
+def _run(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess | None:
     try:
         return subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              text=True, timeout=30)
+                              text=True, timeout=30, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -227,8 +227,9 @@ def llama_swap_version(h: Halo) -> str:
 
 def version_json(h: Halo) -> dict[str, Any]:
     sha = ""
-    if os.path.isdir(os.path.join(h.build_dir, ".git")):
-        r = _run(["git", "-C", h.build_dir, "rev-parse", "--short", "HEAD"])
+    from .setup import git_env, is_clone
+    if is_clone(h.build_dir):
+        r = _run(["git", "-C", h.build_dir, "rev-parse", "--short", "HEAD"], env=git_env())
         sha = r.stdout.strip() if r and r.returncode == 0 else ""
     lkg = ""
     try:

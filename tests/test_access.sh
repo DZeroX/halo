@@ -500,13 +500,28 @@ try:
     assert note() == "", "no origin"
     import shutil as _sh
     _sh.rmtree(h.build_dir)
-    # build_dir without .git inside a parent repository whose origin is the
-    # pinned one: never the parent's origin.
+    assert note() == "", "no clone"
+    # An empty .git inside a parent repository whose origin is the pinned
+    # one: not a clone, never the parent's origin, never fetched or reset.
+    from halo import setup as _setup
     parent = os.path.dirname(h.build_dir)
     subprocess.run(["git", "-C", parent, "init", "-q"], check=True)
     subprocess.run(["git", "-C", parent, "remote", "add", "origin", lock["repo"]], check=True)
-    os.makedirs(h.build_dir)
+    os.makedirs(os.path.join(h.build_dir, ".git"))
+    assert not _setup.is_clone(h.build_dir) and _setup.clone_origin(h.build_dir) == "", "an empty .git"
+    assert _setup.not_a_clone(h.build_dir), "setup refuses to fetch, reset or clone there"
     assert note() == "", "a parent repository's origin is never the clone's"
+    # GIT_DIR pointing at another repository changes nothing.
+    _sh.rmtree(h.build_dir)
+    os.makedirs(h.build_dir)
+    subprocess.run(["git", "-C", h.build_dir, "init", "-q"], check=True)
+    subprocess.run(["git", "-C", h.build_dir, "remote", "add", "origin", "https://example.org/fork/llama.cpp"], check=True)
+    os.environ["GIT_DIR"] = os.path.join(parent, ".git")
+    try:
+        assert _setup.is_clone(h.build_dir) and "fork" in _setup.clone_origin(h.build_dir), "GIT_DIR ignored"
+        assert note() == "", "the clone's own (fork) origin, not GIT_DIR's"
+    finally:
+        os.environ.pop("GIT_DIR")
     _sh.rmtree(os.path.join(parent, ".git"))
 finally:
     import shutil

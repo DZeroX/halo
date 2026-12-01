@@ -44,11 +44,37 @@ def git_env() -> dict[str, str]:
     """The environment for halo's git calls: without the variables that
     point git at another repository or another config (a git hook, a
     worktree shell), so `git -C dir` reads dir's own repository."""
+    # Only what relocates the repository: config passed this way (a proxy, a
+    # mirror) is the user's and stays, for every git call alike.
     drop = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CONFIG_PARAMETERS",
-            "GIT_CONFIG_COUNT")
-    return {k: v for k, v in os.environ.items()
-            if k not in drop and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_PREFIX")
+    return {k: v for k, v in os.environ.items() if k not in drop}
+
+
+def is_clone(d: str) -> bool:
+    """Whether d is the top of its own git repository. git is stopped from
+    looking above d, so an empty or broken d/.git inside another repository
+    (dotfiles kept in git) is never taken for a clone: fetch and reset --hard
+    must never reach that other repository."""
+    if not os.path.exists(os.path.join(d, ".git")):
+        return False
+    env = git_env()
+    env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(d))
+    try:
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+    except OSError:
+        return False
+    try:
+        return r.returncode == 0 and os.path.samefile(r.stdout.strip(), d)
+    except OSError:
+        return False
+
+
+def not_a_clone(d: str) -> bool:
+    """d exists with content but is not a clone of its own: never fetch,
+    reset or clone into it."""
+    return os.path.isdir(d) and bool(os.listdir(d)) and not is_clone(d)
 
 
 def capture(argv: list[str]) -> tuple[int, str]:
@@ -61,7 +87,7 @@ def capture(argv: list[str]) -> tuple[int, str]:
 
 
 def git(*args: str) -> int:
-    return run(["git", *args])
+    return run(["git", *args], env=git_env())
 
 
 # -- setup ---------------------------------------------------------------------------
@@ -186,10 +212,11 @@ def _read_installed_file(h: Halo) -> str:
 def llama_installed_sha(h: Halo) -> str:
     """The installed commit: llama.cpp.installed, halo's record, and only
     then the clone's HEAD (for an install from before either was kept)."""
-    sha = recorded_llama_commit(h)
+    have_server = os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
+    sha = recorded_llama_commit(h) if have_server else ""
     if not sha:
         sha = ""
-        if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and os.path.isdir(os.path.join(h.build_dir, ".git")):
+        if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and is_clone(h.build_dir):
             rc, out = capture(["git", "-C", h.build_dir, "rev-parse", "HEAD"])
             sha = out.strip() if rc == 0 else ""
     return sha
@@ -376,7 +403,9 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
         os.makedirs(d, exist_ok=True)
     previous = ""
     repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
-    if os.path.isdir(os.path.join(h.build_dir, ".git")):
+    if not_a_clone(h.build_dir):
+        raise o.die("%s is not a git clone of its own; move it away, then run halo setup again" % h.build_dir)
+    if is_clone(h.build_dir):
         previous = llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
             raise o.die("could not fetch llama.cpp source. Network issue?")
@@ -493,7 +522,9 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
     d = os.path.join(h.data_dir, name)
     os.makedirs(h.data_dir, exist_ok=True)
     os.makedirs(h.bin_dir, exist_ok=True)
-    if os.path.isdir(os.path.join(d, ".git")):
+    if not_a_clone(d):
+        raise BuildFailed("%s is not a git clone of its own; move it away and try again" % d)
+    if is_clone(d):
         if git("-C", d, "fetch", "--depth", "1", "origin", "master") != 0:
             raise BuildFailed("could not fetch %s. Network issue?" % name)
         if git("-C", d, "reset", "--hard", "origin/master") != 0:
@@ -631,8 +662,7 @@ AUX_BUILDS = (("whisper.cpp", "whisper-server"), ("stable-diffusion.cpp", "sd-se
 
 
 def aux_installed(h: Halo, name: str, target: str) -> bool:
-    return (os.path.isdir(os.path.join(h.data_dir, name, ".git"))
-            and os.access(os.path.join(h.bin_dir, target), os.X_OK))
+    return is_clone(os.path.join(h.data_dir, name)) and os.access(os.path.join(h.bin_dir, target), os.X_OK)
 
 
 def hf_venv_python(h: Halo) -> str:
@@ -729,7 +759,7 @@ def same_repo(a: str, b: str) -> bool:
 def clone_origin(d: str) -> str:
     """The origin a clone was configured with (insteadOf rewrites aside), or
     '' when d is not a clone; never a parent repository's."""
-    if not os.path.exists(os.path.join(d, ".git")):     # a directory, or a worktree's gitfile
+    if not is_clone(d):
         return ""
     rc, out = capture(["git", "-C", d, "config", "--get", "remote.origin.url"])
     return out.strip() if rc == 0 else ""
@@ -814,7 +844,7 @@ def update_check(h: Halo) -> None:
     o = h.out
     # The commit the installed binaries came from: after a failed or refused
     # build the clone already sits at the newer commit.
-    local = llama_installed_sha(h) if os.path.isdir(os.path.join(h.build_dir, ".git")) else ""
+    local = llama_installed_sha(h) if is_clone(h.build_dir) else ""
     _rc, out = capture(["git", "ls-remote", h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp"),
                        "refs/heads/master"])
     remote = out.split("\t", 1)[0].strip() if out else ""
@@ -931,7 +961,7 @@ def update_rollback(h: Halo) -> None:
     lkg_file = os.path.join(h.data_dir, "last-known-good.sha")
     if not os.path.isfile(lkg_file):
         raise o.die("no previous build recorded; nothing to roll back to")
-    if not os.path.isdir(os.path.join(h.build_dir, ".git")):
+    if not is_clone(h.build_dir):
         raise o.die("llama.cpp is not built yet. Run: halo setup")
     with open(lkg_file) as fh:
         target = fh.readline().rstrip("\n")
