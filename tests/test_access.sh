@@ -346,7 +346,7 @@ check "  a unified cache advertises it whole" has "context: 65536"
 run models flags qwen3.6-35b --set "extra=--parallel 4" >/dev/null
 check "  --parallel in the extra flags counts (it wins on the command line)" has "context: 16384"
 run models flags qwen3.6-35b --unset parallel --unset ctx --unset extra >/dev/null 2>&1
-check "doctor reads the unit's key files from systemd, or by its rules" python3 - "$repo" "$sb" <<'PY'
+check "doctor takes the unit's key files from systemd, and only for halo's unit" python3 - "$repo" "$sb" <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[1] + "/src")
 sb = sys.argv[2]
@@ -355,7 +355,7 @@ os.makedirs(stub, exist_ok=True)
 with open(stub + "/systemctl", "w") as fh:
     fh.write('#!/bin/sh\n[ -n "$STUB_SHOW" ] || exit 1\nprintf "%b" "$STUB_SHOW"\n')
 os.chmod(stub + "/systemctl", 0o755)
-os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/u cfg", "XDG_DATA_HOME": sb + "/data",
+os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/u//cfg", "XDG_DATA_HOME": sb + "/data",
                    "PATH": stub + ":" + os.environ["PATH"]})
 from halo import context, upstream
 def state(show=""):
@@ -363,47 +363,37 @@ def state(show=""):
     h = context.Halo({})
     return h, upstream.unit_state(h)
 h, st = state()
-unit = h.unit_dir + "/" + h.service
-assert st is None, "no unit file: no unit"
-os.makedirs(unit + ".d", exist_ok=True)
-# Without systemd, by its rules: [Service] only, the whole line a path (spaces too), normalised.
-os.rmdir(unit + ".d")
-open(unit, "w").write("[Unit]\nEnvironmentFile=-/nope\n[Service]\nEnvironmentFile=-%s\n"
-                      % h.router_env_file.replace("/halo/", "/halo//"))
+unit = os.path.normpath(h.unit_dir + "/" + h.service)
+assert st is None, "no unit file: nothing to say"
+os.makedirs(h.unit_dir, exist_ok=True)
+open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
 h, st = state()
-assert st["loads"] == [h.router_env_file], st
-os.chmod(unit, 0)
-h, st = state()
-assert st["loads"] is None, "an unreadable unit cannot be judged"
-os.chmod(unit, 0o644)
-# A drop-in directory anywhere systemd looks: without systemd, cannot tell.
-os.makedirs(unit + ".d", exist_ok=True)
-open(unit + ".d/x.conf", "w").write("[Service]\nEnvironmentFile=\n")
-h, st = state()
-assert st["loads"] is None and st["file_loads"] == [h.router_env_file], st
-os.unlink(unit + ".d/x.conf")
-# With systemd describing halo's own unit file, its answer counts.
-show = "FragmentPath=%s\\nNeedDaemonReload=no\\nDropInPaths=%s/d.conf\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
-h, st = state(show % (unit, unit + ".d", h.apikeys_file))
-assert st["loads"] == [h.apikeys_file] and st["dropins"] == [unit + ".d/d.conf"] and not st["reload"], st
-# A reload pending: judged by the unit file, which applies after it.
-h, st = state(show.replace("NeedDaemonReload=no", "NeedDaemonReload=yes") % (unit, unit + ".d", h.apikeys_file))
-assert st["reload"] and upstream.unit_loads_router_env(h), st
-h, st = state(show.replace("NeedDaemonReload=no", "NeedDaemonReload=yes") % (unit, unit + ".d", h.router_env_file))
-assert st["reload"], st
-# systemd describing another unit file (another XDG_CONFIG_HOME): the file is read instead.
-os.rmdir(unit + ".d")
-h, st = state(show % ("/elsewhere/halo-swap.service", "/elsewhere", h.apikeys_file))
-assert st["loads"] == [h.router_env_file], st
+assert st is None, "no systemd: nothing to say"
+show = "FragmentPath=%s\\nNeedDaemonReload=%s\\nDropInPaths=%s\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
+h, st = state(show % ("/elsewhere/halo-swap.service", "no", "", h.router_env_file))
+assert st is None, "systemd describing another unit file: nothing to say"
+h, st = state(show % (unit, "no", "", os.path.normpath(h.router_env_file)))
+assert st["loads"] and upstream.unit_loads_router_env(h), "halo's unit, paths compared normalised"
+h, st = state(show % (unit, "yes", "", h.router_env_file))
+assert st["reload"] and not upstream.unit_loads_router_env(h), "a reload pending: no key verdict yet"
+h, st = state(show % (unit, "no", unit + ".d/my x.conf", h.apikeys_file))
+assert st["dropins"] and not upstream.unit_loads_router_env(h), st
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
 check "doctor's check names a key variable router.env lacks" python3 - "$repo" "$sb" <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[1] + "/src")
-os.environ.update({"HOME": sys.argv[2] + "/home", "XDG_CONFIG_HOME": sys.argv[2] + "/cfg",
-                   "XDG_DATA_HOME": sys.argv[2] + "/data"})
+sb = sys.argv[2]
+os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/cfg", "XDG_DATA_HOME": sb + "/data",
+                   "PATH": sb + "/stubctl:" + os.environ["PATH"]})
 from halo import context, upstream
-missing = upstream.config_keys_missing(context.Halo({}))
+h = context.Halo({})
+unit = os.path.join(h.unit_dir, h.service)
+os.makedirs(h.unit_dir, exist_ok=True)
+open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
+# systemd (the stub) reports halo's unit loading router.env.
+os.environ["STUB_SHOW"] = "FragmentPath=%s\\nNeedDaemonReload=no\\nDropInPaths=\\nEnvironmentFiles=%s (ignore_errors=yes)\\n" % (unit, h.router_env_file)
+missing = upstream.config_keys_missing(h)
 sys.exit(0 if missing and all(m.startswith("HALO_KEY_") for m in missing) else 1)
 PY
 mv "$sb/router.env.save" "$sb/cfg/halo/router.env"
