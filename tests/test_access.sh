@@ -385,6 +385,11 @@ try:
     assert st == {"unknown": "/nowhere/halo-swap.service"}, "a path that cannot be compared"
     out = report(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
     assert "could not compare" in out and "[warn]" not in out and "[fail]" not in out, out
+    # Quiet: notes are left out, and a section with nothing else prints nothing.
+    os.environ["HALO_QUIET"] = "1"
+    out = report(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
+    del os.environ["HALO_QUIET"]
+    assert out == "", out
     h, st = state(show % (other, "no", "", h.router_env_file))
     assert st == {"other": other} and not upstream.unit_loads_router_env(h), st
     out = report(show % (other, "no", "", h.router_env_file))

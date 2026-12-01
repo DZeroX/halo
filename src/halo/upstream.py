@@ -183,8 +183,8 @@ def unit_state(h: Halo) -> dict | None:
     (copying its lookup rules here would always miss a case). None: no
     unit file, or systemd cannot be asked. {"other": path}: systemd runs a
     different, existing unit file. {"unseen": True}: systemd finds no unit
-    file of that name (it has not rescanned since the file was written, or
-    it looks in another config directory).
+    file of that name (most likely it looks in another config directory; an
+    older systemd may not have rescanned since the file was written).
     {"unknown": path}: systemd names a file halo cannot compare with its own.
     {"reload": True}: it holds an older copy; nothing else is judged until a
     daemon-reload. Otherwise {"reload": False, "loads": the key files it
@@ -207,7 +207,7 @@ def unit_state(h: Halo) -> dict | None:
         if frag and re.search(r"(?m)^NeedDaemonReload=yes$", r.stdout):
             state = {"reload": True}          # an older copy: a reload first
         elif frag and not frag.group(1):
-            state = {"unseen": True}          # not rescanned yet, or another config directory
+            state = {"unseen": True}          # another config directory, or an older systemd not rescanned
         elif frag and same is False:
             state = {"other": frag.group(1)}
         elif frag and same is None:
@@ -251,9 +251,40 @@ def config_keys_missing(h: Halo) -> list[str]:
     return sorted(set(re.findall(r"\$\{env\.(HALO_KEY_[A-Za-z0-9_]*)\}", text)) - have)
 
 
+class _Section:
+    """Output for one doctor section whose heading prints only before its
+    first line that shows (notes do not show in quiet mode), so a section
+    with nothing to say prints nothing at all."""
+
+    def __init__(self, out, title: str) -> None:
+        self.out, self.title, self.opened = out, title, False
+
+    def _open(self) -> None:
+        if not self.opened:
+            self.opened = True
+            self.out.say(self.title)
+
+    def ok(self, msg: str) -> None:
+        self._open()
+        self.out.ok(msg)
+
+    def warn(self, msg: str) -> None:
+        self._open()
+        self.out.warn(msg)
+
+    def bad(self, msg: str) -> None:
+        self._open()
+        self.out.bad(msg)
+
+    def note(self, msg: str) -> None:
+        if not self.out.quiet:
+            self._open()
+            self.out.note(msg)
+
+
 def compatibility_report(h: Halo) -> None:
     """doctor's check that the installed binaries take what halo generates."""
-    o = h.out
+    o = _Section(h.out, "Compatibility")
     server = os.path.join(h.bin_dir, "llama-server")
     swap = os.path.join(h.bin_dir, "llama-swap")
     st = unit_state(h)
@@ -265,11 +296,6 @@ def compatibility_report(h: Halo) -> None:
     unit_off = bool(st and "loads" in st and not reload
                     and os.path.normpath(h.router_env_file) not in st["loads"])
     unasked = st is None and os.path.isfile(os.path.join(h.unit_dir, h.service))
-    # unasked and unknown only add notes, which quiet mode leaves out.
-    if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK) or unit_off or missing_keys or reload
-            or other or unseen or ((unasked or unknown) and not o.quiet)):
-        return
-    o.say("Compatibility")
     # The unit and the key files first: they matter even without binaries.
     if unasked:
         o.note("could not ask systemd about %s (no user session bus?); skipped its key-file check" % h.service)
@@ -279,8 +305,8 @@ def compatibility_report(h: Halo) -> None:
         o.note("Another copy takes precedence, or systemd uses another config directory; skipped the key-file check")
     if unseen:
         o.warn("systemd finds no %s; halo writes it to %s" % (h.service, h.unit_dir))
-        o.note("If the file is new: systemctl --user daemon-reload, then halo doctor again. Otherwise systemd "
-               "uses another config directory (XDG_CONFIG_HOME). Skipped the key-file check")
+        o.note("systemd most likely uses another config directory (XDG_CONFIG_HOME); with an older systemd, "
+               "a new file needs: systemctl --user daemon-reload. Skipped the key-file check")
     if unknown:
         o.note("could not compare systemd's unit file %s with halo's; skipped the key-file check" % unknown)
     if reload:
