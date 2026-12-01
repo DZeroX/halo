@@ -183,7 +183,8 @@ def unit_state(h: Halo) -> dict | None:
     (copying its lookup rules here would always miss a case). None: no
     unit file, or systemd cannot be asked. {"other": path}: systemd runs a
     different, existing unit file. {"unseen": True}: systemd finds no unit
-    file of that name (it does not look where halo writes it).
+    file of that name (it has not rescanned since the file was written, or
+    it looks in another config directory).
     {"unknown": path}: systemd names a file halo cannot compare with its own.
     {"reload": True}: it holds an older copy; nothing else is judged until a
     daemon-reload. Otherwise {"reload": False, "loads": the key files it
@@ -206,7 +207,7 @@ def unit_state(h: Halo) -> dict | None:
         if frag and re.search(r"(?m)^NeedDaemonReload=yes$", r.stdout):
             state = {"reload": True}          # an older copy: a reload first
         elif frag and not frag.group(1):
-            state = {"unseen": True}          # systemd does not look where halo writes it
+            state = {"unseen": True}          # not rescanned yet, or another config directory
         elif frag and same is False:
             state = {"other": frag.group(1)}
         elif frag and same is None:
@@ -264,8 +265,9 @@ def compatibility_report(h: Halo) -> None:
     unit_off = bool(st and "loads" in st and not reload
                     and os.path.normpath(h.router_env_file) not in st["loads"])
     unasked = st is None and os.path.isfile(os.path.join(h.unit_dir, h.service))
+    # unasked and unknown only add notes, which quiet mode leaves out.
     if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK) or unit_off or missing_keys or reload
-            or unasked or other or unseen or unknown):
+            or other or unseen or ((unasked or unknown) and not o.quiet)):
         return
     o.say("Compatibility")
     # The unit and the key files first: they matter even without binaries.

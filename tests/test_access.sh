@@ -355,7 +355,7 @@ os.makedirs(stub, exist_ok=True)
 with open(stub + "/systemctl", "w") as fh:
     fh.write('#!/bin/sh\n[ -n "$STUB_SHOW" ] || exit 1\nprintf "%b" "$STUB_SHOW"\n')
 os.chmod(stub + "/systemctl", 0o755)
-os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/u//cfg", "XDG_DATA_HOME": sb + "/data",
+os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/unitcheck//cfg", "XDG_DATA_HOME": sb + "/data",
                    "PATH": stub + ":" + os.environ["PATH"]})
 from halo import context, service, upstream
 def state(show=""):
@@ -397,7 +397,7 @@ try:
     h, st = state(show % ("", "no", "", ""))
     assert st == {"unseen": True}, "systemd finds no unit of that name: not a reload"
     out = report(show % ("", "no", "", ""))
-    assert "finds no" in out and "another config directory" in out, out
+    assert "finds no" in out and "daemon-reload" in out and "another config directory" in out, out
     h, st = state(show % (unit, "no", unit + ".d/my x.conf", h.apikeys_file))
     assert st["dropins"] and not upstream.unit_loads_router_env(h), st
     # halo's own unit with a drop-in overriding it: a restart will not help.
@@ -416,7 +416,7 @@ finally:
             os.unlink(f)
     import shutil
     shutil.rmtree(os.path.dirname(other), ignore_errors=True)
-    shutil.rmtree(sb + "/u", ignore_errors=True)      # this check's XDG_CONFIG_HOME tree
+    shutil.rmtree(sb + "/unitcheck", ignore_errors=True)      # this check's XDG_CONFIG_HOME tree
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
 check "doctor's check names a key variable router.env lacks" python3 - "$repo" "$sb" <<'PY'
