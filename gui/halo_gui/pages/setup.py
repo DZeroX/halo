@@ -93,10 +93,10 @@ class SetupPage(Page):
         def got(d):
             lc, ls = d.get("llama_cpp") or {}, d.get("llama_swap") or {}
             parts = []
-            if lc.get("problem"):
+            if lc.get("local") is None:
+                parts.append("llama.cpp: not built" + ("; first: %s" % lc["problem"] if lc.get("problem") else ""))
+            elif lc.get("problem"):
                 parts.append("llama.cpp: %s" % lc["problem"])
-            elif lc.get("local") is None:
-                parts.append("llama.cpp: not built")
             elif lc.get("remote") is None:
                 parts.append("llama.cpp: newest commit unknown")
             else:

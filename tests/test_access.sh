@@ -762,13 +762,20 @@ try:
             _setup.ls_remote_head = lambda url: (0, "7777777\trefs/remotes/origin/HEAD\n", "")
             assert _setup.remote_newest("file:///x") == ""
             assert "names no default branch" in _setup.remote_head("file:///x")[1]
-            _setup.ls_remote_head = real_cap2
             # Unreachable: git's own reason, with any token left out of the URL.
+            # (git is not asked: its answer is stubbed, offline.)
             sec = "https://bob:SECRET@example.invalid/r.git"
+            _setup.ls_remote_head = lambda url: (128, "", "fatal: unable to access '%s/': Could not resolve host\n"
+                                                 "fatal: Could not read from remote repository.\n" % url)
             sha, why = _setup.remote_head(sec)
-            assert sha == "" and "SECRET" not in why and "example.invalid/r.git" in why, why
-            assert _setup.safe_url(sec) == "https://example.invalid/r.git"
+            assert sha == "" and "SECRET" not in why and "Could not resolve host" in why, why
+            assert _setup.safe_url(sec) == "https://bob:***@example.invalid/r.git"
+            assert _setup.safe_url("ssh://git@github.com/o/r.git") == "ssh://git@github.com/o/r.git", "a login stays"
+            assert _setup.safe_url("https://h/r.git?access_token=XYZ") == "https://h/r.git?***"
+            assert _setup.safe_url("bob:TOK@host:o/r.git") == "bob:***@host:o/r.git"
             assert "SECRET" not in _setup.clone_failure(sec, "x")
+            _setup.ls_remote_head = real_cap2
+            # A URL that looks like an option is never taken as one (local, no network).
             # A URL that looks like an option is never taken as one.
             assert _setup.remote_head("--upload-pack=touch " + os.path.join(sb, "pwned"))[0] == ""
             assert not os.path.exists(os.path.join(sb, "pwned"))
@@ -796,7 +803,12 @@ try:
         assert "has no origin remote" in _setup.fetch_failure(fdir, "x")
         subprocess.run(["git", "-C", fdir, "remote", "add", "origin", "https://u:TOKEN@example.invalid/f.git"],
                        check=True)
-        msg = _setup.fetch_failure(fdir, "x")
+        real_ls2 = _setup.ls_remote_head
+        _setup.ls_remote_head = lambda url: (128, "", "fatal: repository '%s' not found\n" % url)
+        try:
+            msg = _setup.fetch_failure(fdir, "x")
+        finally:
+            _setup.ls_remote_head = real_ls2
         assert "example.invalid/f.git" in msg and "TOKEN" not in msg, msg
         _sh.rmtree(fdir)
         os.unlink(wbin)
