@@ -72,8 +72,12 @@ class Out:
         else:
             self.line("  %s[fail]%s %s" % (self.RED, self.RESET, msg))
 
+    def shows_notes(self) -> bool:
+        """Whether note() prints anything (quiet mode leaves notes out)."""
+        return not self.quiet
+
     def note(self, msg: str) -> None:
-        if self.quiet:
+        if not self.shows_notes():
             return
         if self.json:
             self.emit("note", msg)

@@ -183,8 +183,8 @@ def unit_state(h: Halo) -> dict | None:
     (copying its lookup rules here would always miss a case). None: no
     unit file, or systemd cannot be asked. {"other": path}: systemd runs a
     different, existing unit file. {"unseen": True}: systemd finds no unit
-    file of that name (most likely it looks in another config directory; an
-    older systemd may not have rescanned since the file was written).
+    file of that name (it has not rescanned since the file was written, or
+    it looks in another config directory; halo cannot tell which).
     {"unknown": path}: systemd names a file halo cannot compare with its own.
     {"reload": True}: it holds an older copy; nothing else is judged until a
     daemon-reload. Otherwise {"reload": False, "loads": the key files it
@@ -207,7 +207,7 @@ def unit_state(h: Halo) -> dict | None:
         if frag and re.search(r"(?m)^NeedDaemonReload=yes$", r.stdout):
             state = {"reload": True}          # an older copy: a reload first
         elif frag and not frag.group(1):
-            state = {"unseen": True}          # another config directory, or an older systemd not rescanned
+            state = {"unseen": True}          # not rescanned, or another config directory
         elif frag and same is False:
             state = {"other": frag.group(1)}
         elif frag and same is None:
@@ -277,7 +277,7 @@ class _Section:
         self.out.bad(msg)
 
     def note(self, msg: str) -> None:
-        if not self.out.quiet:
+        if self.out.shows_notes():
             self._open()
             self.out.note(msg)
 
@@ -305,8 +305,9 @@ def compatibility_report(h: Halo) -> None:
         o.note("Another copy takes precedence, or systemd uses another config directory; skipped the key-file check")
     if unseen:
         o.warn("systemd finds no %s; halo writes it to %s" % (h.service, h.unit_dir))
-        o.note("systemd most likely uses another config directory (XDG_CONFIG_HOME); with an older systemd, "
-               "a new file needs: systemctl --user daemon-reload. Skipped the key-file check")
+        o.note("Either systemd has not rescanned since the file was written (systemctl --user daemon-reload, "
+               "then halo doctor again) or it uses another config directory (XDG_CONFIG_HOME). "
+               "Skipped the key-file check")
     if unknown:
         o.note("could not compare systemd's unit file %s with halo's; skipped the key-file check" % unknown)
     if reload:
@@ -349,5 +350,5 @@ def compatibility_report(h: Halo) -> None:
     have = installed(h)
     sha = (have.get("llama.cpp") or {}).get("commit") or ""
     want = (lock.get("llama.cpp") or {}).get("commit") or ""
-    if sha and want and sha != want:
+    if sha and want and sha != want and (os.access(server, os.X_OK) or os.access(swap, os.X_OK)):
         o.note("llama.cpp %s is newer than the tested pin %s (halo update moved it)" % (sha[:12], want[:12]))

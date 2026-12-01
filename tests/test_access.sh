@@ -386,9 +386,15 @@ try:
     out = report(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
     assert "could not compare" in out and "[warn]" not in out and "[fail]" not in out, out
     # Quiet: notes are left out, and a section with nothing else prints nothing.
+    saved = os.environ.get("HALO_QUIET")
     os.environ["HALO_QUIET"] = "1"
-    out = report(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
-    del os.environ["HALO_QUIET"]
+    try:
+        out = report(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
+    finally:
+        if saved is None:
+            os.environ.pop("HALO_QUIET", None)
+        else:
+            os.environ["HALO_QUIET"] = saved
     assert out == "", out
     h, st = state(show % (other, "no", "", h.router_env_file))
     assert st == {"other": other} and not upstream.unit_loads_router_env(h), st
