@@ -690,7 +690,10 @@ try:
                 _setup.update_check(context.Halo({"json": True}))
         finally:
             _setup.capture = real_cap
-            os.environ.pop("HALO_LLAMA_SWAP_API", None)
+            if saved_api is None:
+                os.environ.pop("HALO_LLAMA_SWAP_API", None)
+            else:
+                os.environ["HALO_LLAMA_SWAP_API"] = saved_api
         wj = json.loads(buf.getvalue())["whisper_cpp"]
         assert wj["local"] == "4444444" and "clones it again" in (wj["problem"] or ""), wj
         # An existing aux clone without its binary takes the tested pin; with
@@ -731,6 +734,12 @@ try:
         os.makedirs(wdir)                                  # an empty folder is no sign of halo either
         assert not _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "not halo's"
         assert _setup.aux_unowned(context.Halo({}), "whisper.cpp", "whisper-server")
+        msg = _setup.aux_unowned_message(context.Halo({}), "whisper.cpp", "whisper-server", False)
+        assert "halo setup --whisper-only" in msg, msg
+        open(os.path.join(wdir, "mine"), "w").write("x")       # a foreign folder: move it away first
+        msg = _setup.aux_unowned_message(context.Halo({}), "whisper.cpp", "whisper-server", False)
+        assert "move it away" in msg and "--whisper-only" in msg, msg
+        os.unlink(os.path.join(wdir, "mine"))
         os.rmdir(wdir)
         _up.record(context.Halo({}), "whisper.cpp", {"commit": "4444444"})
         assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "halo's, source removed"

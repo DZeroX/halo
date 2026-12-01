@@ -656,9 +656,10 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
     # commit; an installed one, cloned or re-cloned, goes to the newest.
     pinned = not os.access(os.path.join(h.bin_dir, target), os.X_OK)
     if clone_check(d, BuildFailed):
-        if git("-C", d, "fetch", "--depth", "1", "origin", "master") != 0:
+        # The repository's default branch, as the first `git clone` took it.
+        if git("-C", d, "fetch", "--depth", "1", "origin", "HEAD") != 0:
             raise BuildFailed("could not fetch %s. Network issue?" % name)
-        if git("-C", d, "reset", "--hard", "origin/master") != 0:
+        if git("-C", d, "reset", "--hard", "FETCH_HEAD") != 0:
             raise BuildFailed("could not update %s" % name)
         if pinned:
             checkout_pin(h, name, d, clone_origin(d) or h.var(repo_var, default_repo))
@@ -798,20 +799,41 @@ AUX_REPOS = {"whisper.cpp": ("HALO_WHISPER_REPO", "https://github.com/ggml-org/w
              "stable-diffusion.cpp": ("HALO_SD_REPO", "https://github.com/leejet/stable-diffusion.cpp")}
 
 
-def aux_installed(h: Halo, name: str, target: str) -> bool:
-    # halo installed it: its binary is there, and so is its source or halo's
-    # record of building it (a binary someone else put there is left alone).
-    # update rebuilds it, cloning the source again when that was removed, and
-    # says why when something halo cannot use stands in the way.
+def aux_ownership(h: Halo, name: str, target: str) -> tuple[str, bool | None]:
+    """Whose the installed aux part is, with its source folder's is_clone
+    state (git is asked once): 'halo' (its binary plus halo's record or a
+    clone; a clone git cannot read counts, so that is reported), 'other' (a
+    binary halo has no sign of building, left alone) or '' (not installed).
+    update rebuilds halo's, cloning the source again when it was removed."""
     if not os.access(os.path.join(h.bin_dir, target), os.X_OK):
-        return False
-    return bool(_recorded(h, name)) or is_clone(os.path.join(h.data_dir, name)) is True
+        return "", False
+    state = is_clone(os.path.join(h.data_dir, name))
+    return ("halo" if _recorded(h, name) or state is not False else "other"), state
+
+
+def aux_installed(h: Halo, name: str, target: str) -> bool:
+    return aux_ownership(h, name, target)[0] == "halo"
 
 
 def aux_unowned(h: Halo, name: str, target: str) -> bool:
-    """Its binary is there but halo has no sign of building it (no record,
-    no clone of its own): left alone, and said so by update --check."""
-    return os.access(os.path.join(h.bin_dir, target), os.X_OK) and not aux_installed(h, name, target)
+    return aux_ownership(h, name, target)[0] == "other"
+
+
+def aux_only_flag(name: str) -> str:
+    return "--whisper-only" if name == "whisper.cpp" else "--sd-only"
+
+
+def aux_unowned_message(h: Halo, name: str, target: str, state: bool | None) -> str:
+    """Why an installed binary is left alone, and how to hand it to halo."""
+    d = os.path.join(h.data_dir, name)
+    then = "run halo setup %s" % aux_only_flag(name)
+    if not_a_clone(d, state):
+        how = foreign_message(d, then)
+    elif os.path.lexists(d) and not os.path.isdir(d):
+        how = not_a_folder_message(d, then)
+    else:
+        how = "to have halo build it: halo setup %s" % aux_only_flag(name)
+    return "%s was not built by halo (no record of building it), so halo update leaves it alone; %s" % (target, how)
 
 
 def hf_venv_python(h: Halo) -> str:
@@ -971,14 +993,14 @@ def update_all(h: Halo) -> None:
     setup_llama_cpp(h, update=True)
     setup_llama_swap(h, True)
     for name, target in AUX_BUILDS:
-        if aux_installed(h, name, target):
+        owner, state = aux_ownership(h, name, target)
+        if owner == "halo":
             try:
                 (build_whisper if name == "whisper.cpp" else build_sd)(h)
             except BuildFailed as e:
                 o.warn("%s was not updated (%s); the installed %s stays" % (name, e, target))
-        elif aux_unowned(h, name, target):
-            o.note("%s was not built by halo, so it is left alone (to have halo build it: halo setup %s)"
-                   % (target, "--with-whisper" if name == "whisper.cpp" else "--with-sd"))
+        elif owner == "other":
+            o.note(aux_unowned_message(h, name, target, state))
     if hf_venv_python(h):
         local, pin = hf_venv_version(h), upstream.pin(h, "huggingface_hub").get("version") or ""
         if version_newer(local, pin):
@@ -1035,14 +1057,12 @@ def update_check(h: Halo) -> None:
     for name, target in AUX_BUILDS:
         d = os.path.join(h.data_dir, name)
         a_local = a_remote = a_pin = ""
-        if aux_unowned(h, name, target):
-            flag = "--with-whisper" if name == "whisper.cpp" else "--with-sd"
-            refused[name] = ("%s is installed, but not by halo (no record of building it); halo update leaves it "
-                             "alone. To have halo build it: halo setup %s" % (target, flag))
-        state = is_clone(d) if aux_installed(h, name, target) else False
-        if state is None:
+        owner, state = aux_ownership(h, name, target)
+        if owner == "other":
+            refused[name] = aux_unowned_message(h, name, target, state)
+        elif state is None:
             refused[name] = "git cannot read %s: %s" % (d, CLONE_ERRORS.get(d, "unknown error"))
-        elif state is False and aux_installed(h, name, target):
+        elif state is False and owner == "halo":
             rec = recorded.get(name)
             a_local = (rec.get("commit") if isinstance(rec, dict) else "") or ""
             if not_a_clone(d, state):
@@ -1057,7 +1077,7 @@ def update_check(h: Halo) -> None:
                 a_remote = out.split("\t", 1)[0].strip() if out else ""
                 refused[name] = ("its source folder is missing or empty; halo update clones it again%s"
                                  % (" (newest: %s)" % a_remote[:12] if a_remote else ""))
-        elif state is True:
+        elif state is True and owner == "halo":
             # The commit the installed binary was built from: after a failed
             # build the clone already sits at the newer commit.
             rec = recorded.get(name)
@@ -1065,7 +1085,7 @@ def update_check(h: Halo) -> None:
             # The clone's own origin: what `halo update` would fetch from.
             url = clone_origin(d)
             if url:
-                _rc, out = capture(["git", "ls-remote", url, "refs/heads/master"])
+                _rc, out = capture(["git", "ls-remote", url, "HEAD"])
                 a_remote = out.split("\t", 1)[0].strip() if out else ""
             p = upstream.pin(h, name)
             # The pin covers the repository it names, not a fork set with HALO_*_REPO.
@@ -1189,7 +1209,11 @@ def update_rollback(h: Halo) -> None:
                 # Not left behind: the next try clones again, from the setting.
                 cloned_from = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
                 if os.path.islink(h.build_dir):
-                    for entry in os.listdir(h.build_dir):
+                    try:
+                        entries = os.listdir(h.build_dir)
+                    except OSError:
+                        entries = []
+                    for entry in entries:
                         p = os.path.join(h.build_dir, entry)
                         if os.path.isdir(p) and not os.path.islink(p):
                             shutil.rmtree(p, ignore_errors=True)
@@ -1200,7 +1224,7 @@ def update_rollback(h: Halo) -> None:
                                 pass
                 else:
                     shutil.rmtree(h.build_dir, ignore_errors=True)
-                left = os.path.lexists(os.path.join(h.build_dir, ".git"))
+                left = _has_content(h.build_dir)
                 fix = ("cloned from %s: check the network, or set HALO_LLAMA_CPP_REPO to the repository the commit "
                        "came from%s" % (cloned_from, "; first remove %s, which halo could not" % h.build_dir
                                         if left else ""))
