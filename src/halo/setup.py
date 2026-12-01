@@ -834,21 +834,32 @@ def fetch_newest(d: str) -> bool:
     return git("-C", d, "fetch", "--depth", "1", "origin", "HEAD") == 0
 
 
-# A URL's user part (scheme://user[:secret]@, up to the last @ before the
-# path, so a secret with / or ? in it is covered) and its query string.
-_URL_USER = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<user>[^\s'\"]*)@(?=[^\s'\"@/]+)")
-_URL_QUERY = re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"?]*)\?[^\s'\"]*")
-_SCP_USER = re.compile(r"^(?P<user>[^@/:\s]+(?::[^@/\s]*)?)@(?P<rest>[^/:\s]+:.*)$")
+_URL = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<rest>[^\s'\"]*)")
+_SCP_USER = re.compile(r"^(?P<user>\S+)@(?P<rest>[^@/:\s]+:.*)$")
+
+
+def _hide_url(scheme: str, rest: str) -> str:
+    first = rest.split("/", 1)[0]
+    if "@" in first:                           # user[:secret]@host, the usual form
+        user, after = rest[:len(first)].rsplit("@", 1)[0], rest[len(first.rsplit("@", 1)[0]) + 1:]
+    elif ":" in first and not re.fullmatch(r"[^:]+:\d*", first) and "@" in rest:
+        # user:secret@host with a / in the secret: up to the next @
+        user, after = rest.split("@", 1)
+    else:
+        user, after = "", rest
+    if user and user != "git":                 # only a plain git@ login stays
+        user = "***"
+    if "?" in after:
+        after = after.split("?", 1)[0] + "?***"
+    return scheme + (user + "@" if user else "") + after
 
 
 def redact(text: str) -> str:
     """text for messages, with what may be a secret in any URL in it left out:
-    the user part (a password or a token, also one written as the user name)
-    and the query string. Only a plain git@ login stays, so the URL works."""
-    def user(m):
-        return m.group(0) if m.group("user") == "git" else m.group("scheme") + "***@"
-    text = _URL_QUERY.sub(lambda m: m.group("head") + "?***", text)
-    return _URL_USER.sub(user, text)
+    the user part (a password or a token, also one written as the user name
+    or with / or ? in it) and the query string. Only a plain git@ login stays,
+    so the URL still works."""
+    return _URL.sub(lambda m: _hide_url(m.group("scheme"), m.group("rest")), text)
 
 
 def safe_url(url: str) -> str:
@@ -862,14 +873,14 @@ def safe_url(url: str) -> str:
 def ls_remote_head(url: str) -> tuple[int, str, str]:
     """git ls-remote url HEAD: (exit code, output, error output)."""
     # Never a prompt: halo asks only to explain or compare. No terminal
-    # prompt, no credential manager dialog, no askpass helper, and ssh in
-    # batch mode (no passphrase or host-key question).
+    # prompt, no credential manager dialog, no askpass helper, and no
+    # terminal at all (its own session), so ssh cannot ask for a passphrase
+    # or a host key either; the user's own ssh command and key stay.
     env = {k: v for k, v in git_env().items() if k not in ("GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE")}
-    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
-               GIT_SSH_COMMAND=(env.get("GIT_SSH_COMMAND") or "ssh") + " -o BatchMode=yes")
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
     try:
         r = subprocess.run(["git", "-c", "core.askPass=", "ls-remote", "--", url, "HEAD"], stdin=subprocess.DEVNULL,
-                           capture_output=True,
+                           start_new_session=True, capture_output=True,
                            text=True, errors="replace", env=env, timeout=60)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
@@ -892,9 +903,11 @@ def remote_head(url: str) -> tuple[str, str]:
         # The first fatal line is the cause; without one, the last other line
         # (ssh's 'Permission denied', say); git's generic trailer last of all.
         fatal = [ln for ln in cause if ln.startswith("fatal:")]
-        said = fatal[0] if fatal else (cause[-1] if cause else (lines[0] if lines else "no answer"))
-        if "terminal prompts disabled" in said or "BatchMode" in said:
+        said = fatal[0] if fatal else ("; ".join(cause) if cause else (lines[0] if lines else "no answer"))
+        if "terminal prompts disabled" in said:
             said = "it asks for credentials, and this check does not prompt for them"
+        elif "Permission denied (publickey" in said or "Host key verification failed" in said:
+            said += " (this check cannot ask for a key passphrase or confirm a new host key; halo update can)"
         return "", "git could not read %s (%s)" % (shown, said)
     for line in out.splitlines():
         sha, _, ref = line.partition("\t")
@@ -1246,7 +1259,7 @@ def update_check(h: Halo) -> None:
         report = {
             "llama_cpp": {"local": n(local), "remote": n(remote), "update": bool(local and remote and local != remote),
                           "built": built,
-                          "problem": n(llama_problem or (remote_why if local else "")),
+                          "problem": n(llama_problem or (remote_why if local or built else "")),
                           "last_known_good": n(lkg), "can_rollback": bool(lkg and lkg != local), "tested": n(pin_cpp),
                           "tested_applies": pin_status["applies"]},
             "llama_swap": {"local": n(swap_local), "remote": n(swap_remote),
@@ -1265,7 +1278,8 @@ def update_check(h: Halo) -> None:
     if not built:
         o.warn("not built yet: halo setup" + ("; first: %s" % llama_problem if llama_problem else ""))
     elif not local and not llama_problem:
-        o.warn("installed, but halo has no record of the commit it was built from")
+        o.warn("installed, but halo has no record of the commit it was built from"
+               + ("; %s" % remote_why if remote_why else ""))
     elif llama_problem or not remote:
         o.warn(llama_problem or remote_why)
     elif local == remote:

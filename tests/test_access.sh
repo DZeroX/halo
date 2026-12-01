@@ -776,6 +776,13 @@ try:
             assert _setup.safe_url("bob:TOK@host:o/r.git") == "***@host:o/r.git"
             assert _setup.safe_url("https://ghp_TOKEN@github.com/o/r") == "https://***@github.com/o/r", "token as user"
             assert "pa/ss" not in _setup.safe_url("https://bob:pa/ss@host/r.git"), _setup.safe_url("https://bob:pa/ss@host/r.git")
+            for u, want in (("https://bob:pa?ss@host/r.git", "https://***@host/r.git"),
+                            ("ssh://git@h:2222/o/r@x.git", "ssh://git@h:2222/o/r@x.git"),
+                            ("https://github.com/o/r@v1/x", "https://github.com/o/r@v1/x"),
+                            ("https://h:8080/x@y", "https://h:8080/x@y"),
+                            ("bob:pa/ss@host:o/r.git", "***@host:o/r.git"),
+                            ("git@h:o/r@x.git", "git@h:o/r@x.git")):
+                assert _setup.safe_url(u) == want, (u, _setup.safe_url(u), want)
             # git's own text, with the user part already dropped by git, still loses the query.
             assert "XYZ" not in _setup.redact("fatal: unable to access 'https://h/r.git?access_token=XYZ/': x")
             # ssh's reason wins over a warning and git's generic trailer.
