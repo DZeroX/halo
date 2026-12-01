@@ -3,17 +3,18 @@ rc=1
   backup: ~/.config/opencode/opencode.json.halo-backup-TS
 error: ~/.config/opencode/opencode.json is not plain JSON (comments?); add the halo provider yourself
 --- files
-cfg/fish/conf.d/halo.fish 4706f974a3ecb6ca
+cfg/fish/conf.d/halo.fish e98aff4234796d26
+cfg/halo/apikeys.env 66163caf347e6092
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
 cfg/halo/slots.conf 95e39509905bcef2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
 data/halo/models/embed/e.gguf e3b0c44298fc1c14
-home/.aider.conf.yml a5eb6f45afb130d1
+home/.aider.conf.yml 1b2652ef2ec7d79f
 home/.config/opencode/opencode.json d41b8371fd182a88
 home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
 home/.pi/agent/mcp.json 650e12964f3492b5
-home/.pi/agent/models.json 8743e0ec32bb992d
+home/.pi/agent/models.json ef0d0dfecdc39ffd
 home/.pi/agent/models.json.halo-backup-TS 652e4605e3741a44
 home/.pi/agent/settings.json 5e43a6271d7d5144

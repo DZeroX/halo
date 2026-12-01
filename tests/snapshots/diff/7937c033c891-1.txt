@@ -13,6 +13,6 @@ rc=0
     "Clients then use http://localhost:4000 with the slot names as model names."
   ],
   "content": "model_list:\n  - model_name: coder\n    litellm_params:\n      model: openai/coder\n      api_base: http://127.0.0.1:1/v1\n      api_key: local\n  - model_name: fast\n    litellm_params:\n      model: openai/fast\n      api_base: http://127.0.0.1:1/v1\n      api_key: local\n  - model_name: reason\n    litellm_params:\n      model: openai/reason\n      api_base: http://127.0.0.1:1/v1\n      api_key: local\n  - model_name: embed\n    litellm_params:\n      model: openai/embed\n      api_base: http://127.0.0.1:1/v1\n      api_key: local",
-  "hint": null,
+  "hint": "No API key yet, so this shows the placeholder 'local'. 'halo restart' creates the key; then run this again, or use --write.",
   "apply": "Create ~/.config/litellm/halo.yaml"
 }

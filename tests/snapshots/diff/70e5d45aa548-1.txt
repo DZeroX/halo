@@ -13,6 +13,6 @@ rc=0
     "Open http://localhost:3000; halo's slots appear as models."
   ],
   "content": "# Open WebUI connection to halo. Pass with: docker run --env-file ~/open-webui.env ...\n# From inside a container, use host.docker.internal (add --add-host=host.docker.internal:host-gateway).\nOPENAI_API_BASE_URL=http://host.docker.internal:1/v1\nOPENAI_API_KEY=local\nENABLE_OLLAMA_API=false",
-  "hint": null,
+  "hint": "No API key yet, so this shows the placeholder 'local'. 'halo restart' creates the key; then run this again, or use --write.",
   "apply": "Create ~/open-webui.env"
 }

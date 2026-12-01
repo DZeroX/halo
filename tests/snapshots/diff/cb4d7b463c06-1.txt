@@ -1,14 +1,14 @@
 $ halo --json apikey new
 rc=0
-{"ev":"ok","msg":"created key 'key1'"}
-{"ev":"key","name":"key1","key":"sk-KEY"}
+{"ev":"ok","msg":"created key 'key2'"}
+{"ev":"key","name":"key2","key":"sk-KEY"}
 {"ev":"note","msg":"Takes effect when the router starts."}
 {"ev":"done","rc":0}
 --- files
-cfg/fish/conf.d/halo.fish 4706f974a3ecb6ca
+cfg/fish/conf.d/halo.fish e98aff4234796d26
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/apikeys.env 9b1b76cc1c5d2676
-cfg/halo/llama-swap.yaml 7ea4792a096fde0d
+cfg/halo/apikeys.env 05e09703abfe6cfc
+cfg/halo/llama-swap.yaml b715ff0c8724c98c
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
@@ -16,12 +16,12 @@ cfg/halo/slots.conf 95e39509905bcef2
 cfg/systemd/user/halo-swap.service 494cf95dc444efc2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
 data/halo/models/embed/e.gguf e3b0c44298fc1c14
-home/.aider.conf.yml a5eb6f45afb130d1
+home/.aider.conf.yml 1b2652ef2ec7d79f
 home/.config/opencode/opencode.json d41b8371fd182a88
 home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
 home/.pi/agent/mcp.json 650e12964f3492b5
-home/.pi/agent/models.json e2d4f9ae03aa04ed
+home/.pi/agent/models.json cc8e4eec327666c1
 home/.pi/agent/models.json.halo-backup-TS 60a68e8c8562d4af
-home/.pi/agent/models.json.halo-backup-TS e2d4f9ae03aa04ed
+home/.pi/agent/models.json.halo-backup-TS cc8e4eec327666c1
 home/.pi/agent/settings.json 5e43a6271d7d5144
 home/claude.calls 5f3b21761a26c11e

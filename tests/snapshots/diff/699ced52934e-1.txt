@@ -13,6 +13,6 @@ rc=0
     "Reload the editor window and pick a halo model in Continue's model menu."
   ],
   "content": "name: halo\nversion: 1.0.0\nschema: v1\nmodels:\n  - name: \"coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\"\n    provider: openai\n    model: coder\n    apiBase: http://127.0.0.1:1/v1\n    apiKey: local\n    roles: [chat, edit, apply]\n    defaultCompletionOptions:\n      contextLength: 131072\n  - name: \"fast: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\"\n    provider: openai\n    model: fast\n    apiBase: http://127.0.0.1:1/v1\n    apiKey: local\n    roles: [chat, edit, apply, autocomplete]\n    defaultCompletionOptions:\n      contextLength: 65536\n  - name: \"reason: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)\"\n    provider: openai\n    model: reason\n    apiBase: http://127.0.0.1:1/v1\n    apiKey: local\n    roles: [chat, edit, apply]\n    defaultCompletionOptions:\n      contextLength: 131072\n  - name: \"embed: nomic-embed-text-v1.5 (UD-Q5_K_XL)\"\n    provider: openai\n    model: embed\n    apiBase: http://127.0.0.1:1/v1\n    apiKey: local\n    roles: [embed]",
-  "hint": null,
+  "hint": "No API key yet, so this shows the placeholder 'local'. 'halo restart' creates the key; then run this again, or use --write.",
   "apply": "Create ~/.continue/config.yaml"
 }

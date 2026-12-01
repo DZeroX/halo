@@ -13,6 +13,6 @@ rc=0
     "Run aider in a repository: 'coder' writes the code, 'fast' does commit messages and summaries."
   ],
   "content": "# Aider settings for halo (http://127.0.0.1:1/v1)\nopenai-api-base: http://127.0.0.1:1/v1\nopenai-api-key: local\nmodel: openai/coder\nweak-model: openai/fast",
-  "hint": null,
+  "hint": "No API key yet, so this shows the placeholder 'local'. 'halo restart' creates the key; then run this again, or use --write.",
   "apply": "Create ~/.aider.conf.yml"
 }
