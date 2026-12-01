@@ -74,8 +74,8 @@ def is_clone(d: str) -> bool | None:
     other one, and fetch and reset --hard must never reach it. Only a real
     d/.git directory counts (see _own_git_dir). Asking for the repository,
     not the work tree, keeps core.bare out of the answer."""
-    if not os.path.exists(os.path.join(d, ".git")):
-        return False
+    if not _own_git_dir(d):
+        return False                     # no .git, or one that is not a real directory: never d's own
     env = git_env()
     env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(d))
     env["LC_ALL"] = "C"                  # git's messages are read below: untranslated
@@ -123,6 +123,22 @@ def not_a_clone(d: str, state: bool | object | None = _UNASKED) -> bool:
     return state is False and _has_content(d)
 
 
+def foreign_message(d: str) -> str:
+    """Why halo will not use d, for setup, update and rollback alike."""
+    g = os.path.join(d, ".git")
+    links = os.path.isdir(g) and os.path.islink(g)          # a symlink to a repository
+    if not links and os.path.isfile(g):
+        try:
+            with open(g, "rb") as fh:
+                links = fh.read(8) == b"gitdir: "                # a worktree or submodule's gitfile
+        except OSError:
+            pass
+    if links:
+        return ("%s is a worktree, submodule or linked checkout; halo needs a plain clone of its own there "
+                "(its shallow fetch would change the repository it links to). Move it away, then try again" % d)
+    return "%s is not a git clone of its own; move it away, then try again" % d
+
+
 def clone_check(d: str, die) -> bool:
     """For setup and update: True to update the clone in d, False to clone
     afresh; die(msg) when d is something else or git cannot say."""
@@ -130,11 +146,7 @@ def clone_check(d: str, die) -> bool:
     if state is None:
         raise die("git cannot read %s: %s" % (d, CLONE_ERRORS.get(d, "unknown error")))
     if not_a_clone(d, state):
-        g = os.path.join(d, ".git")
-        if os.path.islink(g) or (os.path.exists(g) and not os.path.isdir(g)):
-            raise die("%s is a worktree, submodule or linked checkout; halo needs a plain clone of its own there "
-                      "(its shallow fetch would change the repository it links to). Move it away, then try again" % d)
-        raise die("%s is not a git clone of its own; move it away, then try again" % d)
+        raise die(foreign_message(d))
     return state
 
 
@@ -459,6 +471,15 @@ def install_bin(src: str, dst: str) -> None:
     os.replace(tmp, dst)
 
 
+def _drop_record(h: Halo, name: str) -> None:
+    try:
+        os.unlink(os.path.join(h.data_dir, name))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        h.out.warn("could not remove %s of the earlier install: %s" % (name, e))
+
+
 def setup_llama_cpp(h: Halo, update: bool = False) -> None:
     """setup: a fresh clone, or an existing one nothing was installed from
     yet, goes to the tested pin; an installed one moves to the newest commit.
@@ -469,9 +490,12 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
         os.makedirs(d, exist_ok=True)
     previous = ""
     repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
-    # setup with llama-server gone starts over: the tested pin, and no
-    # record of the earlier install (dropped once the new build is in).
+    # setup with llama-server gone starts over at the tested pin.
     fresh = not update and not os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
+    if fresh:
+        # Its binaries are gone, so its install record goes now, whatever
+        # happens next (nothing may report it as installed).
+        _drop_record(h, "llama.cpp.installed")
     if clone_check(h.build_dir, o.die):
         previous = "" if fresh else llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
@@ -486,18 +510,12 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
             raise o.die("could not clone llama.cpp. Network issue?")
         checkout_pin(h, "llama.cpp", h.build_dir, repo)
-    if fresh:
-        # Nothing of the earlier install is left: both its records go
-        # together, so a build that fails leaves no half of them behind (the
-        # new build writes its own on success).
-        for f in ("llama.cpp.installed", "last-known-good.sha"):
-            try:
-                os.unlink(os.path.join(h.data_dir, f))
-            except FileNotFoundError:
-                pass
-            except OSError as e:
-                o.warn("could not remove %s of the earlier install: %s" % (f, e))
     build_llama_cpp(h, previous)
+    if fresh:
+        # The earlier install's rollback target rebuilds from source, so it
+        # stays useful until this build is in; once it is, it is not this
+        # install's to roll back to.
+        _drop_record(h, "last-known-good.sha")
 
 
 def checkout_pin(h: Halo, name: str, d: str, repo: str) -> None:
@@ -738,8 +756,9 @@ AUX_BUILDS = (("whisper.cpp", "whisper-server"), ("stable-diffusion.cpp", "sd-se
 
 
 def aux_installed(h: Halo, name: str, target: str) -> bool:
-    # Unknown (git cannot say) counts as installed: update then reports git's error instead of skipping it.
-    return is_clone(os.path.join(h.data_dir, name)) is not False and os.access(os.path.join(h.bin_dir, target), os.X_OK)
+    # Its folder and binary are there: update then rebuilds it, and says why
+    # when the folder is not a clone halo can use, instead of skipping it.
+    return os.path.isdir(os.path.join(h.data_dir, name)) and os.access(os.path.join(h.bin_dir, target), os.X_OK)
 
 
 def hf_venv_python(h: Halo) -> str:
@@ -1048,7 +1067,7 @@ def update_rollback(h: Halo) -> None:
         raise o.die("git cannot read %s: %s" % (h.build_dir, CLONE_ERRORS.get(h.build_dir, "unknown error")))
     if state is False:
         if not_a_clone(h.build_dir, state):
-            raise o.die("%s is not a git clone of its own; move it away, then run halo setup" % h.build_dir)
+            raise o.die(foreign_message(h.build_dir))
         raise o.die("llama.cpp is not built yet. Run: halo setup")
     with open(lkg_file) as fh:
         target = fh.readline().rstrip("\n")

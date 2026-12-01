@@ -543,7 +543,7 @@ try:
     finally:
         _sh.rmtree(os.path.join(sb, "pincheck", ".git"))
     # .git leading elsewhere is never the folder's own: a symlink, or a
-    # gitfile into another repository. A real linked worktree is.
+    # gitfile into another repository.
     other_repo = os.path.join(sb, "pincheck", "otherrepo")
     subprocess.run(["git", "init", "-q", other_repo], check=True)
     for name, make in (("symlinked", lambda p: os.symlink(os.path.join(other_repo, ".git"), os.path.join(p, ".git"))),
@@ -567,6 +567,16 @@ try:
         raise SystemExit("clone_check accepted a worktree")
     except _setup.BuildFailed as e:
         assert "worktree, submodule" in str(e), e
+    # A .git file that links nowhere: the plain message, and no git call needed.
+    junk = os.path.join(sb, "pincheck", "junkgit")
+    os.makedirs(junk)
+    open(os.path.join(junk, ".git"), "w").write("garbage\n")
+    assert _setup.is_clone(junk) is False
+    try:
+        _setup.clone_check(junk, _setup.BuildFailed)
+        raise SystemExit("clone_check accepted a junk .git")
+    except _setup.BuildFailed as e:
+        assert "not a git clone of its own" in str(e) and "worktree" not in str(e), e
     # setup with llama-server gone starts over (tested pin, no rollback
     # target, stale records removed); update keeps its rollback target.
     calls = {}
@@ -586,6 +596,19 @@ try:
         assert calls.get("pin") and calls["previous"] == "", calls
         assert not os.path.exists(os.path.join(h.data_dir, "last-known-good.sha")), "no rollback target after the build"
         assert not os.path.exists(os.path.join(h.data_dir, "llama.cpp.installed")), "no stale record of the old install"
+        # A fresh build that fails: the install record is gone, the rollback target kept.
+        for f, v in (("llama.cpp.installed", other), ("last-known-good.sha", other)):
+            open(os.path.join(h.data_dir, f), "w").write(v + "\n")
+        def failing(hh, previous):
+            raise _setup.BuildFailed("cmake failed")
+        _setup.build_llama_cpp = failing
+        try:
+            _setup.setup_llama_cpp(context.Halo({}))
+        except _setup.BuildFailed:
+            pass
+        assert not os.path.exists(os.path.join(h.data_dir, "llama.cpp.installed")), "nothing reported as installed"
+        assert os.path.exists(os.path.join(h.data_dir, "last-known-good.sha")), "rollback still possible"
+        _setup.build_llama_cpp = lambda hh, previous: calls.__setitem__("previous", previous)
         calls.clear()
         lkg = os.path.join(h.data_dir, "last-known-good.sha")
         open(lkg, "w").write("1111111\n")
