@@ -1,6 +1,6 @@
 $ halo apikey revoke two
 rc=3
-error: Revoke key 'two'? Clients using it stop working. It is the last key, so halo creates a new one ('local') in its place. -- confirmation needed; re-run with --yes
+error: Revoke key 'two'? Clients using it stop working. It is the last key, so halo creates a new one in its place. -- confirmation needed; re-run with --yes
 --- files
 cfg/fish/conf.d/halo.fish e98aff4234796d26
 cfg/halo/.halo.lock e3b0c44298fc1c14

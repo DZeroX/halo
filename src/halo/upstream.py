@@ -20,7 +20,6 @@ import time
 from typing import Any
 
 from . import jsonfmt
-from . import slots as S
 from .context import Halo
 
 
@@ -134,8 +133,15 @@ def swap_validates(binary: str, config: str) -> tuple[bool, str]:
     """Whether a llama-swap accepts the config (llama-swap -validate)."""
     env = dict(os.environ)
     # The API key macros are filled from apikeys.env at service start.
-    for name, value in S.apikey_items(None, os.path.join(os.path.dirname(config), "apikeys.env")):
-        env["HALO_KEY_" + name] = value
+    # The keys the router starts with: router.env, next to the config.
+    try:
+        with open(os.path.join(os.path.dirname(config), "router.env"), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                k, sep, v = line.rstrip("\n").partition("=")
+                if sep and k.startswith("HALO_KEY_"):
+                    env[k] = v
+    except OSError:
+        pass
     try:
         r = subprocess.run([binary, "-validate", "-config", config], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, env=env, timeout=60)

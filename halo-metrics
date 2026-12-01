@@ -60,7 +60,7 @@ every path, so tests can point it at a fake tree.
 
 Requests to the router use halo's settings: the port and listen address from
 config.env (re-read each time, so changes apply without a restart), and the
-first API key from apikeys.env when keys are configured.
+first key halo wrote to upstream.keys (apikeys.env before it exists).
 
 Only the standard library is used.
 """
@@ -257,6 +257,29 @@ def open_db(path):
     return db
 
 
+# The rules of halo's slots.apikey_items (KEY_VALUE, KEY_LINE, unquote_key),
+# for a copy of halo that has not written upstream.keys yet.
+KEY_VALUE = r"[!$-&(-\[\]-~][!#-&(-\[\]-~]*"
+
+
+def first_key(text, env_file):
+    """The first usable key: upstream.keys holds one per line; apikeys.env
+    is NAME=value lines, the last line for a name winning, one pair of
+    quotes dropped."""
+    lines = re.split(r"\r\n|\r|\n", text)
+    if not env_file:
+        return next((ln for ln in lines if re.fullmatch(KEY_VALUE, ln)), None)
+    seen = {}
+    for line in lines:
+        m = re.match(r"^[ \t]*HALO_KEY_([A-Za-z0-9_]*)[ \t]*=(.*)$", line)
+        if m:
+            v = m.group(2).strip(" \t")
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                v = v[1:-1]
+            seen[m.group(1)] = v
+    return next((v for v in seen.values() if re.fullmatch(KEY_VALUE, v)), None)
+
+
 def api_key():
     """The key halo sends: the first line of upstream.keys, written by halo
     from apikeys.env with its one reader (slots.apikey_items). Before halo
@@ -268,13 +291,7 @@ def api_key():
                 text = fh.read().decode("utf-8", "replace")
         except OSError:
             continue
-        for line in re.split(r"\r\n|\r|\n", text):
-            if name == "apikeys.env":
-                m = re.match(r"^[ \t]*HALO_KEY_[A-Za-z0-9_]*[ \t]*=(.*)$", line)
-                line = m.group(1).strip(" \t").strip("'\"") if m else ""
-            if re.fullmatch(r"[!#-&(-\[\]-~]+", line):
-                return line
-        return None
+        return first_key(text, name == "apikeys.env")
     return None
 
 

@@ -709,7 +709,8 @@ starts processes on request and answers any web origin, so without a key any
 program or web page that can reach the port could load models here. When
 there is no key, halo creates one named `local` as it writes the router
 config (setup, update, restart, expose, any model change) and says so;
-revoking the last key replaces it with a new `local` one. Keys are
+revoking the last key replaces it with a new one (`local`, or `local2` if a
+hand-written line holds that name). Keys are
 kept in `~/.config/halo/apikeys.env` (mode 600). halo reads that file one
 way only and writes what it found to `router.env`, which the service loads
 into llama-swap's environment, and `upstream.keys`; `llama-swap.yaml` never

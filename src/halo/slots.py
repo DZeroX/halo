@@ -692,9 +692,10 @@ def unquote_key(v: str) -> str:
 
 
 # What a usable key may hold: printable ASCII without quotes, backslash or
-# spaces. halo's own keys ("sk-" and base64) always qualify, and such a
-# value means the same written plainly in router.env and upstream.keys.
-KEY_VALUE = r"[!#-&(-\[\]-~]+"
+# spaces, and not starting with '#' (a comment line in the servers' key
+# file). halo's own keys ("sk-" and base64) always qualify, and such a value
+# means the same written plainly in router.env and upstream.keys.
+KEY_VALUE = r"[!$-&(-\[\]-~][!#-&(-\[\]-~]*"
 # A key line: NAME=value, spaces allowed around both.
 KEY_LINE = r"^[ \t]*HALO_KEY_([A-Za-z0-9_]*)[ \t]*=(.*)$"
 

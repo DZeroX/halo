@@ -722,6 +722,11 @@ def update_all(h: Halo) -> None:
     write_swap_config(h)
     if is_active(h):
         cmd_restart(h, [])
+    elif os.path.isfile(os.path.join(h.unit_dir, h.service)):
+        # A stopped router starts later from this unit: bring it up to date
+        # now (it loads router.env, which halo writes with the config).
+        from .service import setup_service
+        setup_service(h, quiet=True)
 
 
 def update_check(h: Halo) -> None:

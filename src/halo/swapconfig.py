@@ -106,10 +106,11 @@ def write_swap_config(h: Halo) -> None:
     created = ensure_api_key(h)
     if created:
         notice(h, created_key_note(created))
+    # Render first: if it fails, the key files and the config stay a pair.
+    text = render(h)
     write_upstream_keys(h)
     for sub in ("output", "dgl", "models"):
         os.makedirs(os.path.join(h.sd_work_dir, sub), exist_ok=True)
-    text = render(h)
     fd, tmp = tempfile.mkstemp(prefix=".llama-swap.", dir=h.config_dir)
     try:
         with os.fdopen(fd, "w") as fh:

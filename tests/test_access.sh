@@ -278,6 +278,28 @@ check "  its name is taken for 'apikey new'" test "$rc" -ne 0
 run apikey revoke cr1 --yes >/dev/null
 check "  revoking one CR-ended key keeps the next" bash -c "! grep -qxF sk-cr1 '$keys' && grep -qxF sk-cr2 '$keys'"
 cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
+# A key starting with '#' would be a comment in the servers' key file.
+printf 'HALO_KEY_hash=#s3cret\n' >>"$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
+check "a key starting with # is not used" bash -c "! grep -qF '#s3cret' '$keys' && ! grep -qF '#s3cret' '$sb/cfg/halo/router.env'"
+cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
+# Before halo writes upstream.keys, the app and the guard read apikeys.env by the same rules.
+fb="$sb/fallback"; mkdir -p "$fb/halo"
+printf 'HALO_KEY_a=sk-old\nHALO_KEY_a="sk-new"\n' >"$fb/halo/apikeys.env"
+check "the app's fallback: the last line per name, one pair of quotes" env XDG_CONFIG_HOME="$fb" python3 - "$repo" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/gui")
+from halo_gui import router
+sys.exit(0 if router.api_key() == "sk-new" else 1)
+PY
+check "  and the guard's" env XDG_CONFIG_HOME="$fb" python3 - "$repo" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("hm", sys.argv[1] + "/halo-metrics")
+spec = importlib.util.spec_from_loader("hm", loader)
+hm = importlib.util.module_from_spec(spec)
+loader.exec_module(hm)
+sys.exit(0 if hm.api_key() == "sk-new" else 1)
+PY
 # A hand-written 'local' halo cannot use is never replaced by a new one.
 printf 'HALO_KEY_local=my secret\n' >"$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null

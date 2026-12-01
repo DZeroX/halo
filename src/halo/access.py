@@ -106,7 +106,7 @@ def apikey_revoke(h: Halo, name: str) -> None:
     if last:
         # The router always requires a key: the last one is replaced, never
         # left out.
-        question += " It is the last key, so halo creates a new one ('local') in its place."
+        question += " It is the last key, so halo creates a new one in its place."
     if not confirm(h, question):
         o.note("kept")
         return

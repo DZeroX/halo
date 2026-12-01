@@ -19,6 +19,29 @@ from . import paths
 _key_cache = (None, None)
 
 
+# The rules of halo's slots.apikey_items (KEY_VALUE, KEY_LINE, unquote_key),
+# for a copy of halo that has not written upstream.keys yet.
+KEY_VALUE = r"[!$-&(-\[\]-~][!#-&(-\[\]-~]*"
+
+
+def first_key(text, env_file):
+    """The first usable key: upstream.keys holds one per line; apikeys.env
+    is NAME=value lines, the last line for a name winning, one pair of
+    quotes dropped."""
+    lines = re.split(r"\r\n|\r|\n", text)
+    if not env_file:
+        return next((ln for ln in lines if re.fullmatch(KEY_VALUE, ln)), None)
+    seen = {}
+    for line in lines:
+        m = re.match(r"^[ \t]*HALO_KEY_([A-Za-z0-9_]*)[ \t]*=(.*)$", line)
+        if m:
+            v = m.group(2).strip(" \t")
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                v = v[1:-1]
+            seen[m.group(1)] = v
+    return next((v for v in seen.values() if re.fullmatch(KEY_VALUE, v)), None)
+
+
 def api_key():
     """The key halo sends: the first line of upstream.keys, which halo writes
     from apikeys.env with its one reader (slots.apikey_items), so the app
@@ -44,13 +67,7 @@ def api_key():
     try:
         with open(path, "rb") as fh:
             text = fh.read().decode("utf-8", "replace")
-        for line in re.split(r"\r\n|\r|\n", text):
-            if path.endswith("apikeys.env"):
-                m = re.match(r"^[ \t]*HALO_KEY_[A-Za-z0-9_]*[ \t]*=(.*)$", line)
-                line = m.group(1).strip(" \t").strip("'\"") if m else ""
-            if re.fullmatch(r"[!#-&(-\[\]-~]+", line):
-                key = line
-                break
+        key = first_key(text, path.endswith("apikeys.env"))
     except OSError:
         pass
     _key_cache = (stamp, key)

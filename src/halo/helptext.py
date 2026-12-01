@@ -928,7 +928,8 @@ interface, 'expose tailscale' only the Tailscale address. The router always
 requires an API key, on this machine too: llama-swap starts processes on
 request, so anything that can reach it could make this machine load models.
 With no key, halo creates one named 'local' when it writes the router config;
-revoking the last key replaces it with a new 'local' one.
+revoking the last key replaces it with a new one ('local', or 'local2' if a
+hand-written line holds that name).
 
 Keys are stored in ~/.config/halo/apikeys.env (mode 600). halo reads that file
 one way only and writes the keys it found to router.env, which the service
