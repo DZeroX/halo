@@ -785,7 +785,10 @@ try:
                             ("https://bob:secr?et/x@host/r", "https://***"),
                             ("https://bob:pa#ss/w@host/r", "https://***"),
                             ("https://github.com/o/r@v1/x", "https://***"),
-                            ("https://host/r.git#tok", "https://host/r.git?***"),
+                            ("https://host/r.git#tok", "https://host/r.git#***"),
+                            ("ssh://git@h:2222/o/r@x.git", "ssh://git@h:2222/o/r@x.git"),
+                            ("https://bob:it's@host/r", "https://***@host/r"),
+                            ("https://bob:pa ss@host/r", "https://***@host/r"),
                             ("https://github.com/o/r", "https://github.com/o/r"),
                             ("/srv/a@h:b", "/srv/a@h:b"),
                             ("bob:pa/ss@host:o/r.git", "***@host:o/r.git"),
@@ -801,6 +804,9 @@ try:
                                                  "and the repository exists.\n")
             why = _setup.remote_head("git@h:o/r.git")[1]
             assert "Permission denied" in why, why
+            _setup.ls_remote_head = lambda url: (128, "", "bob:TOK@host: Permission denied (publickey).\n")
+            why = _setup.remote_head("bob:TOK@host:o/r.git")[1]
+            assert "TOK" not in why and "Permission denied" in why, why
             assert "SECRET" not in _setup.clone_failure(sec, "x")
             _setup.ls_remote_head = real_cap2
             # A URL that looks like an option is never taken as one (local, no network).

@@ -844,7 +844,8 @@ def _hide_url(scheme: str, rest: str) -> str:
     # the path) makes it unclear where a secret ends, so all of it is hidden
     # rather than guessed at.
     first = rest.split("/", 1)[0]
-    if rest.count("@") > 1 or ("@" in rest and "@" not in first):
+    plain_login = first.count("@") == 1 and first.startswith("git@")   # later @s are path
+    if not plain_login and (rest.count("@") > 1 or ("@" in rest and "@" not in first)):
         return scheme + "***"
     user, after = "", rest
     if "@" in first:
@@ -853,15 +854,17 @@ def _hide_url(scheme: str, rest: str) -> str:
         user = "***"
     cut = min([after.index(c) for c in "?#" if c in after] or [len(after)])
     if cut < len(after):                       # a query or fragment may hold a token
-        after = after[:cut] + "?***"
+        after = after[:cut + 1] + "***"
     return scheme + (user + "@" if user else "") + after
 
 
 def redact(text: str) -> str:
-    """text for messages, with what may be a secret in any URL in it left out:
-    the user part (a password or a token, also one written as the user name
-    or with / or ? in it) and the query string. Only a plain git@ login stays,
-    so the URL still works."""
+    """text for messages, with what may be a secret in any URL in it left out.
+    In the usual shape (one @ before the first /) the user part is hidden
+    (a password, or a token written as the user name) and the host stays;
+    with any other @ the whole address becomes scheme://***, as where a
+    secret ends cannot be told. A query or fragment is hidden after its ? or
+    #. A plain git@ login stays, so the URL still works."""
     return _URL.sub(lambda m: _hide_url(m.group("scheme"), m.group("rest")), text)
 
 
@@ -871,7 +874,11 @@ def safe_url(url: str) -> str:
     # git's rule: scp-like only with no / before the first colon (else a path)
     if m and "://" not in url and "/" not in url.split(":", 1)[0]:
         return url if m.group("user") == "git" else "***@" + m.group("rest")
-    return redact(url)
+    if "://" in url:                           # the whole string, quotes and spaces too
+        scheme, rest = url.split("://", 1)
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9+.-]*", scheme):
+            return _hide_url(scheme + "://", rest)
+    return url
 
 
 def ls_remote_head(url: str) -> tuple[int, str, str]:
@@ -904,7 +911,11 @@ def remote_head(url: str) -> tuple[str, str]:
     if rc != 0:
         generic = ("fatal: Could not read from remote repository.", "Please make sure you have the correct access",
                    "and the repository exists.")
-        lines = [ln.strip() for ln in redact(err.replace(url, shown)).splitlines() if ln.strip()]
+        err = err.replace(url, shown)
+        m = _SCP_USER.match(url)
+        if m and shown != url and m.group("user") != "git":
+            err = err.replace(m.group("user") + "@", "***@")     # ssh prints its own user@host
+        lines = [ln.strip() for ln in redact(err).splitlines() if ln.strip()]
         cause = [ln for ln in lines if not ln.startswith(generic)
                  and not ln.lower().startswith(("warning:", "hint:"))]
         cause = [ln for ln in cause if not ln.startswith("ssh_askpass:")]
@@ -913,7 +924,8 @@ def remote_head(url: str) -> tuple[str, str]:
         # trailer last of all.
         fatal = [ln for ln in cause if ln.startswith("fatal:")]
         rest = [ln for ln in lines if not ln.startswith("ssh_askpass:") and not ln.lower().startswith(("warning:", "hint:"))]
-        said = fatal[0] if fatal else ("; ".join(cause[-2:]) if cause else (rest[0] if rest else "no answer"))
+        said = fatal[0] if fatal else ("; ".join(cause[-2:]) if cause else
+                                       (rest[0] if rest else (lines[0] if lines else "git gave no reason")))
         if "terminal prompts disabled" in said:
             said = "it asks for credentials, and this check does not prompt for them"
         elif "Permission denied (publickey" in said or "Host key verification failed" in said:
