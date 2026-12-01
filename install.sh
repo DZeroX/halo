@@ -57,6 +57,28 @@ done
 # Where halo, the uninstaller and halo's own paths all look.
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/halo"
 mkdir -p "$HOME/.local/bin" "$dest"
+# The Python package and the desktop app. Each is replaced whole, so files
+# removed upstream do not linger: copied into a staging directory beside it
+# first, then swapped in, so an interrupted or failed copy (a full disk)
+# leaves the installed one working.
+stage_tree() {  # stage_tree <from dir> <to dir> <start within from> [name pattern]
+  local from="$1" to="$2" start="$3" pattern="${4:-*}"
+  rm -rf "$to.new"
+  mkdir -p "$to.new"
+  (cd "$from" && find "$start" -type d -name __pycache__ -prune -o -type f -name "$pattern" -print) |
+    while IFS= read -r f; do
+      install -D -m 0644 "$from/$f" "$to.new/$f" || exit 1
+    done || { rm -rf "$to.new"; echo "error: could not copy $from; the installed copy is unchanged" >&2; exit 1; }
+}
+swap_tree() {  # swap_tree <dir>: <dir>.new replaces it
+  local to="$1"
+  rm -rf "$to.old"
+  [ ! -e "$to" ] || mv "$to" "$to.old"
+  mv "$to.new" "$to"
+  rm -rf "$to.old"
+}
+stage_tree "$here/src" "$dest/src" . '*.py'
+[ ! -d "$here/gui/halo_gui" ] || stage_tree "$here/gui" "$dest/gui" halo_gui
 # halo locates halo-resolve and models.json beside itself, so keep them together.
 install -m 0755 "$here/halo"         "$dest/halo"
 install -m 0755 "$here/halo-resolve" "$dest/halo-resolve"
@@ -64,21 +86,9 @@ install -m 0755 "$here/halo-metrics" "$dest/halo-metrics"
 install -m 0755 "$here/halo-mcp"     "$dest/halo-mcp"
 # The bash implementation halo was ported from; gone since 3.0.
 rm -rf "$dest/libexec"
-# The Python package. Replace it whole, so modules removed upstream do not linger.
-rm -rf "$dest/src"
-(cd "$here" && find src -type d -name __pycache__ -prune -o -type f -name '*.py' -print) |
-  while IFS= read -r f; do
-    install -D -m 0644 "$here/$f" "$dest/$f"
-  done
-# The desktop app. Replace it whole, so files removed upstream do not linger.
-if [ -d "$here/gui/halo_gui" ]; then
-  rm -rf "$dest/gui"
-  mkdir -p "$dest/gui"
-  (cd "$here/gui" && find halo_gui -type d -name __pycache__ -prune -o -type f -print) |
-    while IFS= read -r f; do
-      install -D -m 0644 "$here/gui/$f" "$dest/gui/$f"
-    done
-fi
+# Both copied: swap them in, a rename each.
+swap_tree "$dest/src"
+[ ! -d "$here/gui/halo_gui" ] || swap_tree "$dest/gui"
 install -m 0644 "$here/models.json"  "$dest/models.json"
 install -m 0644 "$here/upstream.lock.json" "$dest/upstream.lock.json"
 # halo reads the catalog from its config dir, which only 'halo setup' used to
@@ -131,9 +141,17 @@ echo "Installed to $HOME/.local/bin/halo"
 # Tab completion for fish users (bash and zsh: see 'halo help completions').
 # A completion file you wrote yourself is left alone.
 fish_completion="${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/halo.fish"
-if command -v fish >/dev/null 2>&1 && { [ ! -e "$fish_completion" ] || head -n1 "$fish_completion" | grep -q '^# halo completions'; }; then
+# An empty file is one an older install.sh left when generating it failed.
+if command -v fish >/dev/null 2>&1 && { [ ! -s "$fish_completion" ] || head -n1 "$fish_completion" | grep -q '^# halo completions'; }; then
   mkdir -p "$(dirname "$fish_completion")"
-  "$dest/halo" completions fish >"$fish_completion" 2>/dev/null && echo "Fish completion: $fish_completion"
+  # Written to a temp file and moved into place only when it worked, so a
+  # failure never leaves an empty file behind.
+  if "$dest/halo" completions fish >"$fish_completion.halo-new" 2>/dev/null && [ -s "$fish_completion.halo-new" ]; then
+    mv -f "$fish_completion.halo-new" "$fish_completion" && echo "Fish completion: $fish_completion"
+  else
+    rm -f "$fish_completion.halo-new"
+    echo "Note: could not write fish completion to $fish_completion" >&2
+  fi
 fi
 [ -z "$catalog_msg" ] || echo "$catalog_msg"
 case ":$PATH:" in
