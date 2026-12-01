@@ -805,7 +805,13 @@ def aux_installed(h: Halo, name: str, target: str) -> bool:
     # says why when something halo cannot use stands in the way.
     if not os.access(os.path.join(h.bin_dir, target), os.X_OK):
         return False
-    return os.path.lexists(os.path.join(h.data_dir, name)) or bool(_recorded(h, name))
+    return bool(_recorded(h, name)) or is_clone(os.path.join(h.data_dir, name)) is True
+
+
+def aux_unowned(h: Halo, name: str, target: str) -> bool:
+    """Its binary is there but halo has no sign of building it (no record,
+    no clone of its own): left alone, and said so by update --check."""
+    return os.access(os.path.join(h.bin_dir, target), os.X_OK) and not aux_installed(h, name, target)
 
 
 def hf_venv_python(h: Halo) -> str:
@@ -970,6 +976,9 @@ def update_all(h: Halo) -> None:
                 (build_whisper if name == "whisper.cpp" else build_sd)(h)
             except BuildFailed as e:
                 o.warn("%s was not updated (%s); the installed %s stays" % (name, e, target))
+        elif aux_unowned(h, name, target):
+            o.note("%s was not built by halo, so it is left alone (to have halo build it: halo setup %s)"
+                   % (target, "--with-whisper" if name == "whisper.cpp" else "--with-sd"))
     if hf_venv_python(h):
         local, pin = hf_venv_version(h), upstream.pin(h, "huggingface_hub").get("version") or ""
         if version_newer(local, pin):
@@ -1021,29 +1030,33 @@ def update_check(h: Halo) -> None:
     pin_cpp = upstream.pin(h, "llama.cpp").get("commit") or ""
     pin_swap = upstream.pin(h, "llama-swap").get("tag") or ""
     aux = {}
-    refused = {}                          # aux folders that are there but not clones halo can use
+    refused = {}                          # aux parts halo reports instead of comparing
     recorded = upstream.installed(h)
     for name, target in AUX_BUILDS:
         d = os.path.join(h.data_dir, name)
         a_local = a_remote = a_pin = ""
+        if aux_unowned(h, name, target):
+            flag = "--with-whisper" if name == "whisper.cpp" else "--with-sd"
+            refused[name] = ("%s is installed, but not by halo (no record of building it); halo update leaves it "
+                             "alone. To have halo build it: halo setup %s" % (target, flag))
         state = is_clone(d) if aux_installed(h, name, target) else False
         if state is None:
             refused[name] = "git cannot read %s: %s" % (d, CLONE_ERRORS.get(d, "unknown error"))
         elif state is False and aux_installed(h, name, target):
+            rec = recorded.get(name)
+            a_local = (rec.get("commit") if isinstance(rec, dict) else "") or ""
             if not_a_clone(d, state):
                 refused[name] = foreign_message(d, "run halo update")
             elif os.path.lexists(d) and not os.path.isdir(d):
                 refused[name] = not_a_folder_message(d, "run halo update")
             else:
-                # A missing or empty source: halo update clones it afresh, at
-                # the newest commit of the repository it would clone.
-                rec = recorded.get(name)
-                a_local = (rec.get("commit") if isinstance(rec, dict) else "") or ""
+                # Its source was removed: halo update clones it again, from the
+                # repository's default branch, as `git clone` does.
                 var, default = AUX_REPOS[name]
-                _rc, out = capture(["git", "ls-remote", h.var(var, default), "refs/heads/master"])
+                _rc, out = capture(["git", "ls-remote", h.var(var, default), "HEAD"])
                 a_remote = out.split("\t", 1)[0].strip() if out else ""
-                if not a_local:
-                    a_local = "unknown"
+                refused[name] = ("its source folder is missing or empty; halo update clones it again%s"
+                                 % (" (newest: %s)" % a_remote[:12] if a_remote else ""))
         elif state is True:
             # The commit the installed binary was built from: after a failed
             # build the clone already sits at the newer commit.
@@ -1174,8 +1187,23 @@ def update_rollback(h: Halo) -> None:
             where = origin or "origin"
             if need_clone:
                 # Not left behind: the next try clones again, from the setting.
-                shutil.rmtree(h.build_dir, ignore_errors=True)
-                fix = "set HALO_LLAMA_CPP_REPO to the repository it came from, then try again"
+                cloned_from = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
+                if os.path.islink(h.build_dir):
+                    for entry in os.listdir(h.build_dir):
+                        p = os.path.join(h.build_dir, entry)
+                        if os.path.isdir(p) and not os.path.islink(p):
+                            shutil.rmtree(p, ignore_errors=True)
+                        else:
+                            try:
+                                os.unlink(p)
+                            except OSError:
+                                pass
+                else:
+                    shutil.rmtree(h.build_dir, ignore_errors=True)
+                left = os.path.lexists(os.path.join(h.build_dir, ".git"))
+                fix = ("cloned from %s: check the network, or set HALO_LLAMA_CPP_REPO to the repository the commit "
+                       "came from%s" % (cloned_from, "; first remove %s, which halo could not" % h.build_dir
+                                        if left else ""))
             else:
                 fix = ("point the clone at the repository it came from: git -C %s remote %s origin <url>"
                        % (h.build_dir, "set-url" if origin else "add"))

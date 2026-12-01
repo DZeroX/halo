@@ -659,6 +659,8 @@ try:
         wdir = os.path.join(h.data_dir, "whisper.cpp")
         _sh.rmtree(wdir, ignore_errors=True)
         open(wdir, "w").write("x")
+        from halo import upstream as _up
+        _up.record(context.Halo({}), "whisper.cpp", {"commit": "4444444"})       # halo built it
         assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "a stray file is reported, not skipped"
         saved_api = os.environ.get("HALO_LLAMA_SWAP_API")
         os.environ["HALO_LLAMA_SWAP_API"] = "file://" + os.path.join(sb, "pincheck", "none")   # no network
@@ -678,6 +680,19 @@ try:
         rep = json.loads(buf.getvalue())
         assert "is a file, not a folder" in (rep["whisper_cpp"]["problem"] or ""), rep["whisper_cpp"]
         os.unlink(wdir)
+        # Its source removed: update --check says update clones it again, with
+        # the recorded commit as local and no made-up one.
+        os.environ["HALO_LLAMA_SWAP_API"] = "file://" + os.path.join(sb, "pincheck", "none")
+        buf = io.StringIO()
+        _setup.capture = lambda argv: (0, "5555555555\tHEAD\n") if "ls-remote" in argv else (1, "")
+        try:
+            with contextlib.redirect_stdout(buf):
+                _setup.update_check(context.Halo({"json": True}))
+        finally:
+            _setup.capture = real_cap
+            os.environ.pop("HALO_LLAMA_SWAP_API", None)
+        wj = json.loads(buf.getvalue())["whisper_cpp"]
+        assert wj["local"] == "4444444" and "clones it again" in (wj["problem"] or ""), wj
         # An existing aux clone without its binary takes the tested pin; with
         # the binary it stays at the newest.
         subprocess.run(["git", "init", "-q", wdir], check=True)
@@ -712,8 +727,11 @@ try:
         # the newest commit, not the pin.
         open(wbin, "w").write("#!/bin/sh\n")
         os.chmod(wbin, 0o755)
+        _up.record(context.Halo({}), "whisper.cpp", {"commit": ""})
+        os.makedirs(wdir)                                  # an empty folder is no sign of halo either
         assert not _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "not halo's"
-        from halo import upstream as _up
+        assert _setup.aux_unowned(context.Halo({}), "whisper.cpp", "whisper-server")
+        os.rmdir(wdir)
         _up.record(context.Halo({}), "whisper.cpp", {"commit": "4444444"})
         assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "halo's, source removed"
         gitcalls2, pins = [], []
@@ -730,6 +748,7 @@ try:
             _setup.run = real_run
         assert any(c[:1] == ("clone",) for c in gitcalls2) and pins == [], (gitcalls2, pins)
         os.unlink(wbin)
+        _up.record(context.Halo({}), "whisper.cpp", {"commit": ""})      # no record left for later checks
         # A stray file where the folder belongs: said so, not 'git cannot read'.
         stray = os.path.join(sb, "pincheck", "strayfile")
         open(stray, "w").write("x")
