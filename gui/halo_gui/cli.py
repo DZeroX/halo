@@ -70,6 +70,7 @@ class Job(QObject):
         # lock), waiting (busy, and runs again once the lock is free)
         self.state = "queued"
         self.rc = None
+        self.declined = False      # a confirmation or "Run when free" was answered no
         self.doc = None
         # Bounded: a log follower streams for hours.
         self.events = collections.deque(maxlen=5000)
@@ -114,6 +115,12 @@ class Job(QObject):
         self.pgid = int(self.proc.processId()) or None
         debug("start", self.id, self.args)
         self.changed.emit()
+
+    @property
+    def not_run(self):
+        """True when the command did not fail but was not done: declined,
+        still waiting for the lock, or cancelled. Pages say nothing then."""
+        return self.declined or self.state in ("busy", "waiting", "cancelled")
 
     def cancel(self):
         if self.state == "waiting":
@@ -419,8 +426,10 @@ class HaloCli(QObject):
         self._waiting[job] = (state_store, check)
         state_store.state_changed.connect(check)
         # The lock was held a moment ago; read again rather than trust a
-        # state from before the busy run.
-        state_store.refresh()
+        # state from before the busy run. Forced: a read already under way
+        # may have started before the other command took the lock, and its
+        # answer ("free") would retry straight into the lock again.
+        state_store.refresh(force=True)
 
     @staticmethod
     def _stop_waiting(entry):
@@ -469,6 +478,9 @@ class HaloCli(QObject):
         # A QTimer cannot escalate while this blocks, and QProcess's own
         # cleanup kills only the group leader: SIGKILL every group still
         # there (halo that ignored SIGTERM, or the hf and sampler it left).
+        # Only groups stopped by this call, seconds ago: the kernel does not
+        # hand out a group's id while any member lives, and pids are not
+        # reused within seconds, so this cannot hit an unrelated group.
         for job in jobs:
             if job.shutdown and job.pgid:
                 try:

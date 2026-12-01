@@ -41,23 +41,28 @@ def core():
 # latest after VERSION_TTL_S (a build from a terminal).
 VERSION_TTL_S = 600
 _version = None             # (monotonic time, version_json)
+_version_gen = 0            # bumped by invalidate_version
 _version_lock = threading.Lock()
 
 
 def invalidate_version():
-    global _version
+    global _version, _version_gen
     with _version_lock:
         _version = None
+        _version_gen += 1
 
 
 def cached_version(h, views):
     global _version
     with _version_lock:
-        cached = _version
+        cached, gen = _version, _version_gen
     if cached is None or time.monotonic() - cached[0] > VERSION_TTL_S:
         cached = (time.monotonic(), views.version_json(h))
         with _version_lock:
-            _version = cached
+            # A read that started before an update finished must not cache
+            # the old version over the invalidation.
+            if gen == _version_gen:
+                _version = cached
     return cached[1]
 
 

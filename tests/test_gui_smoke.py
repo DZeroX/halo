@@ -123,7 +123,10 @@ class FakeRouter(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
         elif self.path.startswith("/running"):
-            self._json({"running": [{"model": k, "state": "ready"} for k in gen_loaded]})
+            # A held submit is a cold load: the model is still starting, unless
+            # the test says it already took the request (ready, id on its way).
+            loading = not submit_gate.is_set() and not fake_ctl.get("held_but_ready")
+            self._json({"running": [{"model": k, "state": "starting" if loading else "ready"} for k in gen_loaded]})
         elif self.path.startswith("/api/metrics/stats"):
             self._json({"total_requests": len(seen_requests)})
         else:
@@ -843,6 +846,24 @@ try:
       im.status.text())
     submit_gate.set()
 
+    # The model is ready, so sd-server has (or is about to have) the job:
+    # Cancel waits for its id and cancels it there, rather than dropping the
+    # request and leaving the job running.
+    submit_gate.clear()
+    fake_ctl["held_but_ready"] = True
+    n_posts = len(seen_requests)
+    im.prompt.setPlainText("slow-submit fox ready")
+    im.generate()
+    asked_for("slow-submit fox ready")
+    im.cancel()
+    QTest.qWait(600)
+    t("cancel with the model ready waits for the job id", im.job == "pending", im.status.text())
+    submit_gate.set()
+    ok = gen_idle(15000)
+    fake_ctl["held_but_ready"] = False
+    t("then cancels that job on the server", ok and "cancel" in im.status.text()
+      and any(r["path"].endswith("/cancel") for r in seen_requests[n_posts:]), im.status.text())
+
     marks = []
     real_mark = hgen.mark_busy
     im.prompt.setPlainText("forever fox")
@@ -1067,11 +1088,13 @@ try:
                              for s in (store.config or {}).get("settings") or []), 8000)
     config_page.load_raw()
 
-    # 5. The router's live log starts empty on each visit (its history is replayed).
+    # 5. The live view starts over only on a new stream connection (which
+    # replays the history); showing the page again over an open one keeps it.
     win.show_page("logs")
     logs.live.add("an old history line")
-    win.show_page("dashboard")
-    win.show_page("logs")
+    logs.on_show()                       # Refresh, or the window coming back
+    t("refreshing logs keeps the live lines", "an old history line" in logs.live.toPlainText())
+    ctx.router.log_started.emit()
     t("router (live) does not repeat its history", "an old history line" not in logs.live.toPlainText())
 
     # 6. Level and filter redraw 20,000 lines in one pass; typing is debounced.
@@ -1173,6 +1196,17 @@ try:
     W.confirm = stub_confirm
     t("then confirms with this profile's diff and loads it", asked[n_asked:] == ["Load profile"]
       and "P2 DIFF" in texts[0] and ran == [["profile", "load", "p2", "--yes"]], (asked[n_asked:], texts, ran))
+    # Even with this profile's comparison on screen, Load compares afresh:
+    # the setup may have changed since (Settings, a terminal).
+    ran.clear(); reads.clear(); texts = []
+    n_asked = len(asked)
+    W.confirm = lambda parent, title, text, **kw: asked.append(title) or texts.append(text) or True
+    prof.load_selected()
+    t("load compares afresh even with a comparison on screen", asked[n_asked:] == []
+      and [a for a, _c, _e in reads] == [["profile", "show", "p2"]], (asked[n_asked:], reads))
+    reads[-1][1]({"diff": "FRESH P2"})
+    W.confirm = stub_confirm
+    t("and confirms with the fresh one", texts and "FRESH P2" in texts[0], texts)
     reads.clear()
     prof.table.selectRow(0)
     reads[-1][2](Res(1, err="no such profile"))
@@ -1454,10 +1488,11 @@ esac
 
         def __init__(self):
             super().__init__()
-            self.state, self.refreshed = {"lock": {"held": True}}, 0
+            self.state, self.refreshed, self.forced = {"lock": {"held": True}}, 0, 0
 
-        def refresh(self):
+        def refresh(self, force=False):
             self.refreshed += 1
+            self.forced += bool(force)
 
     try:
         # 1. The queue moves on before the caller's on_done (and its dialogs).
@@ -1549,6 +1584,7 @@ esac
         t("and counts as pending (quit asks)", jobs5[0] in c5.pending(), c5.pending())
         timers = c5.findChildren(QTimer, options=Qt.FindChildOption.FindDirectChildrenOnly)
         t("no polling timer", not timers and fs.refreshed == 1, (timers, fs.refreshed))
+        t("its one state read is forced past a read already under way", fs.forced == 1, fs.forced)
         fs.state_changed.emit({"lock": {"held": True}})
         QTest.qWait(100)
         t("still waits while the lock is held", jobs5[0].state == "waiting" and len(jobs5) == 1)
@@ -1802,6 +1838,110 @@ esac
     except Exception as e:  # noqa: BLE001
         ok17 = e
     t("a closed quants dialog ignores a late failure", ok17 is True, ok17)
+
+    # --- review fixes ---
+    # Declined, waiting or cancelled commands are not reported as failures.
+    shown = []
+    real_err = W.error
+    W.error = lambda parent, title, text: shown.append(title)
+
+    class J:
+        title, rc, state, declined = "Apply settings", 75, "busy", False
+
+        def error_text(self):
+            return "halo is busy"
+
+        @property
+        def not_run(self):
+            return self.declined or self.state in ("busy", "waiting", "cancelled")
+    j = J()
+    W.job_error(win, j)
+    j.state = "cancelled"
+    W.job_error(win, j)
+    j.state, j.declined, j.rc = "failed", True, 3
+    W.job_error(win, j)
+    t("declined, busy or cancelled commands show no error", shown == [], shown)
+    j.declined, j.rc = False, 1
+    W.job_error(win, j)
+    t("a real failure still does", shown == ["Apply settings"], shown)
+    W.error = real_err
+    from halo_gui.cli import Job as _Job
+    jj = _Job(["config"], title="x")
+    jj.state = "busy"
+    t("a busy job counts as not run", jj.not_run)
+    jj.state, jj.declined = "failed", True
+    t("so does a declined one", jj.not_run)
+    jj.declined = False
+    t("a failed one does not", not jj.not_run)
+
+    # The version cache: a read that started before an update does not store
+    # the old version over the invalidation.
+    from halo_gui import core as hcore
+    hcore.invalidate_version()
+
+    class V:
+        calls = 0
+
+        @staticmethod
+        def version_json(_h):
+            V.calls += 1
+            hcore.invalidate_version()      # an update finishes while this reads
+            return {"v": "old"}
+    hcore.cached_version(None, V)
+    t("a version read raced by an update is not cached", hcore._version is None)
+    V.version_json = staticmethod(lambda _h: {"v": "new"})
+    t("the next read caches", hcore.cached_version(None, V) == {"v": "new"} and hcore._version is not None)
+    hcore.invalidate_version()
+
+    # A forced state read replaces one already under way; the older answer is dropped.
+    st_reads = []
+    real_core_ok = hcore.core
+    real_cli_read = store.cli.read
+    hcore.core = lambda: None
+    store.cli.read = lambda args, ok, bad: st_reads.append((ok, bad))
+    store._pending["state"] = None
+    seen_states = []
+    store.state_changed.connect(seen_states.append)
+    store.refresh()
+    store.refresh()                       # under way: skipped
+    store.refresh(force=True)             # forced: a second read
+    t("a forced state read starts despite one under way", len(st_reads) == 2, len(st_reads))
+    st_reads[0][0]({"lock": {"held": False}, "old": True})
+    t("the older read's answer is dropped", seen_states == [], seen_states)
+    st_reads[1][0]({"lock": {"held": True}})
+    t("the forced read's answer counts", len(seen_states) == 1 and seen_states[0]["lock"]["held"])
+    store.state_changed.disconnect(seen_states.append)
+    hcore.core = real_core_ok
+    store.cli.read = real_cli_read
+    store._pending["state"] = None
+    store.refresh()
+    wait_for(lambda: store._pending.get("state") is None, 10000)
+
+    # Logs: a filter change keeps your place when you scrolled up.
+    win.show_page("logs")
+    win.bring_up()
+    logs.tabs.setCurrentIndex(0)          # the service journal
+    logs.stop()
+    logs.level.setCurrentIndex(0)
+    logs.filter.setText("")
+    logs.received.clear()
+    for i in range(3000):
+        logs.received.append({"ev": "data", "msg": "row %d" % i, "prio": 6})
+    logs.redraw()
+    bar = logs.view.verticalScrollBar()
+    wait_for(lambda: bar.maximum() > 100, 3000)
+    bar.setValue(bar.maximum() // 3)
+    kept = bar.value()
+    logs.filter.setText("row")
+    QTest.qWait(400)
+    t("a filter change keeps your place when scrolled up", bar.value() < bar.maximum() and bar.value() <= kept + 5,
+      (bar.value(), kept, bar.maximum()))
+    bar.setValue(bar.maximum())
+    logs.filter.setText("ro")
+    QTest.qWait(400)
+    t("at the end it stays at the end", bar.value() == bar.maximum(), (bar.value(), bar.maximum()))
+    logs.filter.setText("")
+    logs.received.clear()
 
     # A confirming --yes goes before "--"; a note that reads "--yes" stays the note.
     from halo_gui.cli import split_yes

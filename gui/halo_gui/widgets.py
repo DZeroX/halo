@@ -537,6 +537,14 @@ def error(parent, title, text):
     QMessageBox.warning(parent, title, text)
 
 
+def job_error(parent, job, fallback="", title=None):
+    """Report a failed halo command, unless it was declined, is waiting for
+    the lock, or was cancelled: that is not a failure worth a dialog."""
+    if getattr(job, "not_run", False):
+        return
+    error(parent, title or job.title, job.error_text() or fallback or "%s failed (exit %s)" % (job.title, job.rc))
+
+
 class Dialog(QDialog):
     """A dialog that frees itself once exec() returns (read its fields right
     after exec, not later). Without this every opened dialog stays alive as

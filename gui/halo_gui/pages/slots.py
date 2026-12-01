@@ -277,7 +277,7 @@ class SlotsPage(Page):
 
     def after_change(self, job, offer_pull=False, slot=None):
         if job.rc != 0:
-            W.error(self, job.title, job.error_text())
+            W.job_error(self, job)
             return
         self.refresh_extras()
         if offer_pull and W.confirm(self, "Draft model", "Download the draft model for %s now?" % slot,
@@ -343,7 +343,7 @@ class SlotsPage(Page):
             return
         def done(job):
             if job.rc != 0:
-                W.error(self, job.title, job.error_text())
+                W.job_error(self, job)
                 self.rebuild(force=True)   # show what is really selected
 
         self.ctx.run(["models", "select", "--set", "%s=%s" % (slot, model_id)], "Select %s for %s" % (model_id, slot),
@@ -356,8 +356,7 @@ class SlotsPage(Page):
             if job.rc != 0:
                 # Nothing was pinned: say why, and put the drop-down back on
                 # the pin that is really set.
-                if job.state != "cancelled":
-                    W.error(self, job.title, job.error_text() or "halo config failed (exit %s)" % job.rc)
+                W.job_error(self, job, "halo config failed (exit %s)" % job.rc)
                 self.rebuild(force=True)
                 return
             self.ctx.run(["models", "refresh", slot], "Resolve quant for %s" % slot)
@@ -371,7 +370,10 @@ class SlotsPage(Page):
         def planned(job):
             plan = next((e for e in job.events if e.get("ev") == "plan"), None)
             if job.rc != 0 or not plan:
-                W.error(self, "Remove weights", job.error_text() or "Nothing to remove for %s." % slot)
+                if job.rc == 0:
+                    W.error(self, "Remove weights", "Nothing to remove for %s." % slot)
+                else:
+                    W.job_error(self, job, "Nothing to remove for %s." % slot, title="Remove weights")
                 return
             text = "Delete %s (%s)?" % (plan["path"], W.human_bytes(plan.get("bytes")))
             if plan.get("strands"):

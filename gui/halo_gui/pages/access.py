@@ -90,7 +90,7 @@ class AccessPage(Page):
 
     def done(self, job):
         if job.rc != 0:
-            W.error(self, job.title, job.error_text())
+            W.job_error(self, job)
         new = next((e for e in job.events if e.get("ev") == "key"), None)
         if new:
             QApplication.clipboard().setText(new["key"])

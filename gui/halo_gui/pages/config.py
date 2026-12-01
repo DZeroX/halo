@@ -231,7 +231,7 @@ class ConfigPage(Page):
             self.ctx.store.refresh_config()
             self.load_raw()
         else:
-            W.error(self, "Settings", job.error_text() or "halo config failed")
+            W.job_error(self, job, "halo config failed", title="Settings")
 
     def reset(self, key):
         self.ctx.run(["config", "--unset", key], "Reset %s" % key, on_done=lambda job: self.after(job))

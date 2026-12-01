@@ -86,9 +86,9 @@ class StateStore(QObject):
         self._timer.setInterval(ms)
 
     # -- refreshers --------------------------------------------------------
-    def _once(self, key, args, signal, attr, fn):
+    def _once(self, key, args, signal, attr, fn, force=False):
         started = self._pending.get(key)
-        if started and time.monotonic() - started < STALE_S:
+        if started and time.monotonic() - started < STALE_S and not force:
             return
         self._pending[key] = time.monotonic()
         # Results land in order: a read that was given up on and answers
@@ -130,8 +130,10 @@ class StateStore(QObject):
         else:
             self.cli.read(args, ok, bad_job)
 
-    def refresh(self):
-        self._once("state", ["state"], self.state_changed, "state", core.state_doc)
+    def refresh(self, force=False):
+        """force: start a new read even while one is under way; the older one's
+        answer is then dropped (it may describe the world before a change)."""
+        self._once("state", ["state"], self.state_changed, "state", core.state_doc, force)
 
     def refresh_options(self):
         self._once("options", ["models", "options"], self.options_changed, "options", core.options_doc)

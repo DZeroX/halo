@@ -137,7 +137,7 @@ class IntegrationsPage(Page):
 
         def done(job):
             if job.rc != 0:
-                W.error(self, "Apply", job.error_text())
+                W.job_error(self, job, title="Apply")
             else:
                 msgs = [e.get("msg") for e in job.events if e.get("ev") in ("ok", "note")]
                 W.info(self, "Applied", "\n".join(m for m in msgs if m))

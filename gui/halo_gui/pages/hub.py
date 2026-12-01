@@ -202,7 +202,7 @@ class ResultsTab(QWidget):
 
         def added(job):
             if job.rc != 0:
-                W.error(self, job.title, job.error_text())
+                W.job_error(self, job)
             elif select:
                 ctx.run(["models", "select", "--set", "%s=%s" % (slot, mid)], "Select %s" % mid)
 

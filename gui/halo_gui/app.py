@@ -121,6 +121,7 @@ class Ctx:
                 if yes:
                     self.run(job.args + ["--yes"], job.title, job.queued, on_done, quiet, on_job)
                 elif on_done:
+                    job.declined = True
                     on_done(job)       # declined: let the page refresh to what is really there
                 return
             if job.state == "busy":
@@ -133,6 +134,7 @@ class Ctx:
                 if yes:
                     self.cli.retry_when_free(job, self.store)
                 elif on_done:
+                    job.declined = True
                     on_done(job)
                 return
             if on_done:

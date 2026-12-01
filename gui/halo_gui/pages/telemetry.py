@@ -65,7 +65,7 @@ class TelemetryPage(Page):
 
     def monitor_done(self, job):
         if job.rc != 0:
-            W.error(self, job.title, job.error_text() or "halo monitor failed (exit %s)" % job.rc)
+            W.job_error(self, job, "halo monitor failed (exit %s)" % job.rc)
         self.on_show()
 
     def live(self):

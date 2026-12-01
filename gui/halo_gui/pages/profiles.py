@@ -88,7 +88,9 @@ class ProfilesPage(Page):
 
     def after(self, job):
         if job.rc != 0:
-            W.error(self, job.title, job.error_text())
+            W.job_error(self, job)
+        # The setup may have changed: no comparison made before it still holds.
+        self.diff_for = None
         self.reload()
 
     def save(self):
@@ -109,11 +111,13 @@ class ProfilesPage(Page):
         name = self.selected()
         if not name:
             return
-        if self.diff_for != name:
-            # The comparison on screen is not this profile's (still loading,
-            # failed, or from the previous selection): fetch it, then ask.
-            self.show_diff(then=self.load_selected)
-            return
+        # Always compare afresh before asking: the setup may have changed
+        # since the comparison on screen (Settings, a terminal, a load).
+        self.show_diff(then=lambda: self.confirm_load(name))
+
+    def confirm_load(self, name):
+        if self.selected() != name or self.diff_for != name:
+            return                      # the selection moved on meanwhile
         if W.confirm(self, "Load profile", "Load '%s'? The current setup is saved as an autosave first.\n\n%s" % (
                 name, self.diff.toPlainText()[:2000]), danger=False, ok_text="Load"):
             def done(job):

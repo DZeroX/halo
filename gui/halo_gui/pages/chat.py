@@ -1235,14 +1235,30 @@ class GenTab(QWidget):
         jid = self.job
         self.status.setText("cancelling…")
         if jid == "pending":
-            # Still waiting for the model to load and take the request: no job
-            # exists yet, so dropping the request is the whole cancel.
-            reply = getattr(self, "submit_reply", None)
-            try:
-                if reply is not None and reply.isRunning():
-                    reply.abort()   # its error handler ends the job as cancelled
-            except RuntimeError:
-                pass                # already gone; the answer handler ends it
+            def drop_submit():
+                reply = getattr(self, "submit_reply", None)
+                try:
+                    if reply is not None and reply.isRunning():
+                        reply.abort()   # its error handler ends the job as cancelled
+                except RuntimeError:
+                    pass                # already gone; the answer handler ends it
+
+            def decide(doc):
+                if self.job != "pending":
+                    return              # the id arrived meanwhile; submitted() cancels it
+                # While the model still loads, llama-swap holds the request and
+                # no job exists yet: dropping the request is the whole cancel.
+                # Once the model is ready the request has reached sd-server,
+                # which answers with the job id at once: wait for it, so
+                # submitted() cancels that job instead of leaving it running.
+                running = doc.get("running") if isinstance(doc, dict) else None
+                ready = isinstance(running, list) and any(
+                    isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") == "ready"
+                    for r in running)
+                if not ready:
+                    drop_submit()
+
+            self.ctx.router.get("/running", decide, lambda _e: drop_submit(), timeout=10000)
             return
         if jid:
             def maybe_cancel(doc):

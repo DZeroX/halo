@@ -98,7 +98,7 @@ class BenchPage(Page):
             if job.rc == 0:
                 then()
             else:
-                W.error(self, "Unload", job.error_text() or "could not unload %s" % slot)
+                W.job_error(self, job, "could not unload %s" % slot, title="Unload")
 
         self.ctx.run(["unload", slot], "Unload %s" % slot, queued=False, on_done=unloaded)
 

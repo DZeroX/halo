@@ -68,6 +68,46 @@ menu shows it without logging out. Quitting no longer pops up "halo is still
 running": Qt 6 closes every window on quit, and the window took that close
 for "hide to the tray".
 
+**Desktop app sweep.** A review of the whole app found and fixed about fifty
+problems, each with a check in `test_gui_smoke.py`:
+- **Chat:** an HTTP error shows the server's reason (context exceeded, model
+  failed to load) instead of "Bad Request". A failed send puts your question
+  back in the input instead of leaving a turn that breaks every later send.
+  You can scroll and select while an answer streams. Chats save atomically,
+  and two in the same second no longer overwrite each other. Deleting a chat
+  that is streaming keeps it deleted, and the list highlight always matches
+  the chat shown. Compare shows thinking, uses Max tokens and has a Stop.
+- **Images and Video:** Cancel and a stopped router always end the job
+  instead of leaving the tab stuck on "cancelling…". A job the server already
+  took is cancelled there.
+- **Pages:**
+  - Catalog and other sorted tables keep the selected record when they
+    refresh, so actions no longer hit another model.
+  - Settings keeps your other unsaved edits when you apply or reset one, and
+    no longer jumps to the top. A raw `config.env` save asks before it
+    removes settings.
+  - Profiles always compares afresh before Load.
+  - Hub ignores out-of-order results and looks up a row only once you stop on
+    it.
+  - Logs no longer repeats the router's history and keeps your place.
+  - Benchmarks offers only chat slots.
+  - Telemetry, Tune, Profiles and Slots report failures instead of failing
+    silently.
+- **Underneath:**
+  - A failed command's dialog no longer holds up the queue.
+  - Declining "Run when free" or a confirmation no longer shows an error.
+  - "Run when free" waits on the lock file instead of polling, and can be
+    cancelled.
+  - Quitting stops every process group, SIGKILLing what ignores SIGTERM, and
+    shows no stray dialogs.
+  - In the tray the app wakes far less: the version is cached, the tray icon
+    and tooltip update only on change, and the job timer runs only while
+    something runs.
+  - Minimised or covered, pages stop following logs.
+  - A second launch passes its Wayland activation token so the window comes
+    forward.
+  - Two launches at once no longer start two copies.
+
 **Upstream.** stable-diffusion.cpp b3319c0 (FLUX.3, LTX-2.5, MiniMax-H3 and
 HyperFlow support).
 

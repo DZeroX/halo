@@ -79,9 +79,8 @@ class LogsPage(Page):
 
     def on_show(self):
         self.restart()
-        # The stream starts with llama-swap's buffered history: start from an
-        # empty view so that history is not shown twice.
-        self.live.clear()
+        # A new stream connection replays llama-swap's history and clears the
+        # view first (router.log_started); an open one keeps what it shows.
         self.ctx.router.follow_logs(True)
 
     def on_hide(self):
@@ -122,6 +121,8 @@ class LogsPage(Page):
         self._filter_timer.stop()
         want, f = self.level.currentIndex(), self.filter.text().lower()
         lines = [x for x in (self.format_line(ev, want, f) for ev in self.received) if x]
+        bar = self.view.verticalScrollBar()
+        at_end = bar.value() >= bar.maximum() - 4
         self.view.setUpdatesEnabled(False)
         try:
             self.view.clear()
@@ -143,8 +144,10 @@ class LogsPage(Page):
                 cur.endEditBlock()
         finally:
             self.view.setUpdatesEnabled(True)
-        bar = self.view.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        # Follow the end only when following and already there; scrolled up
+        # to read something, stay near it.
+        if getattr(self.view, "follow", True) and at_end:
+            bar.setValue(bar.maximum())
 
     def format_line(self, ev, want, f):
         """(text, color) for a received line, or None when filtered out."""
