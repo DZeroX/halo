@@ -523,10 +523,38 @@ try:
     finally:
         os.environ.pop("GIT_DIR")
     _sh.rmtree(os.path.join(parent, ".git"))
-    # A bare repository is not a clone of its own either.
-    bare = os.path.join(sb, "pincheck", "bare")
-    subprocess.run(["git", "init", "-q", "--bare", bare], check=True)
-    assert _setup.is_clone(bare) is False, "a bare repository"
+    # core.bare=true in a clone's own config does not change the answer
+    # (the work tree is pinned, as git() pins it for fetch and reset).
+    cb = os.path.join(sb, "pincheck", "corebare")
+    subprocess.run(["git", "init", "-q", cb], check=True)
+    subprocess.run(["git", "-C", cb, "config", "core.bare", "true"], check=True)
+    assert _setup.is_clone(cb) is True, "a clone with core.bare=true"
+    # setup with llama-server gone starts over (tested pin, no rollback
+    # target, stale records removed); update keeps its rollback target.
+    calls = {}
+    saved = (_setup.git, _setup.checkout_pin, _setup.build_llama_cpp)
+    _setup.git = lambda *a: 0
+    _setup.checkout_pin = lambda *a: calls.setdefault("pin", True)
+    _setup.build_llama_cpp = lambda hh, previous: calls.__setitem__("previous", previous)
+    clone = context.Halo({}).build_dir
+    _sh.rmtree(clone, ignore_errors=True)
+    subprocess.run(["git", "init", "-q", clone], check=True)
+    for f, v in (("llama.cpp.installed", other), ("last-known-good.sha", other)):
+        open(os.path.join(h.data_dir, f), "w").write(v + "\n")
+    srv = os.path.join(h.bin_dir, "llama-server")
+    os.unlink(srv)                       # llama-server gone
+    try:
+        _setup.setup_llama_cpp(context.Halo({}))
+        assert calls.get("pin") and calls["previous"] == "", calls
+        assert not os.path.exists(os.path.join(h.data_dir, "last-known-good.sha")), "no rollback target"
+        calls.clear()
+        open(os.path.join(h.data_dir, "llama.cpp.installed"), "w").write(other + "\n")
+        _setup.setup_llama_cpp(context.Halo({}), update=True)
+        assert calls["previous"] == other and not calls.get("pin"), calls
+    finally:
+        _setup.git, _setup.checkout_pin, _setup.build_llama_cpp = saved
+        open(srv, "w").write("#!/bin/sh\n")
+        os.chmod(srv, 0o755)
     # A relative folder: git() pins an absolute --work-tree.
     calls = []
     real_run = _setup.run
