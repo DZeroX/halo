@@ -839,14 +839,20 @@ _SCP_USER = re.compile(r"^(?P<user>\S+)@(?P<rest>[^@/:\s]+:.*)$")
 
 
 def _hide_url(scheme: str, rest: str) -> str:
+    # Where the user part ends is ambiguous when a secret holds / or ? or @;
+    # when unsure, more is hidden, never less.
+    end = len(rest)
+    for c in "?#":
+        if c in rest:
+            end = min(end, rest.index(c))
     first = rest.split("/", 1)[0]
     if "@" in first:                           # user[:secret]@host, the usual form
-        user, after = rest[:len(first)].rsplit("@", 1)[0], rest[len(first.rsplit("@", 1)[0]) + 1:]
-    elif ":" in first and not re.fullmatch(r"[^:]+:\d*", first) and "@" in rest:
-        # user:secret@host with a / in the secret: up to the next @
-        user, after = rest.split("@", 1)
+        cut = first.rindex("@")
+    elif "@" in rest[:end]:                    # a / in the secret, or an @ in the path: hide up to it
+        cut = rest[:end].rindex("@")
     else:
-        user, after = "", rest
+        cut = -1
+    user, after = (rest[:cut], rest[cut + 1:]) if cut >= 0 else ("", rest)
     if user and user != "git":                 # only a plain git@ login stays
         user = "***"
     if "?" in after:
@@ -865,7 +871,8 @@ def redact(text: str) -> str:
 def safe_url(url: str) -> str:
     """url for messages (see redact); scp-like user@host:path too."""
     m = _SCP_USER.match(url)
-    if m and "://" not in url:
+    # git's rule: scp-like only with no / before the first colon (else a path)
+    if m and "://" not in url and "/" not in url.split(":", 1)[0]:
         return url if m.group("user") == "git" else "***@" + m.group("rest")
     return redact(url)
 
@@ -876,8 +883,11 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
     # prompt, no credential manager dialog, no askpass helper, and no
     # terminal at all (its own session), so ssh cannot ask for a passphrase
     # or a host key either; the user's own ssh command and key stay.
-    env = {k: v for k, v in git_env().items() if k not in ("GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE")}
-    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    # ssh without a terminal would fall back to a desktop askpass dialog:
+    # no display, and askpass refused outright.
+    env = {k: v for k, v in git_env().items()
+           if k not in ("GIT_ASKPASS", "SSH_ASKPASS", "DISPLAY", "WAYLAND_DISPLAY")}
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", SSH_ASKPASS_REQUIRE="never")
     try:
         r = subprocess.run(["git", "-c", "core.askPass=", "ls-remote", "--", url, "HEAD"], stdin=subprocess.DEVNULL,
                            start_new_session=True, capture_output=True,
@@ -900,14 +910,17 @@ def remote_head(url: str) -> tuple[str, str]:
         lines = [ln.strip() for ln in redact(err.replace(url, shown)).splitlines() if ln.strip()]
         cause = [ln for ln in lines if not ln.startswith(generic)
                  and not ln.lower().startswith(("warning:", "hint:"))]
-        # The first fatal line is the cause; without one, the last other line
-        # (ssh's 'Permission denied', say); git's generic trailer last of all.
+        cause = [ln for ln in cause if not ln.startswith("ssh_askpass:")]
+        # The first fatal line is the cause; without one, ssh's own lines (its
+        # 'Permission denied', say), the last two joined; git's generic
+        # trailer last of all.
         fatal = [ln for ln in cause if ln.startswith("fatal:")]
-        said = fatal[0] if fatal else ("; ".join(cause) if cause else (lines[0] if lines else "no answer"))
+        said = fatal[0] if fatal else ("; ".join(cause[-2:]) if cause else (lines[0] if lines else "no answer"))
         if "terminal prompts disabled" in said:
             said = "it asks for credentials, and this check does not prompt for them"
         elif "Permission denied (publickey" in said or "Host key verification failed" in said:
-            said += " (this check cannot ask for a key passphrase or confirm a new host key; halo update can)"
+            said += (" (this check cannot ask for a key passphrase or confirm a new host key: load the key into "
+                     "ssh-agent, or run halo update in a terminal to answer)")
         return "", "git could not read %s (%s)" % (shown, said)
     for line in out.splitlines():
         sha, _, ref = line.partition("\t")
@@ -1277,9 +1290,9 @@ def update_check(h: Halo) -> None:
     o.say("llama.cpp")
     if not built:
         o.warn("not built yet: halo setup" + ("; first: %s" % llama_problem if llama_problem else ""))
-    elif not local and not llama_problem:
+    elif not local:
         o.warn("installed, but halo has no record of the commit it was built from"
-               + ("; %s" % remote_why if remote_why else ""))
+               + ("; %s" % (llama_problem or remote_why) if llama_problem or remote_why else ""))
     elif llama_problem or not remote:
         o.warn(llama_problem or remote_why)
     elif local == remote:
