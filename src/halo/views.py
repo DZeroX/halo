@@ -315,6 +315,23 @@ def lock_held(path: str) -> bool:
     belong to another process. A non-blocking shared probe fails only while
     someone holds the exclusive lock, and is let go at once."""
     try:
+        ino = os.stat(path).st_ino
+    except OSError:
+        return False
+    # /proc/locks lists every held flock without touching it, so a command
+    # starting at this instant never sees our probe as a holder. Its device
+    # column is the filesystem's, which on btrfs differs from st_dev, so the
+    # inode alone identifies the file.
+    try:
+        with open("/proc/locks", encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                f = line.split()
+                if len(f) >= 6 and f[1] == "FLOCK" and f[3] == "WRITE" and f[5].rsplit(":", 1)[-1] == str(ino):
+                    return True
+        return False
+    except OSError:
+        pass                # no /proc: probe the lock itself, briefly
+    try:
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
     except OSError:
         return False
