@@ -753,9 +753,9 @@ def apikey_unused(h: Halo) -> list[tuple[str, str]]:
         try:
             raw.encode("utf-8")
         except UnicodeEncodeError:
-            last.setdefault(name, "")   # a non-UTF-8 line never wins
-            if not last[name]:
-                last[name] = "\x00not-utf8"
+            # A non-UTF-8 line never wins: it matters only when it is the
+            # name's only kind of line.
+            last.setdefault(name, "\x00not-utf8")
             continue
         last[name] = raw
     out = []

@@ -171,6 +171,25 @@ def supports_validate(binary: str) -> bool:
     return b"-validate" in r.stdout
 
 
+def config_keys_missing(h: Halo) -> list[str]:
+    """Key variables a config from this halo names (it uses --api-key-file)
+    that router.env does not give: the service could not start."""
+    try:
+        with open(h.swap_config, encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return []
+    if "--api-key-file" not in text:
+        return []                 # an older config: its unit loads apikeys.env
+    have = set()
+    try:
+        with open(h.router_env_file, encoding="utf-8", errors="replace") as fh:
+            have = {ln.partition("=")[0] for ln in fh}
+    except OSError:
+        pass
+    return sorted(set(re.findall(r"\$\{env\.(HALO_KEY_[A-Za-z0-9_]*)\}", text)) - have)
+
+
 def compatibility_report(h: Halo) -> None:
     """doctor's check that the installed binaries take what halo generates."""
     o = h.out
@@ -188,6 +207,10 @@ def compatibility_report(h: Halo) -> None:
             o.note("A model using them will not load. Roll back with: halo update --rollback")
         else:
             o.ok("llama-server accepts every flag the router config uses")
+    missing_keys = config_keys_missing(h)
+    if missing_keys:
+        o.bad("the router config needs %s, which router.env does not have" % ", ".join(missing_keys))
+        o.note("The router will not start like this. Fix: halo restart")
     if os.access(swap, os.X_OK) and os.path.isfile(h.swap_config) and supports_validate(swap):
         good, msg = swap_validates(swap, h.swap_config)
         if good:

@@ -176,6 +176,21 @@ SNAP_FILTER="sed /^==>.Memory/q" snap status-text status
 SNAP_FILTER="sed -E s/\"(total|available|swap_total|swap_used)\":.[0-9]+/\"\1\":N/" snap status-json --json status
 snap stop stop
 snap stop-not-running stop
+# An older halo's config with its own unit is started as it is.
+cfgf="$sb/cfg/halo/llama-swap.yaml"; unitf="$sb/cfg/systemd/user/halo-swap.service"
+sed -i '/--api-key-file/d' "$cfgf"; rm -f "$sb/cfg/halo/router.env"
+sed -i 's#router\.env#apikeys.env#' "$unitf"
+cp "$cfgf" "$sb/cfg.before"
+h start >/dev/null 2>&1
+check "an older halo's config is started as it is" cmp -s "$cfgf" "$sb/cfg.before"
+check "  with its own unit" grep -q "EnvironmentFile=-$sb/cfg/halo/apikeys.env" "$unitf"
+h stop >/dev/null 2>&1
+# A current config that lost router.env gets it back on start.
+h _regen >/dev/null; rm -f "$sb/cfg/halo/router.env"
+h start >/dev/null 2>&1
+check "start writes a missing router.env for a current config" test -s "$sb/cfg/halo/router.env"
+check "  and the unit that loads it" grep -q "EnvironmentFile=-$sb/cfg/halo/router.env" "$unitf"
+h stop >/dev/null 2>&1
 rm -f "$sb/cfg/systemd/user/halo-swap.service"    # start wrote it; this case has none
 snap enable-no-unit enable
 snap restart restart
