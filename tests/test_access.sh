@@ -54,7 +54,7 @@ for bad in "--tools all" "--host 0.0.0.0" "--allow-unauthenticated-tools" "--log
   run models flags qwen3.6-35b --set "extra=$bad" >/dev/null; rc=$?
   expect "models flags refuses '$bad'" "$rc" "2"
 done
-for good in "--top-k 20 --no-warmup" "--temp 0.7 --min-p 0.05" "--batch-size 4096 --mlock" "--seed -1" \
+for good in "--top-k 20 --no-warmup" "--temp 0.7 --min-p 0.05" "--batch-size 4096 --load-mode mlock" "--seed -1" \
             "--rope-scaling yarn --rope-scale 4 --yarn-orig-ctx 32768" "--reasoning-format deepseek" \
             "--spec-draft-n-max 8 --spec-draft-p-min 0.6"; do
   run models flags qwen3.6-35b --set "extra=$good" >/dev/null; rc=$?
@@ -122,6 +122,28 @@ bad = [(m["id"], S.extra_flags_problem(m["args"], "sd-server"))
 bad = [b for b in bad if b[1]]
 print(bad); sys.exit(1 if bad else 0)
 PY
+
+echo "Every allowed flag exists in the server that gets it"
+# A flag the server does not know stops it from starting: check the lists
+# against the installed binaries' --help (skipped where a server is absent).
+for srv in llama-server sd-server whisper-server; do
+  bin="$HOME/.local/share/halo/bin/$srv"
+  [ -x "$bin" ] || { echo "  skip  $srv not installed"; continue; }
+  help=$(timeout 20 "$bin" --help 2>&1)
+  missing=$(SRV="$srv" python3 -I -c '
+import os, re, sys
+sys.path.insert(0, sys.argv[1])
+from halo.slots import SERVER_FLAGS
+known = set()
+for line in sys.stdin:
+    line = re.sub(r",\s+", ",", line.strip())
+    if line.startswith("-"):
+        # the option column: every name before the description
+        known.update(re.findall(r"--[a-z0-9][a-z0-9-]*", re.split(r"\s{2,}", line, maxsplit=1)[0]))
+print(" ".join(sorted(f for f in SERVER_FLAGS[os.environ["SRV"]] if f not in known)))
+' "$repo/src" <<<"$help")
+  expect "$srv knows every allowed flag" "$missing" ""
+done
 
 echo "The router always requires an API key"
 stage "$SHARED" coder/q.gguf

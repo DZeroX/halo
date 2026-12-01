@@ -73,7 +73,6 @@ def refuse_if_loaded(h: Halo, slot: str) -> None:
 
 def cmd_bench(h: Halo, args: list[str]) -> None:
     from .lock import with_lock
-    o = h.out
     if args and args[0] == "history":
         bench_history(h, args[1:])
         return

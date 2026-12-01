@@ -36,9 +36,9 @@ for k in list(os.environ):
         del os.environ[k]
 os.environ.update(ENV)
 
-from halo import hubcmds, views  # noqa: E402
-from halo.context import Halo  # noqa: E402
-from halo.output import HaloExit  # noqa: E402
+from halo import hubcmds, views
+from halo.context import Halo
+from halo.output import HaloExit
 
 passed = failed = 0
 
@@ -195,10 +195,10 @@ try:
 
     # --- review fixes ---
     import builtins
-    from halo import views as V
-    from halo import files as F
+
     from halo import diskcmds as D
-    from halo import lock as L
+    from halo import files as F
+    from halo import views as V
     lk = os.path.join(sb, "rv.lock")
     open(lk, "w").close()
     st = os.stat(lk)

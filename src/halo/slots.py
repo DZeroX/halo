@@ -358,15 +358,14 @@ LLAMA_FLAGS: dict[str, bool] = {
     "--ctx-size": _V, "--batch-size": _V, "--ubatch-size": _V, "--keep": _V, "--n-predict": _V,
     "--predict": _V, "--parallel": _V, "--ctx-checkpoints": _V, "--swa-checkpoints": _V,
     "--checkpoint-min-step": _V, "--cache-ram": _V, "--cache-reuse": _V, "--kv-unified-per-slot": _V,
-    "--swa-full": _S, "--no-swa-full": _S, "--kv-unified": _S, "--no-kv-unified": _S,
+    "--swa-full": _S, "--kv-unified": _S, "--no-kv-unified": _S,
     "--cache-idle-slots": _S, "--no-cache-idle-slots": _S, "--context-shift": _S, "--no-context-shift": _S,
     "--cont-batching": _S, "--no-cont-batching": _S, "--cache-prompt": _S, "--no-cache-prompt": _S,
     "--slot-prompt-similarity": _V,
     # KV cache types, attention
     "--cache-type-k": _V, "--cache-type-v": _V, "--flash-attn": _V, "--kv-offload": _S, "--no-kv-offload": _S,
     # loading and placement
-    "--warmup": _S, "--no-warmup": _S, "--mmap": _S, "--no-mmap": _S, "--mlock": _S, "--direct-io": _S,
-    "--no-direct-io": _S, "--load-mode": _V, "--lazy-mode": _V, "--repack": _S, "--no-repack": _S,
+    "--warmup": _S, "--no-warmup": _S, "--load-mode": _V, "--lazy-mode": _V, "--repack": _S, "--no-repack": _S,
     "--no-host": _S, "--op-offload": _S, "--no-op-offload": _S, "--check-tensors": _S,
     "--n-gpu-layers": _V, "--gpu-layers": _V, "--split-mode": _V, "--main-gpu": _V, "--tensor-split": _V,
     "--device": _V, "--cpu-moe": _S, "--n-cpu-moe": _V, "--n-cpu-ffn": _V, "--moe-cache-mib": _V,
@@ -384,7 +383,7 @@ LLAMA_FLAGS: dict[str, bool] = {
     # rope / yarn / pooling
     "--rope-scaling": _V, "--rope-scale": _V, "--rope-freq-base": _V, "--rope-freq-scale": _V,
     "--yarn-orig-ctx": _V, "--yarn-ext-factor": _V, "--yarn-attn-factor": _V, "--yarn-beta-slow": _V,
-    "--yarn-beta-fast": _V, "--grp-attn-n": _V, "--grp-attn-w": _V, "--pooling": _V, "--attention": _V,
+    "--yarn-beta-fast": _V, "--pooling": _V,
     "--embd-normalize": _V,
     # speculative decoding (halo writes the draft model's path itself)
     "--spec-type": _V, "--spec-draft-n-max": _V, "--spec-draft-n-min": _V, "--spec-draft-p-split": _V,
@@ -425,7 +424,7 @@ SD_FLAGS: dict[str, bool] = {
     "--flash-attn": _V, "--conv-direct": _V, "--linear-type": _V, "--auto-fit": _V, "--batched-cfg": _V,
     "--backend": _V, "--params-backend": _V, "--split-mode": _V, "--max-vram": _V,
     "--conditioning-cache-size": _V, "--linear-scale": _V, "--attn-scale": _V, "--vae-format": _V,
-    "--model-args": _V, "--extra-sample-args": _V, "--extra-tiling-args": _V, "--weight-staging-ttl": _V,
+    "--model-args": _V, "--extra-sample-args": _V, "--extra-tiling-args": _V,
     "--weight-residency-ttl": _V, "--max-pending-jobs": _V, "--completed-ttl-seconds": _V,
     "--log-level": _V, "--mmap": _S, "--offload-to-cpu": _S, "--sage-attn": _S, "--eager-load": _S,
     "--disable-prefetch": _S, "--disable-segmented-compute": _S, "--force-sdxl-vae-conv-scale": _S,
@@ -438,10 +437,11 @@ SD_FLAGS: dict[str, bool] = {
 WHISPER_FLAGS: dict[str, bool] = {
     "--threads": _V, "--processors": _V, "--max-context": _V, "--max-len": _V, "--best-of": _V,
     "--beam-size": _V, "--audio-ctx": _V, "--word-thold": _V, "--entropy-thold": _V, "--logprob-thold": _V,
-    "--no-speech-thold": _V, "--temperature": _V, "--temperature-inc": _V, "--language": _V,
+    "--no-speech-thold": _V, "--language": _V, "--device": _V, "--dtw": _V,
+    "--carry-initial-prompt": _S, "--no-language-probabilities": _S,
     "--split-on-word": _S, "--translate": _S, "--diarize": _S, "--tinydiarize": _S, "--no-fallback": _S,
     "--no-timestamps": _S, "--detect-language": _S, "--no-gpu": _S, "--flash-attn": _S,
-    "--no-flash-attn": _S, "--suppress-nst": _S, "--no-context": _S, "--vad": _S, "--vad-threshold": _V,
+    "--no-flash-attn": _S, "--suppress-nst": _S, "--vad": _S, "--vad-threshold": _V,
     "--vad-min-speech-duration-ms": _V, "--vad-min-silence-duration-ms": _V, "--vad-max-speech-duration-s": _V,
     "--vad-speech-pad-ms": _V, "--vad-samples-overlap": _V,
 }

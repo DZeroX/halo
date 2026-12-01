@@ -456,9 +456,9 @@ mcpsnap video-bad-seconds generate_video '{"prompt":"waves","seconds":600}'
 echo "Settings with no other test"
 ready
 HALO_TEST_ENV="HALO_NO_MMAP=1" h _regen >/dev/null
-check "HALO_NO_MMAP=1 adds --no-mmap" grep -q -- '--no-mmap' "$sb/cfg/halo/llama-swap.yaml"
+check "HALO_NO_MMAP=1 adds --load-mode none" grep -q -- '--load-mode none' "$sb/cfg/halo/llama-swap.yaml"
 h _regen >/dev/null
-check "and it is absent by default" bash -c "! grep -q -- --no-mmap '$sb/cfg/halo/llama-swap.yaml'"
+check "and it is absent by default" bash -c "! grep -q -- --load-mode '$sb/cfg/halo/llama-swap.yaml'"
 HALO_TEST_ENV="HALO_MEMORY_MAX=99G" h restart >/dev/null
 check "HALO_MEMORY_MAX sets the unit's MemoryHigh" grep -qx 'MemoryHigh=99G' "$sb/cfg/systemd/user/halo-swap.service"
 h --json config --set HALO_MEASURED_PP=500 >/dev/null

@@ -599,7 +599,7 @@
   ],
   "setting HALO_NO_MMAP": [
    "test_commands.sh: HALO_NO_MMAP",
-   "test_commands.sh: HALO_NO_MMAP=1 adds --no-mmap"
+   "test_commands.sh: HALO_NO_MMAP=1 adds --load-mode none"
   ],
   "setting HALO_PORT": [
    "lib.sh: HALO_PORT"

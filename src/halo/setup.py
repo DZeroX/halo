@@ -20,9 +20,9 @@ import time
 import urllib.request
 
 from . import jsonfmt, upstream
-from .files import atomic_write
 from . import slots as S
 from .context import Halo
+from .files import atomic_write
 from .swapconfig import write_swap_config
 from .views import hf_cli
 

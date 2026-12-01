@@ -1085,7 +1085,8 @@ it will pick larger quants on its own.
   [Keeping it current](#keeping-it-current)).
 - Every generated chat command uses `--jinja`. Without it, tool-calling breaks
   in every agent client.
-- mmap is used by default. `--no-mmap` reads the file into page cache and then
+- mmap is used by default. Loading without it (`--load-mode none`, which
+  `HALO_NO_MMAP=1` sets; older llama.cpp called it `--no-mmap`) reads the file into page cache and then
   copies it into a second full-size buffer, which measured 1m48s versus 32s for
   a 55 GiB model on Strix Halo, and pushed the machine into swap. Set
   `HALO_NO_MMAP=1` only if you actually observe load thrash.

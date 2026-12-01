@@ -18,7 +18,6 @@ from . import files, jsonfmt
 from . import slots as S
 from .context import Halo
 
-
 LOCAL_KEY = "local"
 
 
@@ -97,7 +96,9 @@ def render(h: Halo) -> str:
     threads = h.var("HALO_THREADS")
     ttl = h.var("HALO_IDLE_TTL")
 
-    mmap_flag = "\n      --no-mmap" if h.var("HALO_NO_MMAP", "0") == "1" else ""
+    # llama.cpp replaced --no-mmap with --load-mode; 'none' reads the file
+    # without memory-mapping it.
+    mmap_flag = "\n      --load-mode none" if h.var("HALO_NO_MMAP", "0") == "1" else ""
     ubatch_flag = ""
     ub = h.var("HALO_UBATCH")
     if ub:

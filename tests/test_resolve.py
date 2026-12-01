@@ -531,7 +531,7 @@ for _exc in (TimeoutError("timed out"), ConnectionResetError(104, "reset"), _hc.
     try:
         hr.fetch_json("http://hub.invalid/api/x")
         _got = "no error"
-    except hr.HubError as exc:
+    except hr.HubError:
         _got = "HubError"
     except Exception as exc:
         _got = type(exc).__name__

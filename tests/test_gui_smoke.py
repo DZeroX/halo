@@ -590,9 +590,10 @@ try:
 
     # --- chat fixes ---
     print("Chat fixes")
-    from halo import gen as hgen
     from PyQt6.QtCore import Qt
     from PyQt6.QtGui import QTextCursor
+
+    from halo import gen as hgen
     win.show_page("chat")
     chat.tabs.setCurrentIndex(0)
     ct = chat.chat
@@ -683,7 +684,7 @@ try:
         names.append(ct.current_file)
     t("chat fix 6: two chats in one second get two files", len(set(names)) == 2 and all(
         json.load(open(os.path.join(cdir, n)))["messages"][0]["content"] == w
-        for n, w in zip(names, ("same second one", "same second two"))), names)
+        for n, w in zip(names, ("same second one", "same second two"), strict=False)), names)
     t("chat fix 6: files are private and no temp file is left",
       all(oct(os.stat(os.path.join(cdir, n)).st_mode)[-3:] == "600" for n in names + [file_a, file_b])
       and not [f for f in os.listdir(cdir) if f.endswith(".tmp")], os.listdir(cdir))
@@ -1433,18 +1434,16 @@ try:
     # --- core fixes ---
     print("Core fixes")
     import io
-    import signal as _signal
     import time as _time
-
-    from PyQt6 import sip
-    from PyQt6.QtCore import QObject, Qt, pyqtSignal
-    from PyQt6.QtGui import QExposeEvent, QRegion
 
     from halo_gui import cli as C
     from halo_gui import core as GC
     from halo_gui import dialogs as D
     from halo_gui import state as GS
     from halo_gui.cli import Job
+    from PyQt6 import sip
+    from PyQt6.QtCore import QObject, Qt, pyqtSignal
+    from PyQt6.QtGui import QExposeEvent, QRegion
 
     # A stand-in for the halo program: the last argument says how to behave.
     stub = os.path.join(sb, "stub-halo")
@@ -1771,7 +1770,7 @@ esac
         for i in range(GS.CORE_MAX_FAILS):
             s11._pending["x"] = None
             s11._once("x", ["state"], s11.state_changed, "state", boom)
-            wait_for(lambda: len(reads) == i + 1, 5000)
+            wait_for(lambda i=i: len(reads) == i + 1, 5000)
     finally:
         sys.stderr = real_err
         C.DEBUG = real_debug
@@ -1836,7 +1835,7 @@ esac
     try:
         caught[0](Bad())
         ok17 = True
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         ok17 = e
     t("a closed quants dialog ignores a late failure", ok17 is True, ok17)
 
