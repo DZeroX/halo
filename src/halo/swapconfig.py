@@ -8,17 +8,70 @@ carries its request profile. The text is written exactly as halo always has
 
 from __future__ import annotations
 
+import base64
 import os
 import re
+import sys
 import tempfile
 
-from . import jsonfmt
+from . import files, jsonfmt
 from . import slots as S
 from .context import Halo
 
 
+LOCAL_KEY = "local"
+
+
+def new_key() -> str:
+    return "sk-" + base64.b64encode(os.urandom(36)).decode().translate(str.maketrans("", "", "/+=\n"))
+
+
+def add_api_key(h: Halo, name: str) -> str:
+    """Append a new key to apikeys.env (mode 600) and return it."""
+    key = new_key()
+    os.makedirs(h.config_dir, exist_ok=True)
+    try:
+        with open(h.apikeys_file) as fh:
+            text = fh.read()
+    except OSError:
+        text = ""
+    if text and not text.endswith("\n"):
+        text += "\n"
+    files.atomic_write(h.apikeys_file, text + "HALO_KEY_%s=%s\n" % (name, key), prefix=".apikeys.", mode=0o600)
+    return key
+
+
+def ensure_api_key(h: Halo) -> str:
+    """The router always requires an API key, on this machine too: without
+    one, llama-swap answers every request (with CORS open to any origin), so
+    any web page you visit could drive it. With no key yet, create one named
+    'local'; return its name, or '' when a key was already there."""
+    if S.apikey_names(h):
+        return ""
+    add_api_key(h, LOCAL_KEY)
+    return LOCAL_KEY
+
+
+def created_key_note(name: str, why: str = "the router now requires a key, also on this machine") -> str:
+    return ("created the API key '%s': %s. halo, the app and the guard use it by themselves; clients you set "
+            "up by hand need it too: halo apikey show %s, or halo export <client> --write" % (name, why, name))
+
+
+def notice(h: Halo, msg: str) -> None:
+    """A warning that must not break a command's one JSON document: in --json
+    mode outside an event stream it goes to stderr."""
+    o = h.out
+    if o.json and not o.stream:
+        sys.stderr.write("warning: %s\n" % msg)
+    else:
+        o.warn(msg)
+
+
 def write_swap_config(h: Halo) -> None:
     os.makedirs(h.config_dir, exist_ok=True)
+    created = ensure_api_key(h)
+    if created:
+        notice(h, created_key_note(created))
     text = render(h)
     fd, tmp = tempfile.mkstemp(prefix=".llama-swap.", dir=h.config_dir)
     try:
@@ -39,7 +92,8 @@ def write_swap_config(h: Halo) -> None:
 
 def render(h: Halo) -> str:
     o = h.out
-    server = os.path.join(h.bin_dir, "llama-server")
+    # Quoted: a home folder with a space in it must not split the command.
+    server = "'%s'" % S.sq(os.path.join(h.bin_dir, "llama-server"))
     threads = h.var("HALO_THREADS")
     ttl = h.var("HALO_IDLE_TTL")
 
@@ -130,24 +184,25 @@ def render(h: Halo) -> str:
         o_cv = S.model_cache_type(h, sel, "v")
         o_par = _match(S.model_override(h, sel, "parallel"), r"[1-9][0-9]?")
         o_thr = _match(S.model_override(h, sel, "threads"), r"[1-9][0-9]*")
-        o_extra = S.model_override(h, sel, "extra")
-        if not S.valid_extra_flags(o_extra):
-            o_extra = ""
+        kind = S.slot_kind(h, slot)
+        o_extra = _checked_flags(h, S.model_override(h, sel, "extra"), S.server_for_kind(kind),
+                                 "the extra flags set for %s" % sel)
         if o_ctx:
             ctx = o_ctx
         e_ubatch = ("\n      --ubatch-size " + o_ub) if o_ub else ubatch_flag
         e_extra = ("\n      " + o_extra) if o_extra else ""
 
-        kind = S.slot_kind(h, slot)
+        # halo's own address and port come after every flag a user or catalog
+        # can add, so they always win.
         if kind == "stt":
             w('  "%s":\n' % key)
             w("    cmd: >\n")
-            w("      %s/whisper-server\n" % h.bin_dir)
+            w("      '%s'\n" % S.sq(os.path.join(h.bin_dir, "whisper-server")))
             w("      --model '%s'\n" % path)
-            w("      --host 127.0.0.1\n")
-            w("      --port ${PORT}\n")
             w("      --inference-path /v1/audio/transcriptions\n")
             w("      --threads %s%s\n" % (o_thr or threads, e_extra))
+            w("      --host 127.0.0.1\n")
+            w("      --port ${PORT}\n")
             w('    proxy: "http://127.0.0.1:${PORT}"\n')
             w('    checkEndpoint: "/"\n')
             w("    ttl: %s\n" % ttl)
@@ -155,9 +210,7 @@ def render(h: Halo) -> str:
                 plain_aliases(key_slots[key])
             continue
         if kind in S.GEN_KINDS:
-            margs = S.model_field(h, sel, "args") or ""
-            if not S.valid_extra_flags(margs):
-                margs = ""
+            margs = _checked_flags(h, S.model_field(h, sel, "args") or "", "sd-server", "the catalog args of %s" % sel)
             m_flags = ("\n      " + margs) if margs else ""
             m_model = "--model '%s'" % path
             parts = S.resolved_parts(h, sel)
@@ -172,12 +225,12 @@ def render(h: Halo) -> str:
                     m_model += "\n      %s '%s'" % (flag, S.sq(pp))
             w('  "%s":\n' % key)
             w("    cmd: >\n")
-            w("      %s/sd-server\n" % h.bin_dir)
+            w("      '%s'\n" % S.sq(os.path.join(h.bin_dir, "sd-server")))
             w("      %s\n" % m_model)
-            w("      --listen-ip 127.0.0.1\n")
-            w("      --listen-port ${PORT}\n")
             w("      --lora-model-dir '%s'\n" % S.sq(S.lora_dir(h, slot)))
             w("      --threads %s%s%s\n" % (o_thr or threads, m_flags, e_extra))
+            w("      --listen-ip 127.0.0.1\n")
+            w("      --listen-port ${PORT}\n")
             w('    proxy: "http://127.0.0.1:${PORT}"\n')
             w('    checkEndpoint: "/v1/models"\n')
             w("    ttl: %s\n" % ttl)
@@ -190,13 +243,13 @@ def render(h: Halo) -> str:
             w("    cmd: >\n")
             w("      %s\n" % server)
             w("      --model '%s'\n" % path)
-            w("      --port ${PORT}\n")
-            w("      --host 127.0.0.1\n")
             w("      --n-gpu-layers 99\n")
             w("      %s\n" % kind_flag)
             w("      --ctx-size %s\n" % (o_ctx or "8192"))
             w("      --parallel %s\n" % (o_par or "4"))
             w("      --threads %s%s%s%s\n" % (o_thr or threads, e_ubatch, metrics_flag, e_extra))
+            w("      --host 127.0.0.1\n")
+            w("      --port ${PORT}\n")
             w('    proxy: "http://127.0.0.1:${PORT}"\n')
             w("    ttl: %s\n" % ttl)
             if key != slot:
@@ -218,8 +271,6 @@ def render(h: Halo) -> str:
         proj = vision_projector(h, slot, sel)
         if proj:
             w("      --mmproj '%s'\n" % S.sq(proj))
-        w("      --port ${PORT}\n")
-        w("      --host 127.0.0.1\n")
         w("      --n-gpu-layers 99\n")
         w("      --flash-attn on\n")
         w("      --jinja%s\n" % mmap_flag)
@@ -229,6 +280,8 @@ def render(h: Halo) -> str:
         w("      --parallel %s\n" % (o_par or "1"))
         w("      --threads %s%s%s%s%s%s%s\n" % (o_thr or threads, e_ubatch, cram_flag, metrics_flag, spec_flags,
                                               think_flag, e_extra))
+        w("      --host 127.0.0.1\n")
+        w("      --port ${PORT}\n")
         w('    proxy: "http://127.0.0.1:${PORT}"\n')
         w("    ttl: %s\n" % ttl)
         if key == slot:
@@ -385,6 +438,19 @@ def vision_projector(h: Halo, slot: str, sel: str) -> str | None:
             if p:
                 return p
     return None
+
+
+def _checked_flags(h: Halo, flags: str, server: str, what: str) -> str:
+    """`flags` when they are allowed tuning flags for `server`; otherwise ''
+    and a warning naming the flag. Hand-edited or imported values get here
+    without the check 'halo models flags' makes."""
+    if not flags:
+        return ""
+    problem = S.extra_flags_problem(flags, server)
+    if problem:
+        notice(h, "left out %s: %s" % (what, problem))
+        return ""
+    return flags
 
 
 def _match(v: str, pattern: str) -> str:

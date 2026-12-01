@@ -7,9 +7,11 @@ rc=0
   and the folders this leaves empty: fast/ orphan/
 
   [ ok ] freed SIZE
+  [warn] created the API key 'local': the router now requires a key, also on this machine. halo, the app and the guard use it by themselves; clients you set up by hand need it too: halo apikey show local, or halo export <client> --write
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml 1804a0023740b2a8
+cfg/halo/apikeys.env 66163caf347e6092
+cfg/halo/llama-swap.yaml c200d736e00aac22
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

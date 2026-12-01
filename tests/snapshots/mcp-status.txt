@@ -12,7 +12,7 @@ isError=false
   ],
   "router": {
     "active": false,
-    "auth": false,
+    "auth": true,
     "enabled": false,
     "failed": false,
     "installed": false,

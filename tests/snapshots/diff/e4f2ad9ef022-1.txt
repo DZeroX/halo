@@ -3,8 +3,9 @@ rc=2
 error: HALO_QUANT_coder: unknown quant bogus (one of: BF16, F16, F32, UD-Q8_K_XL, Q8_0, UD-Q6_K_XL, Q6_K_L, Q6_K, UD-Q5_K_XL, Q5_K_M, Q5_K, Q5_K_S, Q5_0, UD-Q4_K_XL, Q4_K_L, Q4_K_M, Q4_K, Q4_K_S, Q4_0, MXFP4_MOE, MXFP4, UD-IQ4_XS, UD-IQ4_NL, IQ4_XS, IQ4_NL, UD-Q3_K_XL, Q3_K_L, UD-Q3_K_M, Q3_K_M, Q3_K, UD-IQ3_S, IQ3_S, IQ3_M, Q3_K_S, IQ3_XS, UD-IQ3_XXS, IQ3_XXS, UD-Q2_K_XL, Q2_K, UD-IQ2_M, IQ2_M, IQ2_S, IQ2_XS, Q2_0, UD-IQ2_XXS, IQ2_XXS, UD-IQ1_M, IQ1_M, UD-IQ1_S, IQ1_S, UD-TQ1_0, TQ1_0)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/config.env 5117e452fcbfdba3
-cfg/halo/llama-swap.yaml 76d7dfee73abec11
+cfg/halo/apikeys.env 66163caf347e6092
+cfg/halo/config.env dec85b2cf0f4a11d
+cfg/halo/llama-swap.yaml bb64ac0ff9e38bd5
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

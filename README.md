@@ -83,8 +83,8 @@ own user, it can still:
   `HALO_GUARD_TEMP_C`) unloads models under sustained heat; nothing else
   limits power or temperature, and halo never changes power profiles.
 - **Expose your machine,** if you ask it to. `halo expose lan` or `tailscale`
-  lets other computers make this one load and run models. halo refuses to do
-  that without an API key, but a key is not a firewall.
+  lets other computers make this one load and run models. The router always
+  requires an API key, but a key is not a firewall.
 - **Execute third-party code.** This is the largest residual risk and it is
   not removable:
   - `setup` compiles llama.cpp (and, if you ask, whisper.cpp and
@@ -596,8 +596,10 @@ halo update        # rebuild llama.cpp, refresh llama-swap ('--check' first, '--
 ## Connecting clients
 
 Any OpenAI-compatible client works with `http://127.0.0.1:8080/v1`, using a
-slot name as the model. Without API keys any key string is accepted; with them
-(see [Using it from other machines](#using-it-from-other-machines)) send one.
+slot name as the model, and an API key: the router always requires one, on
+this machine too. halo creates one named `local` the first time it writes the
+router config; `halo apikey show local` prints it, and `halo export` puts it
+in the client's config for you.
 
 Ask from the terminal:
 
@@ -682,7 +684,7 @@ Tab completion: `install.sh` sets it up for fish; for bash or zsh add
 ## Using it from other machines
 
 The router listens on 127.0.0.1. To use the models from a phone or another
-computer, create an API key, then choose who can reach it:
+computer, create a key for it, then choose who can reach it:
 
 ```bash
 halo apikey new phone        # prints the key; 'halo apikey show phone' again later
@@ -690,8 +692,12 @@ halo expose lan              # or: halo expose tailscale
 halo expose local            # back to this machine only
 ```
 
-halo refuses to listen beyond this machine without a key: llama-swap starts
-processes on request, so an open port lets anyone load models here. Keys are
+The router requires a key on every request, on this machine too: llama-swap
+starts processes on request and answers any web origin, so without a key any
+program or web page that can reach the port could load models here. When
+there is no key, halo creates one named `local` as it writes the router
+config (setup, update, restart, expose, any model change) and says so;
+revoking the last key replaces it with a new `local` one. Keys are
 kept in `~/.config/halo/apikeys.env` (mode 600) and reach llama-swap as
 environment variables, so `llama-swap.yaml` never contains them. halo itself,
 the app, the guard and `halo export` use the first key automatically, and
@@ -731,7 +737,12 @@ halo update --check          # anything new? 'halo update --rollback' undoes a b
   how many drafted tokens were accepted.
 - **Server flags** per model: context, KV cache type (q8_0 halves the cache),
   micro-batch, parallel slots, threads, and extra `--flag value` items, all
-  validated before they reach the command llama-swap runs. They are stored in
+  validated before they reach the command llama-swap runs. Extra flags are
+  tuning flags only (sampling, context and batches, cache types, flash
+  attention, threads, GPU layers, rope/yarn, speculative decoding, mmap/mlock,
+  reasoning): flags that change the address, open files or enable server
+  tools (`--host`, `--tools`, `--log-file`, `--listen-ip`, …) are refused,
+  and halo's own `--host 127.0.0.1 --port` always come last. They are stored in
   `models.user.json`, so they survive catalog updates.
 - **Update and rollback.** `halo update` keeps the working binaries if the
   new ones fail halo's checks, and records the commit it replaces when it
@@ -1123,10 +1134,11 @@ it will pick larger quants on its own.
   from `apikeys.env`, so the router config can be pasted into an issue
   without leaking a key. A macro whose variable is unset stops llama-swap
   from starting, rather than running with an empty key list.
-- Values that end up on a command line llama-swap runs — model paths, extra
-  flags, catalog `args` — are quoted or validated against a conservative
-  pattern; a hand-edited override that fails validation is dropped, not
-  passed on.
+- Values that end up on a command line llama-swap runs — binary and model
+  paths, extra flags, catalog `args` — are quoted or checked against an
+  allowlist of tuning flags for that server (llama-server, sd-server or
+  whisper-server); a hand-edited or imported override that fails is dropped
+  with a warning naming the flag, not passed on.
 - `KillSignal=SIGINT`; `llama-server` has ignored SIGTERM on some builds.
 - Modes are llama-swap's `matrix` router: one variable per model process and
   one set per mode (`text`, `image`, `video`), the small aux models in every
@@ -1162,7 +1174,7 @@ unsaved work with it. `models refresh` sizing quants to 60% of detected GTT,
 and `halo plan` before you load a combination, are the real protection here.
 
 **Exposing the router.** `halo expose lan` or `tailscale` lets others make
-this machine load and run models. halo requires an API key first and keeps it
+this machine load and run models. The router always requires an API key, kept
 out of the config, but a bearer token is not a firewall: on an untrusted
 network, use Tailscale rather than `lan`, and `halo expose local` when you are
 done.
@@ -1218,6 +1230,7 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_build_safety.sh` | build, update and install safety with stub builds: static, self-contained llama.cpp binaries, the rollback target, `update --check` against the installed build, the tested pin on setup, the launcher's isolation, staged installs and uninstall's symlink handling |
 | `test_resolve.py` | quant parsing and choice in `halo-resolve` |
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
+| `test_access.sh` | the extra-flag allowlist (including imported profiles and image models), halo's address last, the router's API key always set, paths with spaces, and the app's private single-instance socket; with llama-swap installed, a generated config served on loopback refuses requests without the key |
 | `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs) |
 | `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, switching modes, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
 | `test_e2e_rollback.sh` | `update`, `update --check` and `update --rollback` with real builds |

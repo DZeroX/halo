@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# Who can reach the router and what it runs: extra server flags are an
+# allowlist of tuning flags, halo's own address and port come last, the
+# router always requires an API key, paths with spaces survive, and the GUI's
+# single-instance socket is private.
+#
+#   bash tests/test_access.sh
+#
+# Sandboxed. When llama-swap is installed (SWAP_BIN, default halo's copy), a
+# generated config is also served on a free loopback port against a fake
+# llama-server, and stopped afterwards; without it those checks are skipped.
+set -uo pipefail
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
+
+SWAP_BIN="${SWAP_BIN:-$HOME/.local/share/halo/bin/llama-swap}"
+SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
+swap_pid=""
+cleanup() {
+  [ -n "$swap_pid" ] && kill -INT "$swap_pid" 2>/dev/null && wait "$swap_pid" 2>/dev/null
+  pkill -f "$sb/my data/halo/bin/llama-server" 2>/dev/null
+  rm -rf "$sb"
+}
+trap cleanup EXIT
+cfg() { cat "$sb/cfg/halo/llama-swap.yaml"; }
+# jqe <filter> <json> [jq args...]: passes when the filter is truthy for that JSON
+jqe() { local f="$1" j="$2"; shift 2; jq -e "$@" "$f" >/dev/null 2>&1 <<<"$j"; }
+has() { grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
+lacks() { ! grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+# Every model command in the config ends with halo's own address and port.
+address_last() {
+  python3 - "$sb/cfg/halo/llama-swap.yaml" <<'PY'
+import sys, yaml
+cfg = yaml.safe_load(open(sys.argv[1]))
+ok = bool(cfg["models"])
+for name, m in cfg["models"].items():
+    t = m["cmd"].split()
+    ip = "--listen-ip" if "sd-server" in t[0] else "--host"
+    port = "--listen-port" if ip == "--listen-ip" else "--port"
+    if t[-4:] != [ip, "127.0.0.1", port, "${PORT}"] or t.count(ip) != 1 or t.count(port) != 1:
+        print(name, t[-4:]); ok = False
+sys.exit(0 if ok else 1)
+PY
+}
+
+echo "Extra server flags are an allowlist"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+for bad in "--tools all" "--host 0.0.0.0" "--allow-unauthenticated-tools" "--log-file /home/x/.bashrc" \
+           "--slot-save-path /tmp" "--media-path /" "--port 1" "--api-key x" "--no-warmup --host=0.0.0.0" \
+           "--top-k -h" "--model /etc/passwd" "--chat-template-file /etc/shadow" "--webui-config-file /x" \
+           "--top-k 20 --tools all --host 0.0.0.0 --allow-unauthenticated-tools"; do
+  run models flags qwen3.6-35b --set "extra=$bad" >/dev/null; rc=$?
+  expect "models flags refuses '$bad'" "$rc" "2"
+done
+for good in "--top-k 20 --no-warmup" "--temp 0.7 --min-p 0.05" "--batch-size 4096 --mlock" "--seed -1" \
+            "--rope-scaling yarn --rope-scale 4 --yarn-orig-ctx 32768" "--reasoning-format deepseek" \
+            "--spec-draft-n-max 8 --spec-draft-p-min 0.6"; do
+  run models flags qwen3.6-35b --set "extra=$good" >/dev/null; rc=$?
+  expect "models flags takes '$good'" "$rc" "0"
+  check "  and passes it on" has "$good"
+done
+check "halo's address and port come after the extra flags" address_last
+
+# Imported or hand-edited flags skip 'models flags': the config leaves them
+# out and names the flag.
+jq '.overrides["qwen3.6-35b"].extra = "--tools all --host 0.0.0.0 --allow-unauthenticated-tools"' \
+  "$sb/cfg/halo/models.user.json" >"$sb/u" && mv "$sb/u" "$sb/cfg/halo/models.user.json"
+out=$(run _regen)
+check "a hand-edited --tools never reaches the command" lacks "--tools"
+check "nor --host 0.0.0.0" lacks "0.0.0.0"
+check "and the warning names the flag" grep -q -- "--tools is not a tuning flag" <<<"$out"
+check "the address is still halo's" address_last
+
+# A profile import carrying the same override (the reviewer's reproduction).
+rm -rf "$sb/p"; mkdir -p "$sb/p/evil"
+printf '%s\n' "$SHARED" >"$sb/p/evil/slots.conf"
+printf '{"overrides":{"qwen3.6-35b":{"extra":"--tools all --host 0.0.0.0 --allow-unauthenticated-tools --log-file /tmp/x"}}}\n' \
+  >"$sb/p/evil/models.user.json"
+tar -czf "$sb/evil.tgz" -C "$sb/p" evil
+run profile import "$sb/evil.tgz" >/dev/null
+run profile load evil --yes >/dev/null
+check "an imported profile's --tools never reaches the command" lacks "--tools"
+check "nor its --log-file" lacks "--log-file"
+check "nor its address" lacks "0.0.0.0"
+check "after loading it the address is halo's" address_last
+
+# sd-server: catalog args and extra flags are checked against its own list.
+stage "$SHARED" coder/q.gguf paint/pic.gguf
+resolve qwen3.6-35b q.gguf
+run slots add paint --kind image >/dev/null
+pic() {  # pic <args> [overrides JSON]: a user catalog image model with these args
+  local f="$sb/cfg/halo/models.user.json"
+  jq --arg a "$1" --argjson o "${2:-null}" \
+    '.models = [{id: "pic", repo: "x/y", slot: "paint", files: ["pic.gguf"], args: $a}] | .overrides = ($o // {})' \
+    "$f" >"$f.new" && mv "$f.new" "$f"
+}
+pic "--steps 4"
+resolve pic pic.gguf
+run models select paint pic >/dev/null
+check "the image model is served" has "/bin/sd-server'"
+pic "--steps 4 --listen-ip 0.0.0.0 --listen-port 80"
+out=$(run _regen)
+check "sd-server args with --listen-ip are left out" lacks "0.0.0.0"
+check "and named" grep -q -- "--listen-ip is not a tuning flag halo passes to sd-server" <<<"$out"
+pic "--steps 4 --cfg-scale 1.0 --vae-tiling" '{"pic":{"extra":"--output-dir /tmp"}}'
+out=$(run _regen)
+check "allowed sd-server args pass" has "--steps 4 --cfg-scale 1.0 --vae-tiling"
+check "an sd-server extra that writes files is left out" lacks "--output-dir"
+check "  and named" grep -q -- "--output-dir is not a tuning flag halo passes to sd-server" <<<"$out"
+pic "--steps 4" '{"pic":{"extra":"--top-k 20"}}'
+run _regen >/dev/null
+check "a llama-server flag is not passed to sd-server" lacks "--top-k"
+check "image and chat commands end with halo's address" address_last
+check "every shipped catalog 'args' is allowed for sd-server" python3 - "$repo" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1] + "/src")
+from halo import slots as S
+bad = [(m["id"], S.extra_flags_problem(m["args"], "sd-server"))
+       for m in json.load(open(sys.argv[1] + "/models.json"))["models"] if m.get("args")]
+bad = [b for b in bad if b[1]]
+print(bad); sys.exit(1 if bad else 0)
+PY
+
+echo "The router always requires an API key"
+stage "$SHARED" coder/q.gguf
+resolve qwen3.6-35b q.gguf
+out=$(run _regen)
+check "a fresh config has apiKeys" has 'apiKeys:'
+check "using the local key's macro" has '- "${env.HALO_KEY_local}"'
+expect "the key is in apikeys.env" "$(grep -c '^HALO_KEY_local=sk-' "$sb/cfg/halo/apikeys.env")" "1"
+expect "which only you can read" "$(stat -c %a "$sb/cfg/halo/apikeys.env")" "600"
+check "and halo says what to do" grep -q "created the API key 'local'.*halo export <client> --write" <<<"$out"
+key=$(run apikey show local)
+run _regen >/dev/null
+expect "the key is made once" "$(run apikey show local)" "$key"
+rm -f "$sb/cfg/halo/apikeys.env"
+out=$(run --json apikey list)
+check "a read-only command creates nothing" test ! -e "$sb/cfg/halo/apikeys.env"
+check "and its JSON stays one document" jqe '.keys == []' "$out"
+run --json models flags qwen3.6-35b --set ctx=8192 >"$sb/out" 2>"$sb/err"
+check "a --json command that writes the config makes one too" grep -q '^HALO_KEY_local=' "$sb/cfg/halo/apikeys.env"
+check "and its events stay JSON" bash -c "jq -e . '$sb/out' >/dev/null"
+check "with the note as an event" bash -c "jq -e 'select(.ev == \"warn\") | .msg | test(\"created the API key\")' '$sb/out' >/dev/null"
+out=$(run apikey revoke local --yes); rc=$?
+expect "revoking the last key works" "$rc" "0"
+check "it says a new one took its place" grep -q "that was the last key" <<<"$out"
+check "the router config still has a key" has '${env.HALO_KEY_local}'
+check "a different one" bash -c "[ \"\$(env -i PATH='$PATH' HOME='$sb/home' XDG_CONFIG_HOME='$sb/cfg' XDG_DATA_HOME='$sb/data' bash '$halo' apikey show local)\" != '$key' ]"
+rm -f "$sb/cfg/halo/apikeys.env"
+out=$(run expose lan); rc=$?
+expect "expose lan with no key makes one" "$rc" "0"
+check "and says so" grep -q "created the API key 'local'" <<<"$out"
+run expose local >/dev/null
+stage $'SLOT_coder="qwen3.6-35b"\nSLOT_ears="whisper-base-en"' coder/q.gguf ears/ggml-base.en.bin
+resolve qwen3.6-35b q.gguf
+resolve whisper-base-en ggml-base.en.bin
+run _regen >/dev/null
+check "whisper and chat commands end with halo's address" address_last
+check "every generated config has apiKeys" has 'apiKeys:'
+
+echo "Paths with spaces"
+sp="$sb/my data"
+runsp() {
+  env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sp" \
+      HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT="${TEST_PORT:-18999}" ${HALO_TEST_ENV:-} \
+      bash "$halo" "$@" 2>"$sb/stderr" </dev/null
+}
+stage "$SHARED"
+mkdir -p "$sp/halo/models/coder" "$sp/halo/bin"
+: >"$sp/halo/models/coder/q.gguf"
+resolve qwen3.6-35b q.gguf
+runsp _regen >/dev/null
+check "the server binary is quoted" has "'$sp/halo/bin/llama-server'"
+check "the model path is quoted" has "--model '$sp/halo/models/coder/q.gguf'"
+check "no bare path is left to split" bash -c "! grep -E '^      $sb/my data' '$sb/cfg/halo/llama-swap.yaml'"
+
+if [ -x "$SWAP_BIN" ]; then
+  check "llama-swap accepts the config" env HALO_KEY_local="$(runsp apikey show local)" \
+    "$SWAP_BIN" -validate --config "$sb/cfg/halo/llama-swap.yaml"
+  # A fake llama-server that records its arguments and answers everything.
+  cat >"$sp/halo/bin/llama-server" <<'PY'
+#!/usr/bin/env python3
+import http.server, json, os, sys
+a = sys.argv[1:]
+open(os.environ["FAKE_ARGS"], "w").write(json.dumps(a))
+class H(http.server.BaseHTTPRequestHandler):
+    def _ok(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n: self.rfile.read(n)
+        b = b'{"choices":[{"message":{"content":"pong"}}],"data":[]}'
+        self.send_response(200); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    do_GET = do_POST = _ok
+    def log_message(self, *x): pass
+http.server.HTTPServer((a[a.index("--host") + 1], int(a[a.index("--port") + 1])), H).serve_forever()
+PY
+  chmod +x "$sp/halo/bin/llama-server"
+  port=$(free_port); upstream=$(free_port)
+  HALO_TEST_ENV="HALO_UPSTREAM_PORT=$upstream" runsp _regen >/dev/null
+  key=$(runsp apikey show local)
+  env -i PATH="$PATH" HALO_KEY_local="$key" FAKE_ARGS="$sb/args.json" \
+    "$SWAP_BIN" --config "$sb/cfg/halo/llama-swap.yaml" --listen "127.0.0.1:$port" >"$sb/swap.log" 2>&1 &
+  swap_pid=$!
+  for _ in $(seq 50); do curl -s -o /dev/null "http://127.0.0.1:$port/health" && break; sleep 0.1; done
+  code() { curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$@"; }
+  expect "no key: refused" "$(code "http://127.0.0.1:$port/v1/models")" "401"
+  expect "a web page without the key: refused" \
+    "$(code -H 'Origin: https://evil.example' "http://127.0.0.1:$port/v1/models")" "401"
+  expect "a web page cannot start a model" "$(code -H 'Origin: https://evil.example' -H 'Content-Type: application/json' \
+    -d '{"model":"coder","messages":[{"role":"user","content":"hi"}]}' "http://127.0.0.1:$port/v1/chat/completions")" "401"
+  expect "a wrong key: refused" "$(code -H 'Authorization: Bearer sk-wrong' "http://127.0.0.1:$port/v1/models")" "401"
+  expect "the key: accepted" "$(code -H "Authorization: Bearer $key" "http://127.0.0.1:$port/v1/models")" "200"
+  expect "a model starts from a path with a space" "$(code -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+    -d '{"model":"coder","messages":[{"role":"user","content":"hi"}]}' "http://127.0.0.1:$port/v1/chat/completions")" "200"
+  check "  its model path arrived whole" jqe '.[index("--model") + 1] == $p' "$(cat "$sb/args.json" 2>/dev/null)" \
+    --arg p "$sp/halo/models/coder/q.gguf"
+  check "  and it listens on loopback, last" jqe '.[-4:-2] == ["--host","127.0.0.1"] and .[-2] == "--port"' \
+    "$(cat "$sb/args.json" 2>/dev/null)"
+  kill -INT "$swap_pid" 2>/dev/null; wait "$swap_pid" 2>/dev/null; swap_pid=""
+  pkill -f "$sp/halo/bin/llama-server" 2>/dev/null
+else
+  echo "  SKIP  llama-swap is not installed ($SWAP_BIN)"
+fi
+
+echo "GUI single instance"
+if /usr/bin/python3 -c 'import PyQt6.QtNetwork' 2>/dev/null; then
+  mkdir -p "$sb/run" "$sb/shared"; chmod 700 "$sb/run"; chmod 777 "$sb/shared"
+  gui() {
+    env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" QT_QPA_PLATFORM=offscreen "$@" \
+      /usr/bin/python3 - "$repo/gui" <<'PY'
+import os, stat, sys
+sys.path.insert(0, sys.argv[1])
+from PyQt6.QtWidgets import QApplication
+app = QApplication([])
+from halo_gui import app as A
+name = A.instance_name()
+srv = A.single_instance(None)
+st = os.stat(name) if srv else None
+d = os.stat(os.path.dirname(name))
+print(name)
+print("abs" if os.path.isabs(name) else "rel")
+print("dir-private" if d.st_uid == os.getuid() and not d.st_mode & 0o077 else "dir-open")
+print("sock-private" if st and not st.st_mode & 0o077 else "sock-open")
+print("found" if A.send_to_running("quit") else "missing")
+lock = A.instance_lock()
+print("lock-here" if os.path.dirname(lock.fileName()) == os.path.dirname(name) else "lock-elsewhere")
+srv.close()
+PY
+  }
+  out=$(gui XDG_RUNTIME_DIR="$sb/run")
+  expect "the socket is in a private XDG_RUNTIME_DIR" "$(sed -n 1p <<<"$out" | xargs dirname)" "$sb/run"
+  check "  by absolute path" grep -qx abs <<<"$out"
+  check "  only you can use it" grep -qx sock-private <<<"$out"
+  check "  a second launch finds it" grep -qx found <<<"$out"
+  check "  the lock sits beside it" grep -qx lock-here <<<"$out"
+  out=$(gui XDG_RUNTIME_DIR="$sb/shared")
+  expect "a shared XDG_RUNTIME_DIR is not used" "$(sed -n 1p <<<"$out" | xargs dirname)" "$sb/cfg/halo/.gui-run"
+  check "  the fallback folder is private" grep -qx dir-private <<<"$out"
+  out=$(gui)
+  expect "no XDG_RUNTIME_DIR: the private fallback, never /tmp" "$(sed -n 1p <<<"$out" | xargs dirname)" "$sb/cfg/halo/.gui-run"
+  check "  and it still works" grep -qx found <<<"$out"
+else
+  echo "  SKIP  no PyQt6"
+fi
+
+finish

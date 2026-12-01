@@ -9,4 +9,5 @@ model_provider = "halo"
 name = "halo (local)"
 base_url = "http://127.0.0.1:PORT/v1"
 wire_api = "responses"
+env_key = "HALO_API_KEY"
 --- stderr

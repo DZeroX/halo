@@ -121,7 +121,8 @@ h() {
 }
 reset_calls() { : >"$calls"; : >"$state/requests.log"; : >"$state/hub.log"; }
 norm() { sed -e "s#$sb#SB#g" -e "s#127\.0\.0\.1:$port#127.0.0.1:PORT#g" -e "s#127\.0\.0\.1:$hub_port#127.0.0.1:HUB#g" \
-             -e "s#:$port\\b#:PORT#g" -e "s#\"port\": $port\\b#\"port\": PORT#g" -e "s#$repo#REPO#g"; }
+             -e "s#:$port\\b#:PORT#g" -e "s#\"port\": $port\\b#\"port\": PORT#g" -e "s#$repo#REPO#g" \
+             -e 's/sk-[A-Za-z0-9]\{20,\}/sk-KEY/g'; }
 
 # snap <name> <args...>: run halo, compare everything it did to the snapshot.
 snap() {

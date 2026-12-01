@@ -3,8 +3,9 @@ rc=3
 error: Remove slot 'embed'? Its weights stay until 'halo models clean'. -- confirmation needed; re-run with --yes
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/apikeys.env 66163caf347e6092
 cfg/halo/config.env 871d455cd0d7b25e
-cfg/halo/llama-swap.yaml 5be6daa95b082896
+cfg/halo/llama-swap.yaml 70af8dd0f82ee373
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 4e5636b8d67d4245
 cfg/halo/resolved.json 03825ff1d992d7fd

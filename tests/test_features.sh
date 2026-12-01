@@ -22,7 +22,7 @@ jqe() { jq -e "$1" >/dev/null 2>&1 <<<"$2"; }
 has() { grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
 validate() {
   [ -x "$SWAP_BIN" ] || return 0
-  env HALO_KEY_test=sk-x HALO_KEY_second=sk-y "$SWAP_BIN" -validate --config "$sb/cfg/halo/llama-swap.yaml" >/dev/null 2>&1
+  env HALO_KEY_test=sk-x HALO_KEY_second=sk-y HALO_KEY_local=sk-z "$SWAP_BIN" -validate --config "$sb/cfg/halo/llama-swap.yaml" >/dev/null 2>&1
 }
 golden() {
   local name="$1" out
@@ -603,10 +603,14 @@ expect "plan reports a misfit" "$(jq '.fits' <<<"$out")" "false"
 
 echo "API keys and exposure"
 stage "$SHARED" coder/q.gguf
-run expose lan >/dev/null; rc=$?
-expect "lan without a key is refused" "$rc" "1"
+out=$(run expose lan); rc=$?
+expect "lan without a key creates one first" "$rc" "0"
+expect "named local" "$(run apikey list --json | jq -r '.keys | join(",")')" "local"
+check "and says so" grep -q "created the API key 'local'" <<<"$out"
+run expose local >/dev/null
+rm -f "$sb/cfg/halo/apikeys.env"
 run config --set HALO_LISTEN=0.0.0.0 >/dev/null; rc=$?
-expect "and through config --set too" "$rc" "2"
+expect "config --set refuses lan without a key" "$rc" "2"
 out=$(run apikey new test --json)
 key=$(jq -r 'select(.ev == "key") | .key' <<<"$out")
 check "key generated" bash -c "[[ '$key' =~ ^sk-[A-Za-z0-9]{40,}$ ]]"
@@ -623,10 +627,13 @@ run expose lan >/dev/null
 check "lan listen in the unit" grep -q -- "--listen 0.0.0.0:18999" "$sb/cfg/systemd/user/halo-swap.service"
 out=$(run status --json)
 expect "status reports auth" "$(jq -r '.service.auth' <<<"$out")" "true"
-run apikey revoke test --yes >/dev/null; rc=$?
-expect "the last key cannot go while exposed" "$rc" "1"
+out=$(run apikey revoke test --yes); rc=$?
+expect "the last key can go" "$rc" "0"
+expect "a new one takes its place" "$(run apikey list --json | jq -r '.keys | join(",")')" "local"
+check "and it says so" grep -q "that was the last key" <<<"$out"
+check "the router config still requires a key" has '${env.HALO_KEY_local}'
 run apikey new second >/dev/null
-run apikey revoke test --yes >/dev/null
+run apikey revoke local --yes >/dev/null
 expect "revoked" "$(run apikey list --json | jq -r '.keys | join(",")')" "second"
 resolve qwen3.6-35b q.gguf
 key2=$(run apikey show second)
