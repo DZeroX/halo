@@ -147,6 +147,11 @@ def foreign_message(d: str, then: str = "try again") -> str:
     return "%s is not a git clone of its own; move it away, then %s" % (d, then)
 
 
+def not_a_folder_message(d: str, then: str = "try again") -> str:
+    what = "a broken symlink" if os.path.islink(d) else "a file, not a folder"
+    return "%s is %s; move it away, then %s" % (d, what, then)
+
+
 def clone_check(d: str, die) -> bool:
     """For setup and update: True to update the clone in d, False to clone
     afresh; die(msg) when d is something else or git cannot say."""
@@ -156,7 +161,7 @@ def clone_check(d: str, die) -> bool:
     if not_a_clone(d, state):
         raise die(foreign_message(d))
     if os.path.lexists(d) and not os.path.isdir(d):
-        raise die("%s is a file, not a folder; move it away, then try again" % d)
+        raise die(not_a_folder_message(d))
     return state
 
 
@@ -462,12 +467,12 @@ def build_llama_cpp(h: Halo, previous: str = "") -> None:
     remove_stale_llama_cli(h)
     sha = head_sha(h.build_dir)
     if not sha:
-        # New binaries whose commit cannot be read: an older record must not
-        # be reported for them.
-        try:
-            os.unlink(os.path.join(h.data_dir, "llama.cpp.installed"))
-        except OSError:
-            pass
+        # New binaries whose commit cannot be read: no older record may be
+        # reported for them, and what they replaced is still the rollback target.
+        _drop_record(h, "llama.cpp.installed")
+        upstream.record(h, "llama.cpp", {"commit": ""})
+        if previous:
+            write_sha(os.path.join(h.data_dir, "last-known-good.sha"), previous)
     if sha:
         write_sha(os.path.join(h.data_dir, "llama.cpp.installed"), sha)
         upstream.record(h, "llama.cpp", {"commit": sha})
@@ -523,11 +528,14 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
     else:
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
             raise o.die("could not clone llama.cpp. Network issue?")
-        checkout_pin(h, "llama.cpp", h.build_dir, repo)
+        if not previous and not update:
+            # A fresh install starts at the tested commit; an update (or a
+            # re-clone of an installed one) stays at the newest.
+            checkout_pin(h, "llama.cpp", h.build_dir, repo)
     build_llama_cpp(h, previous)
-    if fresh:
-        # Built with nothing to move on from (a fresh install, or one whose
-        # binaries were gone): an older rollback target belongs to an install
+    if fresh or not previous:
+        # Built with nothing to move on from (a fresh install, or no record of
+        # the earlier one): an older rollback target belongs to an install
         # that no longer exists. A failed build never gets here, so both
         # records stay as they were for a rollback.
         _drop_record(h, "last-known-good.sha")
@@ -1106,6 +1114,8 @@ def update_rollback(h: Halo) -> None:
     if state is False:
         if not_a_clone(h.build_dir, state):
             raise o.die(foreign_message(h.build_dir, "run halo setup"))
+        if os.path.lexists(h.build_dir) and not os.path.isdir(h.build_dir):
+            raise o.die(not_a_folder_message(h.build_dir, "run halo setup"))
         raise o.die("llama.cpp is not built yet. Run: halo setup")
     with open(lkg_file) as fh:
         target = fh.readline().rstrip("\n")
@@ -1120,16 +1130,21 @@ def update_rollback(h: Halo) -> None:
     if not confirm(h, question):
         o.note("kept")
         return
-    o.say("Rolling llama.cpp back to %s" % target[:12])
+    o.say(("Rolling llama.cpp back to %s" if built else "Building llama.cpp %s") % target[:12])
     if capture(["git", "-C", h.build_dir, "cat-file", "-e", target + "^{commit}"])[0] != 0:
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", target) != 0:
             raise o.die("could not fetch %s. Network issue?" % target)
     if git("-C", h.build_dir, "reset", "--hard", target) != 0:
         raise o.die("could not check out %s" % target)
-    # It records `current` as the target, so rolling back again returns.
-    build_llama_cpp(h, current)
+    # With binaries to move on from, it records `current` as the target, so
+    # rolling back again returns; without, there is nothing to return to.
+    back = current if built and current and current != target else ""
+    build_llama_cpp(h, back)
     write_swap_config(h)
-    o.ok("now at %s; 'halo update --rollback' again returns to %s" % (target[:12], current[:12]))
+    if back:
+        o.ok("now at %s; 'halo update --rollback' again returns to %s" % (target[:12], back[:12]))
+    else:
+        o.ok("now at %s" % target[:12])
     if is_active(h):
         cmd_restart(h, [])
 

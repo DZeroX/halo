@@ -618,7 +618,7 @@ try:
         _sh.rmtree(context.Halo({}).build_dir)
         calls.clear()
         _setup.setup_llama_cpp(context.Halo({}), update=True)
-        assert calls["previous"] == other, calls
+        assert calls["previous"] == other and not calls.get("pin"), "update re-clones at the newest, not the pin"
         assert open(os.path.join(h.data_dir, "last-known-good.sha")).read() == "2222222\n", "target kept"
         os.unlink(srv)
         subprocess.run(["git", "init", "-q", context.Halo({}).build_dir], check=True)   # the clone back for what follows
