@@ -68,6 +68,8 @@ SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6
 # case proves existing configs come out byte-identical.
 stage $'SLOT_coder="qwen3-coder-next"\nSLOT_fast="glm-4.7-flash"\nSLOT_reason="gpt-oss-120b"' \
   coder/c.gguf fast/f.gguf reason/r.gguf
+# Headers the memory plan can size the KV cache from: both chat models preload.
+python3 "$here/fixtures/gguf_stub.py" "$sb"/data/halo/models/{coder/c,fast/f,reason/r}.gguf
 check legacy-distinct "$(render)"
 
 # Every slot on one model: one process, preloaded, slot names as profiles.
@@ -83,7 +85,19 @@ check shared-no-profiles "$(render HALO_SLOT_PARAMS=0 HALO_MTP=0)"
 # the heavy group).
 stage $'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="gpt-oss-120b"' \
   coder/q.gguf reason/r.gguf
+python3 "$here/fixtures/gguf_stub.py" "$sb"/data/halo/models/{coder/q,reason/r}.gguf
 check shared-mixed "$(render)"
+
+# The same without GGUF headers: the plan cannot size the KV caches, so it
+# cannot show that both fit, and only the first loads at boot.
+stage $'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="gpt-oss-120b"' \
+  coder/q.gguf reason/r.gguf
+got=$(render | sed -n '/^    preload:/,$p' | sed -n 's/^      - "\(.*\)"$/\1/p' | paste -sd' ')
+if [ "$got" = "qwen3.6-35b" ]; then
+  echo "  PASS  unknown KV cache: one preload"; pass=$(( pass + 1 ))
+else
+  echo "  FAIL  unknown KV cache: one preload: got [$got]"; fail=$(( fail + 1 ))
+fi
 
 # A single slot on a model with profiles is served under the model id, so
 # its profile still applies. Different contexts: the shared entry takes the

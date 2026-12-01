@@ -82,9 +82,10 @@ def info_to_json(text: str) -> dict[str, Any]:
     for row in r:
         if row[0] == "QUANT":
             fit = row[3] if len(row) > 3 else None
+            # "yes" or "no"; "-" (no budget) and "?" (size unknown) are neither.
             quants.append({"name": row[1] if len(row) > 1 else None,
-                           "bytes": jsonfmt.loads(row[2]) if len(row) > 2 else None,
-                           "fits": None if fit == "-" else fit == "yes"})
+                           "bytes": _size(row[2]) if len(row) > 2 else None,
+                           "fits": True if fit == "yes" else False if fit == "no" else None})
     return {"repo": v("REPO"), "params": v("PARAMS"), "arch": v("ARCH"), "context": number("CONTEXT"),
             "license": v("LICENSE"), "downloads": number("DOWNLOADS"), "modified": v("MODIFIED"),
             "gated": v("GATED") == "yes", "fits": None if fits is None else fits == "yes",
@@ -137,7 +138,8 @@ def models_info(h: Halo, args: list[str]) -> None:
     for line in out.split("\n"):
         k, a, b, c = ifs_read(line, 4)
         if k == "QUANT":
-            o.line("  %-14s %-8s %s" % (a, S.human_gib(_int(b)), ("fits %s GiB" % budget) if c == "yes" else ""))
+            o.line("  %-14s %-8s %s" % (a, _human_size(b), ("fits %s GiB" % budget) if c == "yes"
+                                        else "size unknown" if c == "?" else ""))
         elif k in ("FITS", "QUANTERR"):
             pass
         else:
@@ -147,8 +149,29 @@ def models_info(h: Halo, args: list[str]) -> None:
 def _int(s: str) -> int:
     try:
         return int(float(s))
-    except ValueError:
+    except (ValueError, OverflowError):
         return 0
+
+
+def _size(s: str) -> int | None:
+    """A byte count from the resolver; None when it is "?" (the Hub did not
+    report it) or anything else that is not a whole number."""
+    return int(s) if re.fullmatch(r"[0-9]+", s or "") else None
+
+
+def _human_size(s: str) -> str:
+    n = _size(s)
+    return "?" if n is None else S.human_gib(n)
+
+
+# ESC, C1 controls, DEL and every C0 control but newline and tab: a model card
+# is someone else's text, and on a terminal an escape sequence in it could set
+# the clipboard (OSC 52), forge links (OSC 8) or move the cursor.
+TERMINAL_UNSAFE = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def terminal_safe(text: str) -> str:
+    return TERMINAL_UNSAFE.sub("", text)
 
 
 def models_readme(h: Halo, args: list[str]) -> None:
@@ -163,8 +186,10 @@ def models_readme(h: Halo, args: list[str]) -> None:
         o.line(jsonfmt.pretty({"repo": args[0], "markdown": out}))
         return
     rc, out, err = hubcall(h, ["readme", args[0]])
-    o.write(out)
-    sys.stderr.write(err)
+    # Raw into a pipe or file (it is the Markdown as published); on a
+    # terminal without the control characters that would drive it.
+    o.write(terminal_safe(out) if sys.stdout.isatty() else out)
+    sys.stderr.write(terminal_safe(err) if sys.stderr.isatty() else err)
     if rc != 0:
         raise o.die("could not fetch the model card for %s" % args[0])
 
@@ -217,6 +242,9 @@ def models_quants(h: Halo, args: list[str]) -> None:
     i = info_to_json(info)
 
     def est(nbytes: Any) -> Any:
+        # No estimate for a size the Hub did not report (or a zero one).
+        if not isinstance(nbytes, (int, float)) or nbytes <= 0:
+            return None
         if ref_ts != "" and ref_bytes != "":
             return float(ref_ts) * float(ref_bytes) / nbytes
         if total > 0 and active > 0:
@@ -245,7 +273,8 @@ def models_quants(h: Halo, args: list[str]) -> None:
             d = "~%s t/s" % jsonfmt.text(q["est_ts"])
         else:
             d = "-"
-        o.line(fmt % (q["name"], S.human_gib(q["bytes"]), f, d, "current" if q["current"] else ""))
+        o.line(fmt % (q["name"], "?" if q["bytes"] is None else S.human_gib(q["bytes"]), f, d,
+                      "current" if q["current"] else ""))
     o.note("~ marks an estimate; plain numbers come from 'halo bench'. Fits = within the %s GiB budget." % budget)
     if slot:
         o.note("Pin one with: halo config --set HALO_QUANT_%s=<quant>, then halo models refresh %s" % (slot, slot))
@@ -614,7 +643,7 @@ def models_add(h: Halo, args: list[str]) -> None:
             quant = row[1] if len(row) > 1 else ""
             nbytes = row[2] if len(row) > 2 else ""
             break
-    o.ok("found %s, %s" % (quant, S.human_gib(_int(nbytes))))
+    o.ok("found %s, %s" % (quant, _human_size(nbytes)))
     files.ensure_user_catalog(h)
     try:
         data = files.read_user_catalog(h)
@@ -686,7 +715,7 @@ def resolve_model_id(h: Halo, mid: str, budget: int, ceiling: str) -> bool:
         o.bad("no usable quant for %s" % mid)
         return False
     resolved_set(h, mid, quant, _jnum(nbytes), flist or [""])
-    o.ok("draft %s: %s  %s" % (mid, quant, S.human_gib(_int(nbytes))))
+    o.ok("draft %s: %s  %s" % (mid, quant, _human_size(nbytes)))
     return True
 
 
@@ -758,13 +787,15 @@ def models_refresh(h: Halo, args: list[str]) -> None:
             resolved_by[sel] = "%s, which failed" % slot
             continue
         resolved_set(h, sel, quant, _jnum(nbytes), flist2 or [""], mtp_file)
-        o.ok("%s: %s  %s  (%s, %s quants available)" % (slot, quant, S.human_gib(_int(nbytes)), reason, count))
+        o.ok("%s: %s  %s  (%s, %s quants available)" % (slot, quant, _human_size(nbytes), reason, count))
         if mtp_file:
-            o.note("  with its MTP head %s (%s, included)" % (mtp_file.rsplit("/", 1)[-1], S.human_gib(_int(mtp_bytes))))
+            o.note("  with its MTP head %s (%s, included)" % (mtp_file.rsplit("/", 1)[-1], _human_size(mtp_bytes)))
         if S.model_mtp_sidecar(h, sel) and not mtp_file:
             o.warn("  %s offers no separate MTP head; serving without MTP" % repo)
         if reason.endswith("nothing fits; smallest shown"):
             o.warn("  even the smallest quant exceeds the %s GiB budget" % budget)
+        if "size unknown" in reason or "sizes unknown" in reason:
+            o.warn("  the Hub does not report the size of %s; whether it fits is unknown" % quant)
         if reason.startswith("pin "):
             o.warn("  %s does not offer the pinned %s; picked %s instead" % (repo, pin, quant))
     drafts: list[str] = []
@@ -775,3 +806,20 @@ def models_refresh(h: Halo, args: list[str]) -> None:
             resolve_model_id(h, mid, 16, "Q8_0")
     from .swapconfig import write_swap_config
     write_swap_config(h)
+    warn_text_plan(h)
+
+
+def warn_text_plan(h: Halo) -> None:
+    """Each slot is resolved alone against the budget, before any KV cache,
+    so the picks can fit one by one and still not fit together: say so when
+    the text mode (one heavy, one fast and the aux models) exceeds GTT."""
+    from .plan import plan_doc
+    try:
+        doc = plan_doc(h, "")
+    except (OSError, ValueError):
+        return
+    need = (doc.get("modes") or {}).get("text")
+    if isinstance(need, (int, float)) and need > doc["gtt"]:
+        h.out.warn("together the text models need about %s of %s GiB GTT (weights, KV cache and compute)"
+                   % (S.human_gib(int(need)), h.gtt_gib))
+        h.out.note("See 'halo plan' for the breakdown; lower a context or pin smaller quants.")

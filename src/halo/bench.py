@@ -78,8 +78,18 @@ def cmd_bench(h: Halo, args: list[str]) -> None:
         bench_history(h, args[1:])
         return
     if args and args[0] == "sweep":
-        bench_sweep(h, args[1:])
+        with_lock(h, bench_sweep, h, args[1:])
         return
+    # Under halo's lock, like every command that loads weights: 'models rm'
+    # or a pull cannot touch the files mid-run, and 'halo start' cannot bring
+    # the router up beside it. The GUI queues benchmarks with the other
+    # locked commands and offers "run when free" on exit 75.
+    with_lock(h, bench_run, h, args)
+
+
+def bench_run(h: Halo, args: list[str]) -> None:
+    from .lock import with_lock
+    o = h.out
     o.stream = True
     slot = ""
     save_pp = False
@@ -189,6 +199,12 @@ def fmt_duration(s: int) -> str:
 
 
 def cmd_bench_ctx(h: Halo, args: list[str]) -> None:
+    """halo bench-ctx, under the lock as halo bench is."""
+    from .lock import with_lock
+    with_lock(h, bench_ctx_run, h, args)
+
+
+def bench_ctx_run(h: Halo, args: list[str]) -> None:
     from .diskcmds import du_b
     o = h.out
     slot = args[0] if args else "coder"

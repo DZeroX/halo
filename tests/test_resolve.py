@@ -40,7 +40,7 @@ t("lowercase filename",      hr.quant_of("model-q8_0.gguf"), "Q8_0")
 t("Q2_K_S is not Q2_K",      hr.quant_of("model-Q2_K_S.gguf"), None)
 t("UD-IQ1_M not IQ1_M",      hr.quant_of("model-UD-IQ1_M.gguf"), "UD-IQ1_M")
 t("F32 recognised",          hr.quant_of("model-F32.gguf"), "F32")
-t("Q3_K_S not a known quant", hr.quant_of("model-Q3_K_S.gguf"), None)
+t("Q3_K_S recognised, not read as Q3_K", hr.quant_of("model-Q3_K_S.gguf"), "Q3_K_S")
 t("Q5_K_S correct",          hr.quant_of("model-Q5_K_S.gguf"), "Q5_K_S")
 t("Q4_K_S correct",          hr.quant_of("model-Q4_K_S.gguf"), "Q4_K_S")
 t("Q4_0 correct",            hr.quant_of("model-Q4_0.gguf"), "Q4_0")
@@ -310,7 +310,7 @@ t("Q5_K recognised", hr.quant_of("Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-
 t("Q4_K recognised", hr.quant_of("m-ggml-model-Q4_K.gguf"), "Q4_K")
 t("Q3_K recognised", hr.quant_of("m-ggml-model-Q3_K.gguf"), "Q3_K")
 t("Q5_K_M is still Q5_K_M", hr.quant_of("m-Q5_K_M.gguf"), "Q5_K_M")
-t("Q3_K_S is still unknown", hr.quant_of("m-Q3_K_S.gguf"), None)
+t("Q3_K_S is its own quant", hr.quant_of("m-Q3_K_S.gguf"), "Q3_K_S")
 t("Q5_K ranks with Q5_K_M", hr.rank_of("Q5_K") == hr.rank_of("Q5_K_M") + 1, True)
 t("Q4_K ranks with Q4_K_M", hr.rank_of("Q4_K") == hr.rank_of("Q4_K_M") + 1, True)
 huihui = hr.group_by_quant([("m-ggml-model-Q2_K.gguf", 13), ("m-ggml-model-Q4_K.gguf", 21),
@@ -397,6 +397,174 @@ t("resolve+MTP: head pin", [l[1] for l in out if l[0] == "MTP"], ["mtp-F-Q4_0.gg
 rc, out = _resolve(74, {})
 t("resolve without MTP: no head", [l for l in out if l[0] == "MTP" or l[-1].startswith("mtp-")], [])
 hr.list_gguf_files = _orig
+
+# --- review fixes (2026-11-30) ---------------------------------------------------
+# 6. More quant labels: each recognised as itself, ranked beside its family.
+for _q, _name in (("MXFP4_MOE", "gpt-oss-120b-MXFP4_MOE.gguf"), ("Q3_K_S", "m-Q3_K_S.gguf"),
+                  ("IQ3_XS", "m-IQ3_XS.gguf"), ("IQ2_S", "m-IQ2_S.gguf"), ("TQ1_0", "m-TQ1_0.gguf"),
+                  ("UD-TQ1_0", "m-UD-TQ1_0.gguf"), ("Q4_K_L", "m-Q4_K_L.gguf"), ("Q6_K_L", "m-Q6_K_L.gguf"),
+                  ("IQ3_S", "m-IQ3_S.gguf")):
+    t("quant label %s recognised" % _q, hr.quant_of(_name), _q)
+t("MXFP4 still MXFP4", hr.quant_of("m-MXFP4.gguf"), "MXFP4")
+_r = hr.rank_of
+t("Q4_K_L between UD-Q4_K_XL and Q4_K_M", _r("UD-Q4_K_XL") < _r("Q4_K_L") < _r("Q4_K_M"), True)
+t("Q6_K_L between UD-Q6_K_XL and Q6_K", _r("UD-Q6_K_XL") < _r("Q6_K_L") < _r("Q6_K"), True)
+t("MXFP4_MOE beside MXFP4", _r("MXFP4_MOE") + 1, _r("MXFP4"))
+t("Q3_K_S below Q3_K_M, above the XXS", _r("Q3_K_M") < _r("Q3_K_S") < _r("IQ3_XXS"), True)
+t("IQ3_XS between Q3_K_S and IQ3_XXS", _r("Q3_K_S") < _r("IQ3_XS") < _r("IQ3_XXS"), True)
+t("IQ2_S between IQ2_M and IQ2_XS", _r("IQ2_M") < _r("IQ2_S") < _r("IQ2_XS"), True)
+t("TQ1_0 is the smallest", hr.QUANT_RANK[-1], "TQ1_0")
+t("still no duplicate ranks", len(hr.QUANT_RANK), len(set(hr.QUANT_RANK)))
+
+# 13. Nothing at or below the ceiling fits but one above does: take it, and say so.
+_g13 = G(**{"UD-Q5_K_XL": 30 * GIB, "Q4_K_M": 25 * GIB, "Q8_0": 12 * GIB})
+t("above-ceiling quant that fits is taken", hr.choose_quant(_g13, 20 * GIB),
+  ("Q8_0", "above ceiling; nothing at or below fits"))
+t("nothing at all fits: smallest, said so", hr.choose_quant(_g13, 5 * GIB), ("Q8_0", "nothing fits; smallest shown"))
+
+# 14. A size the Hub does not give is unknown: never "fits", printed as "?".
+hr.fetch_json = lambda url: ([{"type": "file", "path": "m-Q4_K_M.gguf"},
+                              {"type": "file", "path": "m-Q2_K.gguf", "size": 5 * GIB}], None)
+_files = hr.list_gguf_files("x/y")
+hr.fetch_json = _real_fetch
+t("missing size is None, not 0", _files, [("m-Q4_K_M.gguf", None), ("m-Q2_K.gguf", 5 * GIB)])
+_g14 = hr.group_by_quant(_files)
+t("unknown size makes the group's size unknown", _g14["Q4_K_M"]["bytes"], None)
+t("unknown size never fits; a known one that fits wins", hr.choose_quant(_g14, 67 * GIB), ("Q2_K", "best fit"))
+t("pin of an unknown size says so", hr.choose_quant(_g14, 67 * GIB, "Q4_K_M"), ("Q4_K_M", "pinned, size unknown"))
+t("all unknown: best ranked, said so", hr.choose_quant(G(Q4_K_M=None, Q2_K=None), 67 * GIB),
+  ("Q4_K_M", "sizes unknown; best ranked shown"))
+_g14p = hr.group_by_quant([("m-Q4_0.gguf", 9), ("mmproj-F16.gguf", None)])
+t("unknown projector size: group unknown", _g14p["Q4_0"]["bytes"], None)
+
+
+def _capture(fn, *args):
+    out, err = _io.StringIO(), _io.StringIO()
+    with _cl.redirect_stdout(out), _cl.redirect_stderr(err):
+        rc = fn(*args)
+    return rc, out.getvalue(), err.getvalue()
+
+
+hr.list_gguf_files = lambda repo: _files
+rc, out, err = _capture(hr.cmd_resolve, ["x/y", "67", "Q4_K_M"])
+t("resolve prints an unknown size as ?", out.splitlines()[0].split("\t")[:3], ["QUANT", "Q4_K_M", "?"])
+_orig_info = hr.repo_info
+hr.repo_info = lambda repo: {"repo": repo, "downloads": 1, "likes": 0, "modified": "2026-01-01", "params": 0,
+                             "architecture": "llama", "context": 0, "license": "mit", "gated": False}
+rc, out, err = _capture(hr.cmd_info, ["x/y", "67"])
+t("info prints an unknown size as ? and fit as ?", "QUANT\tQ4_K_M\t?\t?" in out.splitlines(), True)
+t("info: the known one fits", "QUANT\tQ2_K\t%d\tyes" % (5 * GIB) in out.splitlines(), True)
+
+# 5. A split upload with parts missing is never chosen, and is reported.
+_split = [("Q4_K_M/m-Q4_K_M-00001-of-00003.gguf", 10 * GIB), ("Q4_K_M/m-Q4_K_M-00002-of-00003.gguf", 10 * GIB),
+          ("Q3_K_M/m-Q3_K_M-00001-of-00002.gguf", 15 * GIB), ("Q3_K_M/m-Q3_K_M-00002-of-00002.gguf", 15 * GIB)]
+_g5 = hr.group_by_quant(_split)
+t("incomplete split dropped", sorted(_g5), ["Q3_K_M"])
+t("incomplete split recorded with the missing part", [(q, m) for q, _p, m in _g5.incomplete], [("Q4_K_M", [3])])
+t("an incomplete set cannot win the budget", hr.choose_quant(_g5, 67 * GIB)[0], "Q3_K_M")
+_g5b = hr.group_by_quant([("A/m-Q4_0-00001-of-00002.gguf", 1), ("b/m-Q4_0-00001-of-00002.gguf", 2),
+                          ("b/m-Q4_0-00002-of-00002.gguf", 3)])
+t("a complete second copy is used over an incomplete first", (_g5b["Q4_0"]["files"], _g5b["Q4_0"].get("dropped")),
+  (["b/m-Q4_0-00001-of-00002.gguf", "b/m-Q4_0-00002-of-00002.gguf"], None))
+t("split_missing: whole", hr.split_missing(["m-00001-of-00002.gguf", "m-00002-of-00002.gguf"]), [])
+t("split_missing: single plain file", hr.split_missing(["m.gguf"]), [])
+t("split_missing: totals disagree", hr.split_missing(["m-00001-of-00002.gguf", "m-00002-of-00003.gguf"]), ["?"])
+hr.list_gguf_files = lambda repo: _split
+rc, out, err = _capture(hr.cmd_resolve, ["x/y", "67"])
+t("resolve warns about the incomplete split", "Q4_K_M split" in err and "missing part 3" in err, True)
+t("and resolves the complete one", out.splitlines()[0].split("\t")[1], "Q3_K_M")
+
+# 3. Hub text cannot forge protocol lines or reach the terminal.
+_evil = "x\nQUANT\tQ8_0\t1\tyes\x1b]52;c;ZXZpbA==\x07\r\x9b2J"
+hr.repo_info = lambda repo: {"repo": repo, "downloads": 1, "likes": 0, "modified": "2026\n-01", "params": 0,
+                             "architecture": _evil, "context": 0, "license": _evil, "gated": False}
+hr.list_gguf_files = lambda repo: [("m\tFITS\tyes\n-Q4_0.gguf", 2 * GIB), ("Q2_K/m\nFILE\t/etc/x-Q2_K.gguf", GIB)]
+rc, out, err = _capture(hr.cmd_info, ["x/y", "0.5"])
+_keys = [line.split("\t")[0] for line in out.splitlines()]
+t("info: only real keys start lines", _keys,
+  ["REPO", "PARAMS", "ARCH", "CONTEXT", "LICENSE", "DOWNLOADS", "MODIFIED", "GATED", "QUANT", "QUANT", "FITS"])
+t("info: no forged fit", [line for line in out.splitlines() if line.startswith("FITS")], ["FITS\tno"])
+t("info: no control characters", any(c in out for c in "\x1b\x07\r\x9b"), False)
+t("info: one field per value", out.splitlines()[2].count("\t"), 1)
+rc, out, err = _capture(hr.cmd_resolve, ["x/y", "67", "Q2_K"])
+t("resolve: a newline in a path forges no FILE line",
+  [line for line in out.splitlines() if line.startswith("FILE")], ["FILE\tQ2_K/m FILE /etc/x-Q2_K.gguf"])
+t("clean replaces C0 and C1 controls", hr.clean("a\tb\nc\x1b\x9bd\x7f"), "a b c  d ")
+hr.repo_info = _orig_info
+hr.list_gguf_files = _orig
+hr.fetch_json = lambda url: ([{"id": "evil/x\nREPO\tforged/y\t9\tz", "downloads": "lots"}, "junk",
+                              {"id": "ok/z", "downloads": 3, "lastModified": "2026-02-02T00:00"}], None)
+rc, out, err = _capture(hr.cmd_discover, ["q"])
+hr.fetch_json = _real_fetch
+t("discover: one line per repo, non-numeric downloads as 0",
+  out.splitlines(), ["REPO\tevil/x REPO forged/y 9 z\t0\t", "REPO\tok/z\t3\t2026-02-02"])
+
+# 9. A timeout or reset while reading the reply is a HubError, not a crash.
+import http.client as _hc
+import urllib.request as _ur
+
+
+class _Body:
+    headers = {}
+
+    def __init__(self, exc):
+        self.exc = exc
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, *a):
+        raise self.exc
+
+
+_real_urlopen = _ur.urlopen
+for _exc in (TimeoutError("timed out"), ConnectionResetError(104, "reset"), _hc.IncompleteRead(b"x", 10)):
+    _ur.urlopen = lambda *a, _e=_exc, **k: _Body(_e)
+    try:
+        hr.fetch_json("http://hub.invalid/api/x")
+        _got = "no error"
+    except hr.HubError as exc:
+        _got = "HubError"
+    except Exception as exc:
+        _got = type(exc).__name__
+    t("fetch_json: %s while reading is a HubError" % type(_exc).__name__, _got, "HubError")
+    try:
+        hr.fetch_text("http://hub.invalid/x")
+        _got = "no error"
+    except hr.HubError:
+        _got = "HubError"
+    except Exception as exc:
+        _got = type(exc).__name__
+    t("fetch_text: %s while reading is a HubError" % type(_exc).__name__, _got, "HubError")
+
+
+def _flaky(req, timeout=None):
+    if "search=bad" in req.full_url:
+        raise ConnectionResetError(104, "reset")
+    import io as _io2
+    body = _io2.BytesIO(b'[{"id": "good/repo", "downloads": 1}]')
+    body.headers = {}
+    return body
+
+
+_ur.urlopen = _flaky
+rc, out, err = _capture(hr.cmd_discover, ["bad", "good"])
+_ur.urlopen = _real_urlopen
+t("discover: a failed term does not stop the next", (rc, out.split("\t")[:2]), (0, ["REPO", "good/repo"]))
+t("discover: the failure is reported", "search for 'bad' failed" in err, True)
+
+# 4. A header with a per-layer head_count list and no head_count_kv.
+with _tf.TemporaryDirectory() as _d:
+    _p4 = _d + "/nokv.gguf"
+    _gguf(_p4, [("general.architecture", 8, _struct.pack("<Q", 2) + b"hy"),
+                ("hy.block_count", 4, _struct.pack("<I", 4)),
+                ("hy.attention.head_count", 9, _struct.pack("<IQ", 4, 4) + _struct.pack("<4I", 0, 16, 0, 16)),
+                ("hy.attention.key_length", 4, _struct.pack("<I", 128))])
+    _i4 = hr.gguf_info(_p4)
+    t("ggufinfo: head_count list without head_count_kv", (_i4.get("kv_layers"), _i4.get("kv_heads")), (2, 16))
 
 print(f"\npassed={p} failed={f}")
 sys.exit(1 if f else 0)

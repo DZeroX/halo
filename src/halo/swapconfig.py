@@ -358,8 +358,12 @@ def preload_keys(h: Halo, keys: list[str], key_slots: dict[str, list[str]], key_
         from .plan import plan_doc
         try:
             doc = plan_doc(h, "", set(keys))
-            # Only the text mode is preloaded, so only it has to fit.
-            fits = doc["modes"].get("text", 0) <= doc["gtt"]
+            # Only the text mode is preloaded, so only it has to fit. A chat
+            # model whose KV cache the plan cannot size (no GGUF header to
+            # read) counts it as 0, so the sum proves nothing: load one.
+            fits = (doc["modes"].get("text", 0) <= doc["gtt"]
+                    and not any(k["key"] in picks and k["mode"] == "text" and k["kind"] == "chat"
+                                and k["kv"] is None for k in doc["keys"]))
         except (OSError, ValueError):
             fits = False
         if not fits:
