@@ -32,7 +32,7 @@ class AccessPage(Page):
             where.add(W.dim_label("      " + desc))
         self.status = W.dim_label("")
         where.add(self.status)
-        where.add(W.hbox(W.button("Apply", self.apply, "dialog-ok-apply")))
+        where.add(W.hbox(W.button("Apply", self.apply, "dialog-ok-apply", variant="primary")))
         self.add(where)
 
         keys = W.Card("API keys")

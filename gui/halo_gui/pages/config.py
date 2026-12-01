@@ -93,7 +93,7 @@ class ConfigPage(Page):
         self.info = W.dim_label("")
         self.add(self.info)
         self.add(W.hbox(
-            W.button("Apply changes", self.apply, "dialog-ok-apply"),
+            W.button("Apply changes", self.apply, "dialog-ok-apply", variant="primary"),
             W.button("Discard", lambda: self.rebuild(force=True), "edit-undo"),
             W.button("Restart router", lambda: ctx.run(["restart"], "Restart the router"), "view-refresh"),
             None,

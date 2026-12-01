@@ -24,7 +24,7 @@ class BenchPage(Page):
         self.sizes = QLineEdit()
         self.sizes.setPlaceholderText("32768 65536 131072 262144")
         self.add(W.hbox(QLabelW("Slot"), self.slot,
-                        W.button("Run bench", self.run_bench, "media-playback-start"), self.save_pp))
+                        W.button("Run bench", self.run_bench, "media-playback-start", variant="primary"), self.save_pp))
         self.add(W.hbox(QLabelW("Context sizes"), self.sizes,
                         W.button("Run bench-ctx", self.run_ctx, "media-playback-start"), stretch=False))
         tabs = QTabWidget()

@@ -49,7 +49,7 @@ class IntegrationsPage(Page):
         self.steps = QLabel()
         self.steps.setWordWrap(True)
         where.add(self.steps)
-        self.apply_btn = W.button("Apply", self.apply, "dialog-ok-apply")
+        self.apply_btn = W.button("Apply", self.apply, "dialog-ok-apply", variant="primary")
         self.open_btn = W.button("Open folder", self.open_folder, "folder-open")
         self.copy_btn = W.button("Copy", self.copy, "edit-copy")
         self.save_btn = W.button("Save as…", self.save, "document-save-as")

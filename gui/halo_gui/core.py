@@ -115,3 +115,10 @@ def run_async(fn, ok, bad=None):
         _relay.done.connect(lambda cb, r: cb(r) if cb else None)
         _relay.failed.connect(lambda cb, t: cb(t) if cb else None)
     QThreadPool.globalInstance().start(_Task(fn, _relay, ok, bad))
+
+
+def wait_idle(ms=5000):
+    """Wait for reads still running on worker threads. Called as the app
+    quits: a worker that finished after Python had shut down would call into
+    it and abort the process."""
+    return QThreadPool.globalInstance().waitForDone(ms)

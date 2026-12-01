@@ -353,7 +353,7 @@ class ChatTab(QWidget):
         self.input.setFixedHeight(90)
         self.input.installEventFilter(self)
         ml.addWidget(self.input)
-        self.send_btn = W.button("Send", self.send, "document-send")
+        self.send_btn = W.button("Send", self.send, "document-send", variant="primary")
         self.stop_btn = W.button("Stop", self.stop, "process-stop")
         self.stop_btn.setEnabled(False)
         ml.addLayout(W.hbox(None, self.stop_btn, self.send_btn))
@@ -962,7 +962,7 @@ class GenTab(QWidget):
         lay.addWidget(self.negative)
         self.input_path = ""
         self.input_btn = W.button(self.input_label(), self.pick_input, "insert-image")
-        self.go = W.button("Generate", self.generate, "media-playback-start")
+        self.go = W.button("Generate", self.generate, "media-playback-start", variant="primary")
         self.stop_btn = W.button("Cancel", self.cancel, "process-stop")
         self.stop_btn.setEnabled(False)
         self.setup_btn = W.button("Open Setup", lambda: self.ctx.go("setup"), "system-software-update")

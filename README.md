@@ -266,6 +266,13 @@ run when it finishes.
 | Integrations | per client: where its config goes, whether that file exists, the steps, and an Apply button that puts it there | `export`, `export --write` |
 | Doctor, System tuning, Help | the matching commands, with copy buttons where you run things yourself | `doctor` `tune` `help` |
 
+The app follows Plasma's light or dark setting. The Appearance menu at the
+bottom of the sidebar picks light, dark or system, or the desktop's own style
+(Breeze) instead; `HALO_GUI_THEME=light|dark|system|native` overrides it for
+one run. Its look is modelled on shadcn/ui, with the Inter font (SIL Open Font
+License) and Lucide icons (ISC licence) bundled in `gui/halo_gui/resources`,
+each with its licence.
+
 Closing the window keeps the app in the tray. The tray icon is grey when the
 router is stopped, blue when it runs with nothing loaded, green with a model
 loaded, red when it failed; its menu starts, stops and restarts the router,

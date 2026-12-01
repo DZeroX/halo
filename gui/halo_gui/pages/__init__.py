@@ -18,8 +18,8 @@ class Page(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         inner = QWidget()
         self.body = QVBoxLayout(inner)
-        self.body.setContentsMargins(18, 14, 18, 14)
-        self.body.setSpacing(10)
+        self.body.setContentsMargins(24, 18, 24, 16)
+        self.body.setSpacing(12)
         if self.scrollable:
             area = QScrollArea()
             area.setWidgetResizable(True)
@@ -28,7 +28,7 @@ class Page(QWidget):
             outer.addWidget(area)
         else:
             outer.addWidget(inner)
-        self.header = W.heading(self.title, 1.5)
+        self.header = W.heading(self.title, 1.5, "page-title")
         self.body.addWidget(self.header)
 
     def add(self, w, stretch=0):

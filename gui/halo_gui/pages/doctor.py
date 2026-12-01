@@ -1,11 +1,12 @@
-from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QTreeWidget, QTreeWidgetItem
 
 from .. import widgets as W
+from ..icons import icon
 from . import Page
 
 ICONS = {"ok": "dialog-ok", "warn": "dialog-warning", "bad": "dialog-error", "error": "dialog-error",
          "note": "dialog-information"}
+COLORS = {"ok": W.GREEN, "warn": W.ORANGE, "bad": W.RED, "error": W.RED, "note": W.GREY}
 
 
 class DoctorPage(Page):
@@ -16,7 +17,7 @@ class DoctorPage(Page):
     def __init__(self, ctx):
         super().__init__(ctx)
         self.add(W.dim_label("A read-only report on this machine and the stack (halo doctor)."))
-        self.summary = W.dim_label("")
+        self.summary = W.dim_label("", wrap=False)
         self.add(W.hbox(W.button("Run again", self.run, "view-refresh"),
                         W.button("Copy report", self.copy, "edit-copy"), self.summary))
         self.tree = QTreeWidget()
@@ -63,7 +64,8 @@ class DoctorPage(Page):
             self.section.setExpanded(True)
             return
         item = QTreeWidgetItem([msg])
-        item.setIcon(0, QIcon.fromTheme(ICONS.get(kind, "")))
+        color = COLORS.get(kind)
+        item.setIcon(0, icon(ICONS.get(kind, ""), color.name() if color is not None else None))
         if self.section is None:
             self.tree.addTopLevelItem(item)
         else:

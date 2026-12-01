@@ -4,10 +4,11 @@ import os
 import sys
 
 from PyQt6.QtCore import QEvent, QLockFile, QSize, Qt, QTimer
-from PyQt6.QtGui import QAction, QColor, QIcon, QKeySequence, QPainter, QPixmap
+from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import (
     QApplication,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -18,12 +19,14 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QStackedWidget,
     QSystemTrayIcon,
+    QVBoxLayout,
     QWidget,
 )
 
-from . import __version__, paths
+from . import __version__, paths, theme
 from . import widgets as W
 from .cli import EXIT_CONFIRM, HaloCli
+from .icons import icon
 from .pages.access import AccessPage
 from .pages.activity import ActivityPage
 from .pages.bench import BenchPage
@@ -191,12 +194,43 @@ class MainWindow(QMainWindow):
         lay = QHBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        # Sidebar: the app's name, the pages, and the appearance menu.
+        side = QFrame()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(216)
+        side_lay = QVBoxLayout(side)
+        side_lay.setContentsMargins(0, 14, 0, 10)
+        side_lay.setSpacing(10)
+        head = QHBoxLayout()
+        head.setContentsMargins(16, 0, 16, 4)
+        head.setSpacing(9)
+        self.logo = QLabel()
+        self.logo.setPixmap(app_icon().pixmap(QSize(26, 26), self.devicePixelRatioF()))
+        title = QLabel("halo")
+        title.setObjectName("sidebarTitle")
+        version = QLabel(__version__)
+        version.setObjectName("sidebarVersion")
+        head.addWidget(self.logo)
+        head.addWidget(title)
+        head.addWidget(version, 0, Qt.AlignmentFlag.AlignBottom)
+        head.addStretch(1)
+        side_lay.addLayout(head)
         self.nav = QListWidget()
-        self.nav.setFixedWidth(196)
-        self.nav.setIconSize(QSize(22, 22))
+        self.nav.setObjectName("nav")
+        self.nav.setIconSize(QSize(16, 16))
         self.nav.setSpacing(1)
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side_lay.addWidget(self.nav, 1)
+        self.appearance = W.button("Appearance", icon="appearance", variant="ghost")
+        self.appearance.setToolTip("Light, dark, following the system, or the desktop's own style")
+        self.appearance.setMenu(self.appearance_menu())
+        self.appearance.setStyleSheet("QPushButton { text-align: left; padding-left: 10px; }")
+        foot = QHBoxLayout()
+        foot.setContentsMargins(8, 0, 8, 0)
+        foot.addWidget(self.appearance)
+        side_lay.addLayout(foot)
         self.stack = QStackedWidget()
-        lay.addWidget(self.nav)
+        lay.addWidget(side)
         lay.addWidget(self.stack, 1)
         self.setCentralWidget(central)
 
@@ -207,7 +241,7 @@ class MainWindow(QMainWindow):
             self.pages[cls.id] = page
             self.order.append(cls.id)
             self.stack.addWidget(page)
-            item = QListWidgetItem(QIcon.fromTheme(cls.icon), cls.title)
+            item = QListWidgetItem(self.nav_icon(cls.icon), cls.title)
             item.setData(Qt.ItemDataRole.UserRole, cls.id)
             self.nav.addItem(item)
         self.nav.currentRowChanged.connect(self._on_nav)
@@ -223,7 +257,7 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.sb_service)
         sb.addWidget(self.sb_job, 1)
         sb.addPermanentWidget(self.sb_progress)
-        sb.addPermanentWidget(QLabel("halo %s" % __version__))
+        theme.THEME.changed.connect(self.on_theme)
 
         # Shortcuts: Ctrl+1..9 for pages, F5 to refresh, Ctrl+Q to quit.
         for i in range(min(9, len(self.order))):
@@ -253,6 +287,37 @@ class MainWindow(QMainWindow):
         self.on_screen = False      # what the current page was last told (on_show / on_hide)
         self._filtered = None       # the QWindow whose expose events are watched
         self.nav.setCurrentRow(0)
+
+    # -- appearance --------------------------------------------------------------
+    def nav_icon(self, name):
+        t = theme.THEME.t
+        return icon(name, t["muted_fg"], t["fg"])
+
+    def appearance_menu(self):
+        menu = QMenu(self)
+        group = QActionGroup(menu)
+        self.appearance_actions = {}
+        for mode in theme.MODES:
+            a = menu.addAction(theme.MODE_NAMES[mode])
+            a.setCheckable(True)
+            a.setChecked(mode == theme.THEME.mode)
+            group.addAction(a)
+            a.triggered.connect(lambda _=False, m=mode: self.set_appearance(m))
+            self.appearance_actions[mode] = a
+            if mode == "dark":
+                menu.addSeparator()
+        return menu
+
+    def set_appearance(self, mode):
+        theme.save_mode(mode)
+        theme.THEME.apply(mode=mode)
+
+    def on_theme(self):
+        for i, pid in enumerate(self.order):
+            self.nav.item(i).setIcon(self.nav_icon(self.pages[pid].icon))
+        for mode, a in self.appearance_actions.items():
+            a.setChecked(mode == theme.THEME.mode)
+        W.retint()
 
     # -- navigation ------------------------------------------------------------
     def _on_nav(self, row):
@@ -524,18 +589,18 @@ class Tray:
             a = m.addAction("   working: %s" % job.title)
             a.setEnabled(False)
         m.addSeparator()
-        m.addAction(QIcon.fromTheme("window"), "Open halo", lambda: ctx.go("dashboard"))
+        m.addAction(icon("window"), "Open halo", lambda: ctx.go("dashboard"))
         if svc.get("active"):
-            m.addAction(QIcon.fromTheme("media-playback-stop"), "Stop router", lambda: ctx.run(["stop"], "Stop the router"))
-            m.addAction(QIcon.fromTheme("view-refresh"), "Restart router",
+            m.addAction(icon("media-playback-stop"), "Stop router", lambda: ctx.run(["stop"], "Stop the router"))
+            m.addAction(icon("view-refresh"), "Restart router",
                         lambda: ctx.run(["restart"], "Restart the router"))
-            m.addAction(QIcon.fromTheme("media-eject"), "Unload all models",
+            m.addAction(icon("media-eject"), "Unload all models",
                         lambda: ctx.run(["unload", "all"], "Unload every model", queued=False))
         elif svc.get("installed"):
-            m.addAction(QIcon.fromTheme("media-playback-start"), "Start router",
+            m.addAction(icon("media-playback-start"), "Start router",
                         lambda: ctx.run(["start"], "Start the router"))
         # Slot switching.
-        slots = m.addMenu(QIcon.fromTheme("view-list-details"), "Slots")
+        slots = m.addMenu(icon("view-list-details"), "Slots")
         opts = (ctx.store.options or {}).get("slots") or {}
         for s in ctx.store.slots():
             sub = slots.addMenu("%s: %s" % (s["slot"], s.get("selected") or "none"))
@@ -552,7 +617,7 @@ class Tray:
                            ("config", "Settings")):
             m.addAction(label, lambda p=pid: ctx.go(p))
         m.addSeparator()
-        m.addAction(QIcon.fromTheme("application-exit"), "Quit halo GUI", ctx.quit)
+        m.addAction(icon("application-exit"), "Quit halo GUI", ctx.quit)
 
 
 def _private_dir(path):
@@ -763,6 +828,7 @@ def main(args):
         QApplication.setDesktopFileName("halo")
     app = QApplication(sys.argv[:1])
     app.setWindowIcon(app_icon())
+    theme.apply(app)
     app.setQuitOnLastWindowClosed(False)
 
     server = single_instance(args.page)
@@ -786,6 +852,8 @@ def main(args):
         # away. After ctx.quit this does nothing: shutdown() runs once.
         ctx.quitting = True
         cli.shutdown()
+        from . import core
+        core.wait_idle()
 
     app.aboutToQuit.connect(about_to_quit)
     store.refresh_all()

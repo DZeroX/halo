@@ -108,6 +108,15 @@ problems, each with a check in `test_gui_smoke.py`:
     forward.
   - Two launches at once no longer start two copies.
 
+**Desktop app look.** The app has a new look in the style of shadcn/ui:
+neutral colours, thin borders, rounded cards, Inter, and Lucide line icons,
+in light and dark. It follows Plasma's light or dark setting as it changes,
+and the Appearance menu at the bottom of the sidebar picks light, dark,
+system, or the desktop's own style (Breeze, as before). Each page's main
+action is highlighted, and confirmations show a red button for anything that
+deletes. The font and icons ship with the app, so nothing is installed.
+Quitting while a background read is still running no longer aborts the app.
+
 **Safety sweep of the CLI.** A review of everything outside the desktop app
 found 53 problems; all are fixed, each with a test (four new suites:
 `test_build_safety.sh`, `test_data_safety.sh`, `test_access.sh`,

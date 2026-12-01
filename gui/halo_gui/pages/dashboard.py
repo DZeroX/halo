@@ -32,7 +32,8 @@ class DashboardPage(Page):
         self.svc_url = W.dim_label("", wrap=False)
         self.svc_url.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         copy = W.button("Copy URL", lambda: QApplication.clipboard().setText(self.url()), "edit-copy")
-        self.btn_start = W.button("Start", lambda: ctx.run(["start"], "Start the router"), "media-playback-start")
+        self.btn_start = W.button("Start", lambda: ctx.run(["start"], "Start the router"), "media-playback-start",
+                                  variant="primary")
         self.btn_stop = W.button("Stop", lambda: ctx.run(["stop"], "Stop the router"), "media-playback-stop")
         self.btn_restart = W.button("Restart", lambda: ctx.run(["restart"], "Restart the router"), "view-refresh")
         self.enabled = QCheckBox("Start at login")

@@ -1,9 +1,9 @@
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QComboBox, QMenu, QSplitter, QTextBrowser, QToolButton
 
 from .. import dialogs as D
 from .. import widgets as W
+from ..icons import icon
 from . import Page
 
 
@@ -240,28 +240,28 @@ class SlotsPage(Page):
         menu = QMenu(btn)
         run = self.ctx.run
         if not s.get("empty"):
-            menu.addAction(QIcon.fromTheme("view-refresh"), "Resolve quant",
+            menu.addAction(icon("view-refresh"), "Resolve quant",
                            lambda: run(["models", "refresh", slot], "Resolve quant for %s" % slot))
-            menu.addAction(QIcon.fromTheme("download"), "Download" if s.get("status") != "downloaded"
+            menu.addAction(icon("download"), "Download" if s.get("status") != "downloaded"
                            else "Download again (resume or repair)",
                            lambda: run(["models", "pull", slot], "Download %s" % slot))
-            menu.addAction(QIcon.fromTheme("view-sort"), "Compare quants…",
+            menu.addAction(icon("view-sort"), "Compare quants…",
                            lambda: D.QuantsDialog(self.ctx, slot, self).exec())
             if (s.get("kind") or "chat") == "chat":
-                menu.addAction(QIcon.fromTheme("media-seek-forward"), "Speculative decoding…",
+                menu.addAction(icon("media-seek-forward"), "Speculative decoding…",
                                lambda: self.edit_spec(slot))
-            menu.addAction(QIcon.fromTheme("configure"), "Server flags for %s…" % s.get("selected"),
+            menu.addAction(icon("configure"), "Server flags for %s…" % s.get("selected"),
                            lambda: self.edit_flags(s.get("selected")))
             if s.get("status") == "downloaded":
-                menu.addAction(QIcon.fromTheme("speedometer"), "Benchmark",
+                menu.addAction(icon("speedometer"), "Benchmark",
                                lambda: self.ctx.go("bench", slot=slot))
                 if (s.get("kind") or "chat") == "chat":
-                    menu.addAction(QIcon.fromTheme("dialog-messages"), "Chat with it",
+                    menu.addAction(icon("dialog-messages"), "Chat with it",
                                    lambda: self.ctx.go("chat", slot=slot))
             menu.addSeparator()
-        menu.addAction(QIcon.fromTheme("edit-delete"), "Remove weights…", lambda: self.remove(slot))
+        menu.addAction(icon("edit-delete"), "Remove weights…", lambda: self.remove(slot))
         if slot in self.user_slots:
-            menu.addAction(QIcon.fromTheme("list-remove"), "Remove this slot…", lambda: self.remove_slot(slot))
+            menu.addAction(icon("list-remove"), "Remove this slot…", lambda: self.remove_slot(slot))
         btn.setMenu(menu)
         return btn
 

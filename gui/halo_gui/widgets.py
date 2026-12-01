@@ -80,12 +80,17 @@ def dim_color(widget):
 # --- layout helpers ----------------------------------------------------------
 
 
-def heading(text, size=1.25):
+def heading(text, size=1.25, role=None):
+    """A bold label, size times the normal text. role ("page-title",
+    "card-title") lets halo's look size it from the stylesheet instead."""
     label = QLabel(text)
+    label.setIndent(0)
     f = label.font()
     f.setPointSizeF(f.pointSizeF() * size)
     f.setWeight(QFont.Weight.DemiBold)
     label.setFont(f)
+    if role:
+        label.setProperty("role", role)
     return label
 
 
@@ -95,6 +100,7 @@ def dim_label(text="", wrap=True):
     pal = label.palette()
     pal.setColor(QPalette.ColorRole.WindowText, dim_color(label))
     label.setPalette(pal)
+    label.setProperty("muted", True)     # the stylesheet's colour, which follows theme changes
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     return label
 
@@ -114,16 +120,59 @@ def hbox(*widgets, stretch=True, margin=0):
     return box
 
 
-def button(text, slot=None, icon=None, tip=None):
+def button(text, slot=None, icon=None, tip=None, variant=None):
+    """A push button. variant: "primary" (the page's main action),
+    "destructive", "ghost" or None (outline); only halo's look shows it."""
     b = QPushButton(text)
+    if variant:
+        b.setProperty("variant", variant)
     if icon:
-        from PyQt6.QtGui import QIcon
-        b.setIcon(QIcon.fromTheme(icon))
+        set_icon(b, icon)
     if slot:
         b.clicked.connect(slot)
     if tip:
         b.setToolTip(tip)
     return b
+
+
+def icon_color(w):
+    """The colour a button's icon is drawn in: its text colour, per variant."""
+    from .theme import THEME
+    variant = w.property("variant")
+    if variant == "primary" or (variant is None and isinstance(w, QPushButton) and w.isDefault()):
+        return THEME.t["primary_fg"]
+    if variant == "destructive":
+        return THEME.t["destructive_fg"]
+    return None
+
+
+def set_variant(w, variant):
+    """Change a button's variant after it was created: the stylesheet only
+    reads a property when the widget is polished, so polish it again."""
+    w.setProperty("variant", variant)
+    w.style().unpolish(w)
+    w.style().polish(w)
+    name = w.property("haloIcon")
+    if name:
+        set_icon(w, name)
+
+
+def set_icon(w, name):
+    """Give a button a named icon that follows theme changes."""
+    from .icons import icon
+    w.setProperty("haloIcon", name)
+    w.setIcon(icon(name, icon_color(w)))
+
+
+def retint():
+    """After a theme change: redraw named icons and badges in the new colours."""
+    from .icons import icon
+    for w in QApplication.allWidgets():
+        name = w.property("haloIcon")
+        if name and hasattr(w, "setIcon"):
+            w.setIcon(icon(name, icon_color(w)))
+        if isinstance(w, Badge):
+            w.set(w.text(), w.color)
 
 
 class Card(QFrame):
@@ -132,11 +181,12 @@ class Card(QFrame):
     def __init__(self, title=None, parent=None):
         super().__init__(parent)
         self.setFrameShape(QFrame.Shape.StyledPanel)
+        self.setProperty("card", True)
         self.layout_ = QVBoxLayout(self)
-        self.layout_.setContentsMargins(12, 10, 12, 12)
-        self.layout_.setSpacing(6)
+        self.layout_.setContentsMargins(16, 12, 16, 14)
+        self.layout_.setSpacing(8)
         if title:
-            self.title = heading(title, 1.05)
+            self.title = heading(title, 1.05, "card-title")
             self.layout_.addWidget(self.title)
 
     def add(self, w):
@@ -202,6 +252,9 @@ def fill_table(t, rows):
     for r, row in enumerate(rows):
         for c, v in enumerate(row):
             if isinstance(v, QWidget):
+                # Styled first: the column is sized from its size hint,
+                # which the stylesheet's padding changes.
+                v.ensurePolished()
                 t.setCellWidget(r, c, v)
             else:
                 t.setItem(r, c, v if isinstance(v, QTableWidgetItem) else cell(v))
@@ -225,7 +278,7 @@ class Sparkline(QWidget):
 
     def __init__(self, color=BLUE, maximum=None, minimum=0.0, height=42, parent=None):
         super().__init__(parent)
-        self.color = QColor(color)
+        self.color = color if isinstance(color, QColor) else QColor(color)   # shared colours follow the theme
         self.maximum = maximum
         self.minimum = minimum
         self.values = []
@@ -282,7 +335,7 @@ class Meter(QWidget):
 
     def __init__(self, color=BLUE, parent=None):
         super().__init__(parent)
-        self.color = QColor(color)
+        self.color = color if isinstance(color, QColor) else QColor(color)   # shared colours follow the theme
         self.fraction = 0.0
         self.text = ""
         self.setMinimumHeight(22)
@@ -297,11 +350,17 @@ class Meter(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        bg = QColor(dim_color(self))
-        bg.setAlpha(40)
+        from .theme import THEME
+        if THEME.active():
+            bg = THEME.color("muted" if THEME.scheme == "dark" else "accent_strong")
+            radius = 6
+        else:
+            bg = QColor(dim_color(self))
+            bg.setAlpha(40)
+            radius = 4
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(bg)
-        p.drawRoundedRect(r, 4, 4)
+        p.drawRoundedRect(r, radius, radius)
         color = QColor(self.color)
         if self.fraction > 0.9:
             color = QColor(RED)        # copies: the module colours are shared
@@ -309,7 +368,7 @@ class Meter(QWidget):
             color = QColor(ORANGE)
         color.setAlpha(170)
         p.setBrush(color)
-        p.drawRoundedRect(QRectF(r.left(), r.top(), r.width() * self.fraction, r.height()), 4, 4)
+        p.drawRoundedRect(QRectF(r.left(), r.top(), r.width() * self.fraction, r.height()), radius, radius)
         p.setPen(self.palette().color(QPalette.ColorRole.WindowText))
         p.drawText(r.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text)
 
@@ -521,7 +580,8 @@ def confirm(parent, title, text, details=None, danger=True, ok_text=None):
     if details:
         box.setDetailedText(details if isinstance(details, str) else "\n".join(details))
     ok = box.addButton(ok_text or ("Delete" if danger else "OK"), QMessageBox.ButtonRole.AcceptRole)
-    box.addButton(QMessageBox.StandardButton.Cancel)
+    set_variant(ok, "destructive" if danger else "primary")
+    set_variant(box.addButton(QMessageBox.StandardButton.Cancel), "outline")
     box.setDefaultButton(QMessageBox.StandardButton.Cancel)
     box.exec()
     accepted = box.clickedButton() is ok
@@ -611,10 +671,20 @@ class Badge(QLabel):
         self.set(text, color)
 
     def set(self, text, color):
+        from .theme import THEME
         c = QColor(color)
+        self.color = color             # kept as given: retint() re-reads a shared colour
         self.setText(text)
-        self.setStyleSheet("QLabel { background: %s; color: white; border-radius: 8px; padding: 1px 8px; }"
-                           % c.name())
+        if THEME.active():
+            # A tinted pill: the colour as text on a faint wash of itself.
+            self.setStyleSheet(
+                "QLabel { background: rgba(%d,%d,%d,%d); color: %s; border: 1px solid rgba(%d,%d,%d,%d);"
+                " border-radius: 6px; padding: 1px 7px; font-weight: 500; }"
+                % (c.red(), c.green(), c.blue(), 30 if THEME.scheme == "light" else 38, c.name(),
+                   c.red(), c.green(), c.blue(), 70))
+        else:
+            self.setStyleSheet("QLabel { background: %s; color: white; border-radius: 8px; padding: 1px 8px; }"
+                               % c.name())
         self.setVisible(bool(text))
 
 
