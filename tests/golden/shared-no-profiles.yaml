@@ -27,7 +27,6 @@ models:
       context: 131072
       in: [text]
       out: [text]
-      tools: true
     aliases:
       - "fast"
       - "reason"

@@ -36,9 +36,13 @@ def api_key():
     try:
         with open(path, encoding="utf-8") as fh:
             for line in fh:
-                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]+=(\S+)$", line.strip())
-                if m:
-                    key = m.group(1)
+                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line.strip())
+                v = m.group(1).strip() if m else ""
+                # As systemd reads it (and halo's slots.unquote_key): one pair of quotes dropped.
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                    v = v[1:-1]
+                if v:
+                    key = v
                     break
     except OSError:
         pass

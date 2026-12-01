@@ -414,8 +414,8 @@ def output_dir(h: Halo, kind: str) -> str:
 
 
 def media_ext(body: dict[str, Any], kind: str = "image") -> str:
-    fmt = body.get("output_format") or ("avi" if kind == "video" else "png")
-    return EXT.get(fmt) or ("avi" if kind == "video" else "png")
+    fmt = body.get("output_format")
+    return (EXT.get(fmt) if isinstance(fmt, str) else None) or ("avi" if kind == "video" else "png")
 
 
 def _split_out(h: Halo, kind: str, out: str, ext: str) -> tuple[str, str]:
@@ -536,7 +536,7 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
     # Only a known format becomes a file extension (a name from the server
     # with a slash would leave the folder); an unknown one falls back to what
     # halo asked for, so a finished job is never thrown away.
-    ext = EXT.get(fmt) or media_ext(body, kind)
+    ext = (EXT.get(fmt) if isinstance(fmt, str) else None) or media_ext(body, kind)
     target_dir, _fixed = _split_out(h, kind, out, ext)
     os.makedirs(target_dir, exist_ok=True)
     meta = {"slot": slot, "model": S.selected_for_slot(h, slot), "kind": kind, "prompt": body["prompt"],
@@ -544,6 +544,9 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             "height": body["height"], "steps": (body.get("sample_params") or {}).get("sample_steps"),
             "cfg": ((body.get("sample_params") or {}).get("guidance") or {}).get("txt_cfg"),
             "frames": body.get("video_frames"), "fps": body.get("fps"), "lora": body.get("lora"),
+            # A format the server named that halo does not know: the file is
+            # named after what halo asked for, so say what it really holds.
+            **({"server_format": str(fmt)[:40]} if not (isinstance(fmt, str) and fmt in EXT) else {}),
             "seconds": round((job.get("progress") or {}).get("elapsed_ms", 0) / 1000, 1),
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     paths = []

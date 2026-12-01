@@ -224,6 +224,23 @@ cp "$sb/cfg/halo/apikeys.env" "$sb/apikeys.save"
 printf 'HALO_KEY_q="sk-quoted"\n' >>"$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null
 check "a quoted key reaches the servers without its quotes" grep -qx 'sk-quoted' "$keys"
+expect "  'apikey show' prints it the same way" "$(run apikey show q)" "sk-quoted"
+check "  and so does the desktop app" env XDG_CONFIG_HOME="$sb/cfg" python3 - "$repo" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1] + "/gui")
+lines = open(os.path.join(os.environ["XDG_CONFIG_HOME"], "halo", "apikeys.env")).read().splitlines()
+open(os.environ["XDG_CONFIG_HOME"] + "/halo/apikeys.env", "w").write('HALO_KEY_q="sk-quoted"\n')
+from halo_gui import router
+ok = router.api_key() == "sk-quoted"
+open(os.environ["XDG_CONFIG_HOME"] + "/halo/apikeys.env", "w").write("\n".join(lines) + "\n")
+sys.exit(0 if ok else 1)
+PY
+# One empty key among others: left out of the config, which llama-swap would refuse.
+printf 'HALO_KEY_old=\n' >>"$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
+check "a key with no value is left out of the router config" lacks 'HALO_KEY_old'
+check "  the others stay" has 'HALO_KEY_q'
+
 # No usable key: refuse, rather than start servers with none.
 printf 'HALO_KEY_local=\n' >"$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null; rc=$?
@@ -234,9 +251,12 @@ run _regen >/dev/null
 # What /v1/models advertises: per-request context, text out, tools.
 run models flags qwen3.6-35b --set parallel=2 --set ctx=65536 >/dev/null
 check "a model with two parallel slots advertises half its context" has "context: 32768"
-check "chat models say they take tools" has "tools: true"
+check "chat models say they answer text" has "out: [text]"
+check "  and claim no tool support halo cannot know" lacks "tools: true"
 run models flags qwen3.6-35b --set "extra=--kv-unified" >/dev/null
 check "  a unified cache advertises it whole" has "context: 65536"
+run models flags qwen3.6-35b --set "extra=--parallel 4" >/dev/null
+check "  --parallel in the extra flags counts (it wins on the command line)" has "context: 16384"
 run models flags qwen3.6-35b --unset parallel --unset ctx --unset extra >/dev/null 2>&1
 check "server answers are checked" python3 - "$repo" <<'PY'
 import sys

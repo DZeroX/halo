@@ -28,7 +28,6 @@ models:
       context: 131072
       in: [text]
       out: [text]
-      tools: true
 
 routing:
   router:

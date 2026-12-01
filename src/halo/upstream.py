@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 from . import jsonfmt
+from . import slots as S
 from .context import Halo
 
 
@@ -136,7 +137,7 @@ def swap_validates(binary: str, config: str) -> tuple[bool, str]:
     for line in _read_lines(os.path.join(os.path.dirname(config), "apikeys.env")):
         k, _, v = line.partition("=")
         if k.startswith("HALO_KEY_"):
-            env[k] = v
+            env[k] = S.unquote_key(v)
     try:
         r = subprocess.run([binary, "-validate", "-config", config], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, env=env, timeout=60)

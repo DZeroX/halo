@@ -29,14 +29,7 @@ def apply_access_change(h: Halo) -> None:
 
 
 def read_key(h: Halo, name: str) -> str:
-    try:
-        with open(h.apikeys_file) as fh:
-            for line in fh.read().splitlines():
-                if line.startswith("HALO_KEY_%s=" % name):
-                    return line[len("HALO_KEY_%s=" % name):]
-    except OSError:
-        pass
-    return ""
+    return dict(S.apikey_items(h)).get(name, "")
 
 
 def cmd_apikey(h: Halo, args: list[str]) -> None:

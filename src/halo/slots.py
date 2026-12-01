@@ -693,10 +693,18 @@ def apikey_names(h: Halo) -> list[str]:
     return out
 
 
-def apikey_values(h: Halo) -> list[str]:
-    """Every key's value, read as the router gets them: systemd's
-    EnvironmentFile drops one pair of surrounding quotes, so this does too.
-    Empty values are left out."""
+def unquote_key(v: str) -> str:
+    """A key's value as the router gets it: systemd's EnvironmentFile drops
+    one pair of surrounding quotes. Everything that reads apikeys.env uses
+    this, so halo, the app and the servers agree on every key."""
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+        v = v[1:-1]
+    return v
+
+
+def apikey_items(h: Halo) -> list[tuple[str, str]]:
+    """(name, value) for every key with a value, in file order."""
     out = []
     try:
         with open(h.apikeys_file) as fh:
@@ -704,15 +712,14 @@ def apikey_values(h: Halo) -> list[str]:
     except OSError:
         return out
     for line in lines:
-        m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line)
-        if not m:
-            continue
-        v = m.group(1).strip()
-        if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
-            v = v[1:-1]
-        if v:
-            out.append(v)
+        m = re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=(.*)$", line)
+        if m and unquote_key(m.group(2)):
+            out.append((m.group(1), unquote_key(m.group(2))))
     return out
+
+
+def apikey_values(h: Halo) -> list[str]:
+    return [v for _n, v in apikey_items(h)]
 
 
 def apikey_first(h: Halo) -> str:

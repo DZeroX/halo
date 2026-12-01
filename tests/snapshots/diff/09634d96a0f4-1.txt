@@ -4,7 +4,7 @@ error: 'nosuch' is not a user-added model (shipped models cannot be removed)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env 66163caf347e6092
-cfg/halo/llama-swap.yaml aeb642e648f605d0
+cfg/halo/llama-swap.yaml fac54c42489280f1
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json e1715531f04b0b10
 cfg/halo/resolved.json 03825ff1d992d7fd

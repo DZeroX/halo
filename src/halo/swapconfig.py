@@ -170,7 +170,8 @@ def render(h: Halo) -> str:
     up = h.var("HALO_UPSTREAM_PORT")
     if re.fullmatch(r"[1-9][0-9]*", up):
         w("startPort: %s\n" % up)
-    names = S.apikey_names(h)
+    # Only keys with a value: llama-swap refuses a config with an empty one.
+    names = [n for n, _v in S.apikey_items(h)]
     if names:
         w("apiKeys:\n")
         for k in names:
@@ -319,14 +320,11 @@ def render(h: Halo) -> str:
         # context is per request: --ctx-size split over --parallel, unless
         # the cache is unified.
         w("    capabilities:\n")
-        par = int(o_par or "1")
-        unified = re.search(r"(^|\s)(--kv-unified|-kvu)(\s|$)", e_extra) is not None
-        n_ctx = int(ctx) if ctx.isdigit() else 0
+        n_ctx = advertised_ctx(ctx, o_par or "1", e_extra)
         if n_ctx:
-            w("      context: %d\n" % (n_ctx if unified or par <= 1 else n_ctx // par))
+            w("      context: %d\n" % n_ctx)
         w("      in: [text%s]\n" % (", image" if proj else ""))
         w("      out: [text]\n")
-        w("      tools: true\n")
         if key == slot:
             continue
         plain: list[str] = []
@@ -357,6 +355,31 @@ def render(h: Halo) -> str:
         for k in preload:
             w('      - "%s"\n' % k)
     return "".join(out)
+
+
+def advertised_ctx(ctx: str, par: str, extra: str) -> int:
+    """The context one request gets, as llama-server will run: the extra
+    flags come last on its command line, so they win. --ctx-size split over
+    --parallel, unless the KV cache is unified. 0 when it cannot be known
+    here (--fit-ctx, or a size of 0, which means the model's own)."""
+    toks = extra.split()
+    unified = False
+    for i, t in enumerate(toks):
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        if t in ("--ctx-size", "-c"):
+            ctx = nxt
+        elif t in ("--parallel", "-np"):
+            par = nxt
+        elif t in ("--kv-unified", "-kvu"):
+            unified = True
+        elif t in ("--no-kv-unified", "-no-kvu"):
+            unified = False
+        elif t == "--fit-ctx":
+            return 0
+    if not (ctx.isdigit() and par.isdigit()) or int(ctx) == 0:
+        return 0
+    n, p = int(ctx), max(1, int(par))
+    return n if unified or p == 1 else n // p
 
 
 def is_helper(h: Halo, slots: list[str]) -> bool:
