@@ -3,8 +3,9 @@ rc=2
 error: unknown setting HALO_NOPE (see: halo config --show)
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
+cfg/halo/apikeys.env 66163caf347e6092
 cfg/halo/config.env 5117e452fcbfdba3
-cfg/halo/llama-swap.yaml 76d7dfee73abec11
+cfg/halo/llama-swap.yaml bb64ac0ff9e38bd5
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

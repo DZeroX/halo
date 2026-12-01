@@ -3,7 +3,7 @@ rc=0
 --- stdout
 {
   "env": {
-    "HALO_API_KEY": "local"
+    "HALO_API_KEY": "sk-KEY"
   },
   "modelProviders": {
     "openai": [

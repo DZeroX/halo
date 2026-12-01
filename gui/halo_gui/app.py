@@ -555,13 +555,42 @@ class Tray:
         m.addAction(QIcon.fromTheme("application-exit"), "Quit halo GUI", ctx.quit)
 
 
+def _private_dir(path):
+    """Whether `path` is a directory only this user can enter."""
+    import stat
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+def instance_dir():
+    """Where the instance socket and lock live: a folder no other user can
+    write to, so nobody can take the name first and keep the app from
+    starting. $XDG_RUNTIME_DIR when it is private (it is, under systemd),
+    else a 0700 folder in halo's config folder."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or ""
+    if run and os.path.isabs(run) and _private_dir(run):
+        return run
+    d = os.path.join(paths.config_dir(), ".gui-run")
+    try:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        if not os.path.islink(d) and os.stat(d).st_uid == os.getuid():
+            os.chmod(d, 0o700)
+    except OSError:
+        pass
+    return d
+
+
 def instance_name():
     # One window per halo setup: a second launch against the same config
     # brings it forward, one against a different config (a test sandbox,
-    # another XDG_CONFIG_HOME) gets its own.
+    # another XDG_CONFIG_HOME) gets its own. An absolute path: a bare name
+    # would put the socket in the shared /tmp.
     import hashlib
     tag = hashlib.sha1(paths.config_dir().encode()).hexdigest()[:8]
-    return "halo-gui-%d-%s" % (os.getuid(), tag)
+    return os.path.join(instance_dir(), "halo-gui-%d-%s" % (os.getuid(), tag))
 
 
 def send_to_running(msg):
@@ -599,11 +628,7 @@ def show_message(page):
 def instance_lock():
     """Held while a launch decides whether it is the first: two launches at
     once must not both remove the other's socket and listen."""
-    base = os.environ.get("XDG_RUNTIME_DIR") or ""
-    if not os.path.isdir(base):
-        import tempfile
-        base = tempfile.gettempdir()
-    return QLockFile(os.path.join(base, instance_name() + ".lock"))
+    return QLockFile(instance_name() + ".lock")
 
 
 def single_instance(page):
@@ -621,6 +646,8 @@ def single_instance(page):
         # Nobody answered, so a socket left behind is a dead instance's.
         QLocalServer.removeServer(name)
         server = QLocalServer()
+        # Only this user may connect (the folder is private too).
+        server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         if not server.listen(name):
             # Lost a race after all (without the lock): the winner takes it.
             if send_to_running(show_message(page)):

@@ -82,7 +82,7 @@ echo "API key, then the router"
 h apikey new e2e >/dev/null
 key=$(h apikey show e2e)
 check "llama-swap accepts the generated config" \
-  env HALO_KEY_e2e="$key" "$data/bin/llama-swap" -validate --config "$cfg/llama-swap.yaml"
+  bash -c 'set -a; . "$1/apikeys.env"; set +a; exec "$2" -validate --config "$1/llama-swap.yaml"' _ "$cfg" "$data/bin/llama-swap"
 ( set -a; . "$cfg/apikeys.env"; set +a
   exec "$data/bin/llama-swap" --config "$cfg/llama-swap.yaml" --listen "127.0.0.1:$port" ) >"$root/swap.log" 2>&1 &
 swap_pid=$!

@@ -917,9 +917,11 @@ not wait for the load. --json adds the loaded model ids.
 {B}halo expose [local|lan|tailscale]{R}
 
 The router listens on 127.0.0.1 by default. 'expose lan' serves every network
-interface, 'expose tailscale' only the Tailscale address. Either needs an API
-key first: llama-swap starts processes on request, so anything that can reach
-it can make this machine load models.
+interface, 'expose tailscale' only the Tailscale address. The router always
+requires an API key, on this machine too: llama-swap starts processes on
+request, so anything that can reach it could make this machine load models.
+With no key, halo creates one named 'local' when it writes the router config;
+revoking the last key replaces it with a new 'local' one.
 
 Keys are stored in ~/.config/halo/apikeys.env (mode 600) and reach llama-swap
 as environment variables, so the router config never contains them. Clients

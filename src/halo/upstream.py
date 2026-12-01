@@ -80,7 +80,8 @@ def server_flags_in_use(text: str, server: str) -> list[str]:
         if s.startswith("cmd:"):
             in_server = False
             continue
-        if s == server or s.endswith("/llama-server"):
+        # The binary's path is single-quoted (older configs left it bare).
+        if s.strip("'") == server or s.strip("'").endswith("/llama-server"):
             in_server = True
             continue
         if in_server:

@@ -475,8 +475,9 @@ try:
     t("lan needs and gets a key first", any("sk-" in x for x in infos), infos)
     t("lan applied to the unit", "--listen 0.0.0.0:" in unit)
     access.load()
-    wait_for(lambda: len(access.keys) == 1)
-    t("key listed", len(access.keys) == 1, access.keys)
+    wait_for(lambda: len(access.keys) >= 1)
+    # The router always has a key: halo made 'local' when it wrote the config.
+    t("key listed", access.keys[:1] == ["local"], access.keys)
     seen_requests.clear()
     chat.chat.sampling.mode.setCurrentIndex(0)
     win.show_page("chat")

@@ -1,3 +1,3 @@
 $ halo apikey
 rc=0
-  no API keys: the router accepts any request from this machine
+  no API keys yet: halo creates one ('local') the next time it writes the router config (halo restart), or make one now: halo apikey new

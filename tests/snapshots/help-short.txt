@@ -87,7 +87,7 @@ halo 3.2 - local LLM stack for AMD Strix Halo on CachyOS
     halo <command> --help            same thing
 
   Endpoint
-    http://127.0.0.1:PORT/v1   (OpenAI-compatible, any API key)
+    http://127.0.0.1:PORT/v1   (OpenAI-compatible, API key required: halo apikey)
     Model names are the slot names: coder fast reason
 
   Removal

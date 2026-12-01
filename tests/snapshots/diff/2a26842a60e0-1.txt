@@ -3,7 +3,8 @@ rc=2
 error: usage: halo models pull <slot...|all>
 --- files
 cfg/halo/.halo.lock e3b0c44298fc1c14
-cfg/halo/llama-swap.yaml 1804a0023740b2a8
+cfg/halo/apikeys.env 66163caf347e6092
+cfg/halo/llama-swap.yaml c200d736e00aac22
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
 cfg/halo/slots.conf 95e39509905bcef2

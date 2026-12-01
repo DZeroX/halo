@@ -4,7 +4,6 @@ and ask."""
 from __future__ import annotations
 
 import base64
-import os
 import re
 import subprocess
 import sys
@@ -13,7 +12,7 @@ from . import files, jsonfmt, router
 from . import slots as S
 from .context import Halo
 from .modelcmds import confirm
-from .swapconfig import write_swap_config
+from .swapconfig import add_api_key, created_key_note, ensure_api_key, write_swap_config
 
 
 def apply_access_change(h: Halo) -> None:
@@ -27,10 +26,6 @@ def apply_access_change(h: Halo) -> None:
         o.ok("router restarted with the new settings")
     else:
         o.note("Takes effect when the router starts.")
-
-
-def new_key() -> str:
-    return "sk-" + base64.b64encode(os.urandom(36)).decode().translate(str.maketrans("", "", "/+=\n"))
 
 
 def read_key(h: Halo, name: str) -> str:
@@ -55,7 +50,8 @@ def cmd_apikey(h: Halo, args: list[str]) -> None:
             o.line(jsonfmt.pretty({"file": h.apikeys_file, "keys": names, "required": bool(names)}))
             return
         if not names:
-            o.note("no API keys: the router accepts any request from this machine")
+            o.note("no API keys yet: halo creates one ('local') the next time it writes the router config "
+                   "(halo restart), or make one now: halo apikey new")
         else:
             for n in names:
                 o.line("  %s" % n)
@@ -91,12 +87,7 @@ def apikey_new(h: Halo, name: str) -> None:
         raise o.usage("key names are letters, digits and _ (up to 32)")
     if name in names:
         raise o.usage("a key named '%s' already exists" % name)
-    key = new_key()
-    os.makedirs(h.config_dir, exist_ok=True)
-    fd = os.open(h.apikeys_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    os.chmod(h.apikeys_file, 0o600)
-    with os.fdopen(fd, "a") as fh:
-        fh.write("HALO_KEY_%s=%s\n" % (name, key))
+    key = add_api_key(h, name)
     o.ok("created key '%s'" % name)
     if h.json:
         o.event("key", {"name": name, "key": key})
@@ -114,10 +105,13 @@ def apikey_revoke(h: Halo, name: str) -> None:
     names = S.apikey_names(h)
     if name not in names:
         raise o.die("no key named '%s'" % name)
-    listen = h.var("HALO_LISTEN", "127.0.0.1")
-    if len(names) == 1 and not router.is_loopback(listen):
-        raise o.die("that is the last key while the router serves %s; run 'halo expose local' first" % h.var("HALO_LISTEN"))
-    if not confirm(h, "Revoke key '%s'? Clients using it stop working." % name):
+    last = len(names) == 1
+    question = "Revoke key '%s'? Clients using it stop working." % name
+    if last:
+        # The router always requires a key: the last one is replaced, never
+        # left out.
+        question += " It is the last key, so halo creates a new one ('local') in its place."
+    if not confirm(h, question):
         o.note("kept")
         return
     with open(h.apikeys_file) as fh:
@@ -126,6 +120,9 @@ def apikey_revoke(h: Halo, name: str) -> None:
         kept[-1] += "\n"
     files.atomic_write(h.apikeys_file, "".join(kept), prefix=".apikeys.", mode=0o600)
     o.ok("revoked '%s'" % name)
+    created = ensure_api_key(h)
+    if created:
+        o.warn(created_key_note(created, "that was the last key, and the router always requires one"))
     apply_access_change(h)
 
 
@@ -177,8 +174,9 @@ def expose_set(h: Halo, mode: str) -> None:
             raise o.die("no tailscale0 address. Is Tailscale installed and up? (sudo pacman -S tailscale; sudo tailscale up)")
     else:
         raise o.usage("usage: halo expose [local|lan|tailscale]")
-    if not router.is_loopback(addr) and not S.apikey_names(h):
-        raise o.die("create an API key first (halo apikey new), so nobody else can start models on this machine")
+    created = ensure_api_key(h)
+    if created:
+        o.warn(created_key_note(created))
     files.set_config_var(h, "HALO_LISTEN", addr)
     o.ok("router will listen on %s:%s" % (addr, h.var("HALO_PORT")))
     apply_access_change(h)

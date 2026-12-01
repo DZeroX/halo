@@ -340,11 +340,159 @@ def model_cache_type(h: Halo, model_id: str, kv: str) -> str:
     return "f16"
 
 
-EXTRA_FLAGS = re.compile(r"(--[a-z0-9][a-z0-9-]*( [A-Za-z0-9._:,=/+-]+)?)( --[a-z0-9][a-z0-9-]*( [A-Za-z0-9._:,=/+-]+)?)*")
+# Extra server flags (a model's 'extra' override, a catalog entry's 'args')
+# are an allowlist of tuning flags, never a pass-through: llama-server and
+# sd-server also take flags that bind other addresses (--host, --listen-ip),
+# run tools that execute shell commands (--tools), or write and read files
+# anywhere (--log-file, --slot-save-path, --media-path). Each flag maps to
+# whether it takes a value. halo writes the model, address, port, keys and
+# paths itself.
+_V, _S = True, False
+
+LLAMA_FLAGS: dict[str, bool] = {
+    # threads and scheduling
+    "--threads": _V, "--threads-batch": _V, "--threads-http": _V, "--prio": _V, "--prio-batch": _V,
+    "--poll": _V, "--poll-batch": _V, "--cpu-strict": _V, "--cpu-strict-batch": _V, "--cpu-mask": _V,
+    "--cpu-range": _V, "--cpu-mask-batch": _V, "--cpu-range-batch": _V, "--numa": _V,
+    # context, batches, parallel slots, prompt cache
+    "--ctx-size": _V, "--batch-size": _V, "--ubatch-size": _V, "--keep": _V, "--n-predict": _V,
+    "--predict": _V, "--parallel": _V, "--ctx-checkpoints": _V, "--swa-checkpoints": _V,
+    "--checkpoint-min-step": _V, "--cache-ram": _V, "--cache-reuse": _V, "--kv-unified-per-slot": _V,
+    "--swa-full": _S, "--no-swa-full": _S, "--kv-unified": _S, "--no-kv-unified": _S,
+    "--cache-idle-slots": _S, "--no-cache-idle-slots": _S, "--context-shift": _S, "--no-context-shift": _S,
+    "--cont-batching": _S, "--no-cont-batching": _S, "--cache-prompt": _S, "--no-cache-prompt": _S,
+    "--slot-prompt-similarity": _V,
+    # KV cache types, attention
+    "--cache-type-k": _V, "--cache-type-v": _V, "--flash-attn": _V, "--kv-offload": _S, "--no-kv-offload": _S,
+    # loading and placement
+    "--warmup": _S, "--no-warmup": _S, "--mmap": _S, "--no-mmap": _S, "--mlock": _S, "--direct-io": _S,
+    "--no-direct-io": _S, "--load-mode": _V, "--lazy-mode": _V, "--repack": _S, "--no-repack": _S,
+    "--no-host": _S, "--op-offload": _S, "--no-op-offload": _S, "--check-tensors": _S,
+    "--n-gpu-layers": _V, "--gpu-layers": _V, "--split-mode": _V, "--main-gpu": _V, "--tensor-split": _V,
+    "--device": _V, "--cpu-moe": _S, "--n-cpu-moe": _V, "--n-cpu-ffn": _V, "--moe-cache-mib": _V,
+    "--moe-cache-cpu-share": _V, "--override-tensor": _V, "--fit": _V, "--fit-target": _V, "--fit-ctx": _V,
+    "--mmproj-offload": _S, "--no-mmproj-offload": _S, "--image-min-tokens": _V, "--image-max-tokens": _V,
+    "--mtmd-batch-max-tokens": _V,
+    # sampling defaults
+    "--samplers": _V, "--sampler-seq": _V, "--sampling-seq": _V, "--seed": _V, "--ignore-eos": _S,
+    "--temp": _V, "--temperature": _V, "--top-k": _V, "--top-p": _V, "--min-p": _V, "--top-nsigma": _V,
+    "--top-n-sigma": _V, "--xtc-probability": _V, "--xtc-threshold": _V, "--typical": _V, "--typical-p": _V,
+    "--repeat-last-n": _V, "--repeat-penalty": _V, "--presence-penalty": _V, "--frequency-penalty": _V,
+    "--dry-multiplier": _V, "--dry-base": _V, "--dry-allowed-length": _V, "--dry-penalty-last-n": _V,
+    "--adaptive-target": _V, "--adaptive-decay": _V, "--dynatemp-range": _V, "--dynatemp-exp": _V,
+    "--mirostat": _V, "--mirostat-lr": _V, "--mirostat-ent": _V, "--backend-sampling": _S,
+    # rope / yarn / pooling
+    "--rope-scaling": _V, "--rope-scale": _V, "--rope-freq-base": _V, "--rope-freq-scale": _V,
+    "--yarn-orig-ctx": _V, "--yarn-ext-factor": _V, "--yarn-attn-factor": _V, "--yarn-beta-slow": _V,
+    "--yarn-beta-fast": _V, "--grp-attn-n": _V, "--grp-attn-w": _V, "--pooling": _V, "--attention": _V,
+    "--embd-normalize": _V,
+    # speculative decoding (halo writes the draft model's path itself)
+    "--spec-type": _V, "--spec-draft-n-max": _V, "--spec-draft-n-min": _V, "--spec-draft-p-split": _V,
+    "--spec-draft-p-min": _V, "--spec-draft-ngl": _V, "--spec-draft-threads": _V,
+    "--spec-draft-threads-batch": _V, "--spec-draft-n-ubatch": _V, "--spec-draft-sampling": _V,
+    "--spec-draft-type-k": _V, "--spec-draft-type-v": _V, "--spec-draft-n-cpu-moe": _V,
+    "--spec-draft-cpu-moe": _S, "--spec-draft-backend-sampling": _S, "--no-spec-draft-backend-sampling": _S,
+    "--draft": _V, "--draft-n": _V, "--draft-max": _V, "--draft-min": _V, "--draft-n-min": _V,
+    "--draft-p-min": _V, "--draft-p-split": _V, "--threads-draft": _V, "--threads-batch-draft": _V,
+    "--gpu-layers-draft": _V, "--n-gpu-layers-draft": _V, "--cache-type-k-draft": _V,
+    "--cache-type-v-draft": _V, "--spec-ngram-size-n": _V, "--spec-ngram-size-m": _V,
+    "--spec-ngram-min-hits": _V, "--spec-ngram-mod-n-min": _V, "--spec-ngram-mod-n-max": _V,
+    "--spec-ngram-mod-n-match": _V, "--spec-ngram-simple-size-n": _V, "--spec-ngram-simple-size-m": _V,
+    "--spec-ngram-simple-min-hits": _V, "--spec-ngram-map-k-size-n": _V, "--spec-ngram-map-k-size-m": _V,
+    "--spec-ngram-map-k-min-hits": _V, "--spec-ngram-map-k4v-size-n": _V, "--spec-ngram-map-k4v-size-m": _V,
+    "--spec-ngram-map-k4v-min-hits": _V,
+    # chat templates and reasoning
+    "--jinja": _S, "--no-jinja": _S, "--reasoning": _V, "--reasoning-format": _V, "--reasoning-budget": _V,
+    "--reasoning-effort": _V, "--reasoning-preserve": _S, "--no-reasoning-preserve": _S,
+    "--skip-chat-parsing": _S, "--no-skip-chat-parsing": _S, "--prefill-assistant": _S,
+    "--no-prefill-assistant": _S,
+    # serving and logging (nothing that opens files, addresses or tools)
+    "--timeout": _V, "--sse-ping-interval": _V, "--sleep-idle-seconds": _V, "--metrics": _S,
+    "--perf": _S, "--no-perf": _S, "--log-verbosity": _V, "--verbosity": _V, "--log-timestamps": _S,
+    "--no-log-timestamps": _S, "--log-prefix": _S, "--no-log-prefix": _S, "--log-colors": _V,
+}
+
+SD_FLAGS: dict[str, bool] = {
+    "--threads": _V, "--steps": _V, "--high-noise-steps": _V, "--clip-skip": _V, "--batch-count": _V,
+    "--video-frames": _V, "--fps": _V, "--height": _V, "--width": _V, "--cfg-scale": _V,
+    "--img-cfg-scale": _V, "--guidance": _V, "--eta": _V, "--flow-shift": _V, "--strength": _V,
+    "--moe-boundary": _V, "--seed": _V, "--sampling-method": _V, "--scheduler": _V, "--sigmas": _V,
+    "--hires-sigmas": _V, "--hires": _S, "--hires-width": _V, "--hires-height": _V, "--hires-steps": _V,
+    "--hires-scale": _V, "--hires-denoising-strength": _V, "--hires-upscale-tile-size": _V,
+    "--vae-tiling": _S, "--temporal-tiling": _S, "--vae-tile-size": _V, "--vae-relative-tile-size": _V,
+    "--vae-tile-overlap": _V, "--cache-mode": _V, "--cache-option": _V, "--scm-mask": _V, "--scm-policy": _V,
+    "--type": _V, "--rng": _V, "--sampler-rng": _V, "--prediction": _V, "--lora-apply-mode": _V,
+    "--flash-attn": _V, "--conv-direct": _V, "--linear-type": _V, "--auto-fit": _V, "--batched-cfg": _V,
+    "--backend": _V, "--params-backend": _V, "--split-mode": _V, "--max-vram": _V,
+    "--conditioning-cache-size": _V, "--linear-scale": _V, "--attn-scale": _V, "--vae-format": _V,
+    "--model-args": _V, "--extra-sample-args": _V, "--extra-tiling-args": _V, "--weight-staging-ttl": _V,
+    "--weight-residency-ttl": _V, "--max-pending-jobs": _V, "--completed-ttl-seconds": _V,
+    "--log-level": _V, "--mmap": _S, "--offload-to-cpu": _S, "--sage-attn": _S, "--eager-load": _S,
+    "--disable-prefetch": _S, "--disable-segmented-compute": _S, "--force-sdxl-vae-conv-scale": _S,
+    "--clip-on-cpu": _S, "--vae-on-cpu": _S, "--control-net-cpu": _S, "--diffusion-fa": _S, "--fa": _S,
+    "--diffusion-conv-direct": _S, "--vae-conv-direct": _S, "--taesd-preview-only": _S, "--circular": _S,
+    "--circularx": _S, "--circulary": _S, "--disable-image-metadata": _S, "--color": _S, "--verbose": _S,
+    "--no-media-view": _S,
+}
+
+WHISPER_FLAGS: dict[str, bool] = {
+    "--threads": _V, "--processors": _V, "--max-context": _V, "--max-len": _V, "--best-of": _V,
+    "--beam-size": _V, "--audio-ctx": _V, "--word-thold": _V, "--entropy-thold": _V, "--logprob-thold": _V,
+    "--no-speech-thold": _V, "--temperature": _V, "--temperature-inc": _V, "--language": _V,
+    "--split-on-word": _S, "--translate": _S, "--diarize": _S, "--tinydiarize": _S, "--no-fallback": _S,
+    "--no-timestamps": _S, "--detect-language": _S, "--no-gpu": _S, "--flash-attn": _S,
+    "--no-flash-attn": _S, "--suppress-nst": _S, "--no-context": _S, "--vad": _S, "--vad-threshold": _V,
+    "--vad-min-speech-duration-ms": _V, "--vad-min-silence-duration-ms": _V, "--vad-max-speech-duration-s": _V,
+    "--vad-speech-pad-ms": _V, "--vad-samples-overlap": _V,
+}
+
+SERVER_FLAGS = {"llama-server": LLAMA_FLAGS, "sd-server": SD_FLAGS, "whisper-server": WHISPER_FLAGS}
+_FLAG = re.compile(r"--[a-z0-9][a-z0-9-]*")
+_VALUE = re.compile(r"[A-Za-z0-9._:,=/+-]+")
+_NEGATIVE = re.compile(r"-[0-9][0-9.]*")
 
 
-def valid_extra_flags(s: str) -> bool:
-    return bool(s) and bool(EXTRA_FLAGS.fullmatch(s))
+def server_for_kind(kind: str) -> str:
+    """The server a slot kind runs; its extra flags are checked against it."""
+    if kind in GEN_KINDS:
+        return "sd-server"
+    return "whisper-server" if kind == "stt" else "llama-server"
+
+
+def extra_flags_problem(s: str, server: str = "") -> str:
+    """Why `s` is not a list of allowed tuning flags for `server` ('' when it
+    is). With no server, flags that one of halo's servers accepts pass; the
+    router config checks them again against the server that gets them."""
+    if not server:
+        problems = [extra_flags_problem(s, srv) for srv in SERVER_FLAGS]
+        return "" if "" in problems else problems[0]
+    allowed = SERVER_FLAGS[server]
+    if not s:
+        return "no flags given"
+    tokens = s.split(" ")
+    if "" in tokens:
+        return "separate flags and values with single spaces"
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if not _FLAG.fullmatch(t):
+            return "'%s' is not a --flag (write '--flag' or '--flag value')" % t
+        if t not in allowed:
+            return "%s is not a tuning flag halo passes to %s" % (t, server)
+        i += 1
+        if not allowed[t]:
+            continue
+        if i >= len(tokens) or tokens[i].startswith("--"):
+            return "%s needs a value" % t
+        v = tokens[i]
+        if not _VALUE.fullmatch(v) or (v.startswith("-") and not _NEGATIVE.fullmatch(v)):
+            return "'%s' is not a plain value for %s" % (v, t)
+        i += 1
+    return ""
+
+
+def valid_extra_flags(s: str, server: str = "") -> bool:
+    return bool(s) and not extra_flags_problem(s, server)
 
 
 def model_mtp_sidecar(h: Halo, model_id: str) -> bool:
