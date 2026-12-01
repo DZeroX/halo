@@ -839,24 +839,21 @@ _SCP_USER = re.compile(r"^(?P<user>\S+)@(?P<rest>[^@/:\s]+:.*)$")
 
 
 def _hide_url(scheme: str, rest: str) -> str:
-    # Where the user part ends is ambiguous when a secret holds / or ? or @;
-    # when unsure, more is hidden, never less.
-    end = len(rest)
-    for c in "?#":
-        if c in rest:
-            end = min(end, rest.index(c))
+    # Clear only in the usual shape: one @, in the part before the first /
+    # (user[:secret]@host). Any other @ (a secret holding / ? # or @, an @ in
+    # the path) makes it unclear where a secret ends, so all of it is hidden
+    # rather than guessed at.
     first = rest.split("/", 1)[0]
-    if "@" in first:                           # user[:secret]@host, the usual form
-        cut = first.rindex("@")
-    elif "@" in rest[:end]:                    # a / in the secret, or an @ in the path: hide up to it
-        cut = rest[:end].rindex("@")
-    else:
-        cut = -1
-    user, after = (rest[:cut], rest[cut + 1:]) if cut >= 0 else ("", rest)
+    if rest.count("@") > 1 or ("@" in rest and "@" not in first):
+        return scheme + "***"
+    user, after = "", rest
+    if "@" in first:
+        user, after = rest[:first.index("@")], rest[first.index("@") + 1:]
     if user and user != "git":                 # only a plain git@ login stays
         user = "***"
-    if "?" in after:
-        after = after.split("?", 1)[0] + "?***"
+    cut = min([after.index(c) for c in "?#" if c in after] or [len(after)])
+    if cut < len(after):                       # a query or fragment may hold a token
+        after = after[:cut] + "?***"
     return scheme + (user + "@" if user else "") + after
 
 
@@ -915,7 +912,8 @@ def remote_head(url: str) -> tuple[str, str]:
         # 'Permission denied', say), the last two joined; git's generic
         # trailer last of all.
         fatal = [ln for ln in cause if ln.startswith("fatal:")]
-        said = fatal[0] if fatal else ("; ".join(cause[-2:]) if cause else (lines[0] if lines else "no answer"))
+        rest = [ln for ln in lines if not ln.startswith("ssh_askpass:") and not ln.lower().startswith(("warning:", "hint:"))]
+        said = fatal[0] if fatal else ("; ".join(cause[-2:]) if cause else (rest[0] if rest else "no answer"))
         if "terminal prompts disabled" in said:
             said = "it asks for credentials, and this check does not prompt for them"
         elif "Permission denied (publickey" in said or "Host key verification failed" in said:
