@@ -346,22 +346,46 @@ check "  a unified cache advertises it whole" has "context: 65536"
 run models flags qwen3.6-35b --set "extra=--parallel 4" >/dev/null
 check "  --parallel in the extra flags counts (it wins on the command line)" has "context: 16384"
 run models flags qwen3.6-35b --unset parallel --unset ctx --unset extra >/dev/null 2>&1
-check "doctor: without systemd, the unit file's own key line counts" python3 - "$repo" "$sb" <<'PY'
+check "doctor reads the unit's key files from systemd, or by its rules" python3 - "$repo" "$sb" <<'PY'
 import os, sys
 sys.path.insert(0, sys.argv[1] + "/src")
 sb = sys.argv[2]
-os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/ucfg", "XDG_DATA_HOME": sb + "/data"})
+stub = sb + "/stubctl"
+os.makedirs(stub, exist_ok=True)
+with open(stub + "/systemctl", "w") as fh:
+    fh.write('#!/bin/sh\n[ -n "$STUB_SHOW" ] || exit 1\nprintf "%b" "$STUB_SHOW"\n')
+os.chmod(stub + "/systemctl", 0o755)
+os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/u cfg", "XDG_DATA_HOME": sb + "/data",
+                   "PATH": stub + ":" + os.environ["PATH"]})
 from halo import context, upstream
-h = context.Halo({})
-os.makedirs(h.unit_dir, exist_ok=True)
+def state(show=""):
+    os.environ["STUB_SHOW"] = show
+    h = context.Halo({})
+    return h, upstream.unit_state(h)
+h, st = state()
 unit = h.unit_dir + "/" + h.service
-open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.apikeys_file)
-ok = not upstream.unit_loads_router_env(h)
-open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
-ok = ok and upstream.unit_loads_router_env(h)
-os.unlink(unit)
-ok = ok and upstream.unit_env_files(h) is None
-sys.exit(0 if ok else 1)
+assert st is None, "no unit file: no unit"
+os.makedirs(unit + ".d", exist_ok=True)
+# Without systemd, by its rules: [Service] only, the whole line a path (spaces too), resets, drop-ins.
+open(unit, "w").write("[Unit]\nEnvironmentFile=-/nope\n[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
+h, st = state()
+assert st["loads"] == [h.router_env_file], st
+open(unit + ".d/x.conf", "w").write("[Service]\n  EnvironmentFile =\n")
+h, st = state()
+assert st["loads"] == [] and st["file_loads"] == [h.router_env_file], st
+open(unit + ".d/x.conf", "w").write("[Service]\nEnvironmentFile=-%h/x.env\n")
+h, st = state()
+assert st["loads"] is None, "a specifier cannot be judged here"
+os.unlink(unit + ".d/x.conf")
+# With systemd describing halo's own unit file, its answer counts.
+show = "FragmentPath=%s\\nNeedDaemonReload=no\\nDropInPaths=%s/d.conf\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
+h, st = state(show % (unit, unit + ".d", h.apikeys_file))
+assert st["loads"] == [h.apikeys_file] and st["dropins"] and not st["reload"], st
+h, st = state(show.replace("NeedDaemonReload=no", "NeedDaemonReload=yes") % (unit, unit + ".d", h.router_env_file))
+assert st["reload"], st
+# systemd describing another unit file (another XDG_CONFIG_HOME): the file is read instead.
+h, st = state(show % ("/elsewhere/halo-swap.service", "/elsewhere", h.apikeys_file))
+assert st["loads"] == [h.router_env_file], st
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
 check "doctor's check names a key variable router.env lacks" python3 - "$repo" "$sb" <<'PY'
