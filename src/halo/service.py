@@ -99,27 +99,20 @@ def cmd_start(h: Halo, args: list[str]) -> None:
     o = h.out
     if not os.path.isfile(h.swap_config):
         raise o.die("no config. Run: halo setup")
-    with open(h.swap_config) as fh:
-        current = "--api-key-file" in fh.read()
-    unit = os.path.join(h.unit_dir, h.service)
-    active = is_active(h)
-    if not active and (current or not os.path.isfile(unit)):
-        # As restart does: the config, router.env and upstream.keys from the
-        # settings and apikeys.env as they are now (hand edits made while it
-        # was stopped included), and the unit that loads router.env. Only an
-        # older halo's config with its own unit is started as it is: that
-        # pair still fits, and the next restart, update or change rewrites it.
-        write_swap_config(h)
-        setup_service(h, quiet=True)
-    with open(h.swap_config) as fh:
-        if not any(line.startswith('  "') for line in fh):
-            raise o.die("no models downloaded. Run: halo models pull all")
-    if active:
+    if is_active(h):
         o.ok("already running on %s/v1" % router.endpoint_url(h))
         return
     import shutil
     if shutil.which("ss") and port_in_use(h.var("HALO_PORT")):
         raise o.die("port %s is already in use. Stop the other process or change HALO_PORT." % h.var("HALO_PORT"))
+    # Like restart: the config, the key files (router.env, upstream.keys)
+    # and the unit, written from the settings and apikeys.env as they are
+    # now, so they always fit each other whatever wrote them before.
+    write_swap_config(h)
+    setup_service(h, quiet=True)
+    with open(h.swap_config) as fh:
+        if not any(line.startswith('  "') for line in fh):
+            raise o.die("no models downloaded. Run: halo models pull all")
     clear_start_limit(h)
     if systemctl("start", h.service, quiet=False) != 0:
         raise o.die("failed to start. Check: halo logs")

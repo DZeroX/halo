@@ -172,15 +172,16 @@ def supports_validate(binary: str) -> bool:
 
 
 def config_keys_missing(h: Halo) -> list[str]:
-    """Key variables a config from this halo names (it uses --api-key-file)
-    that router.env does not give: the service could not start."""
+    """Key variables the config names that router.env does not give, when
+    the installed unit loads router.env: the service could not start."""
     try:
+        with open(os.path.join(h.unit_dir, h.service), encoding="utf-8", errors="replace") as fh:
+            if ("EnvironmentFile=-" + h.router_env_file) not in fh.read():
+                return []         # an older unit loads apikeys.env itself
         with open(h.swap_config, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
         return []
-    if "--api-key-file" not in text:
-        return []                 # an older config: its unit loads apikeys.env
     have = set()
     try:
         with open(h.router_env_file, encoding="utf-8", errors="replace") as fh:
