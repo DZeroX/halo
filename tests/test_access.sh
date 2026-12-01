@@ -622,6 +622,34 @@ try:
         assert open(os.path.join(h.data_dir, "last-known-good.sha")).read() == "2222222\n", "target kept"
         os.unlink(srv)
         subprocess.run(["git", "init", "-q", context.Halo({}).build_dir], check=True)   # the clone back for what follows
+        # Rollback with llama-server gone: builds the target, records no
+        # return target, and fetches the source again when it was removed.
+        gitcalls = []
+        _setup.git = lambda *a: gitcalls.append(a) or 0
+        real_capture = _setup.capture
+        _setup.capture = lambda argv: ((0, "") if argv[:2] == ["git", "-C"] and "cat-file" in argv
+                                       else real_capture(argv))
+        built = {}
+        _setup.build_llama_cpp = lambda hh, previous: built.__setitem__("previous", previous)
+        real_swap = _setup.write_swap_config
+        _setup.write_swap_config = lambda hh: None
+        for f, v in (("llama.cpp.installed", other), ("last-known-good.sha", "3333333")):
+            open(os.path.join(h.data_dir, f), "w").write(v + "\n")
+        _sh.rmtree(context.Halo({}).build_dir)
+        try:
+            _setup.update_rollback(context.Halo({"yes": True}))
+        finally:
+            _setup.write_swap_config = real_swap
+            _setup.capture = real_capture
+        assert any(c[:1] == ("clone",) for c in gitcalls), "the removed source is fetched again"
+        assert built.get("previous") == "", "no return target without binaries"
+        _setup.build_llama_cpp = lambda hh, previous: calls.__setitem__("previous", previous)
+        _setup.git = lambda *a: 0
+        subprocess.run(["git", "init", "-q", context.Halo({}).build_dir], check=True)
+        # A broken symlink where the folder belongs is called that.
+        dangling = os.path.join(sb, "pincheck", "dangling")
+        os.symlink(os.path.join(sb, "pincheck", "nowhere"), dangling)
+        assert "a broken symlink" in _setup.not_a_folder_message(dangling)
         # A stray file where the folder belongs: said so, not 'git cannot read'.
         stray = os.path.join(sb, "pincheck", "strayfile")
         open(stray, "w").write("x")

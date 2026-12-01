@@ -148,7 +148,10 @@ def foreign_message(d: str, then: str = "try again") -> str:
 
 
 def not_a_folder_message(d: str, then: str = "try again") -> str:
-    what = "a broken symlink" if os.path.islink(d) else "a file, not a folder"
+    if os.path.islink(d):
+        what = "a symlink to a file, not a folder" if os.path.exists(d) else "a broken symlink"
+    else:
+        what = "a file, not a folder"
     return "%s is %s; move it away, then %s" % (d, what, then)
 
 
@@ -415,7 +418,9 @@ def untouched_note(h: Halo, b: str, msg: str) -> None:
     """The 'binaries untouched' note, unless the installed llama-server is an
     older shared build that loads its libraries from this build tree."""
     server = os.path.join(h.bin_dir, "llama-server")
-    if os.access(server, os.X_OK) and build_tree_deps(h, server, h.build_dir):
+    if not os.access(server, os.X_OK):
+        return                           # no binaries there to be untouched
+    if build_tree_deps(h, server, h.build_dir):
         h.out.warn("your installed llama-server is an older shared build that loads its libraries from %s," % b)
         h.out.note("so this build may have changed them. The next build that installs replaces it with")
         h.out.note("self-contained binaries.")
@@ -521,23 +526,23 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
             raise o.die("could not fetch llama.cpp source. Network issue?")
         if git("-C", h.build_dir, "reset", "--hard", "origin/master") != 0:
             raise o.die("could not update the source tree")
-        if not previous and not update:
+        if fresh:
             # As a fresh clone: setup installs the tested commit first.
             # The configured origin, as llama_pin_status reads it.
             checkout_pin(h, "llama.cpp", h.build_dir, clone_origin(h.build_dir) or repo)
     else:
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
             raise o.die("could not clone llama.cpp. Network issue?")
-        if not previous and not update:
-            # A fresh install starts at the tested commit; an update (or a
-            # re-clone of an installed one) stays at the newest.
+        if fresh:
+            # A fresh install starts at the tested commit; an update, or a
+            # re-clone of an installed one, stays at the newest.
             checkout_pin(h, "llama.cpp", h.build_dir, repo)
     build_llama_cpp(h, previous)
-    if fresh or not previous:
-        # Built with nothing to move on from (a fresh install, or no record of
-        # the earlier one): an older rollback target belongs to an install
-        # that no longer exists. A failed build never gets here, so both
-        # records stay as they were for a rollback.
+    if fresh:
+        # setup with no llama-server built anew: an older rollback target
+        # belongs to an install that no longer exists. An install whose commit
+        # is merely unknown keeps its target. A failed build never gets here,
+        # so both records stay as they were for a rollback.
         _drop_record(h, "last-known-good.sha")
 
 
@@ -653,8 +658,12 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
         repo = h.var(repo_var, default_repo)
         if git("clone", "--depth", "1", *extra, repo, d) != 0:
             raise BuildFailed("could not clone %s. Network issue?" % name)
-        checkout_pin(h, name, d, repo)
-        if submodules and same_repo(upstream.pin(h, name).get("repo") or "", repo):
+        # Like llama.cpp: only a first install takes the tested commit; a
+        # re-clone of an installed one stays at the newest.
+        pinned = not os.access(os.path.join(h.bin_dir, target), os.X_OK)
+        if pinned:
+            checkout_pin(h, name, d, repo)
+        if pinned and submodules and same_repo(upstream.pin(h, name).get("repo") or "", repo):
             if git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive") != 0:
                 raise BuildFailed("could not check out its submodules for the tested commit")
     b = os.path.join(d, "build-vulkan")
@@ -1008,6 +1017,8 @@ def update_check(h: Halo) -> None:
         elif state is False and aux_installed(h, name, target):
             if not_a_clone(d, state):
                 refused[name] = foreign_message(d, "run halo update")
+            elif os.path.lexists(d) and not os.path.isdir(d):
+                refused[name] = not_a_folder_message(d, "run halo update")
             else:
                 # An empty folder, or one without .git: halo update clones it afresh.
                 rec = recorded.get(name)
@@ -1111,12 +1122,13 @@ def update_rollback(h: Halo) -> None:
     state = is_clone(h.build_dir)
     if state is None:
         raise o.die("git cannot read %s: %s" % (h.build_dir, CLONE_ERRORS.get(h.build_dir, "unknown error")))
+    need_clone = False
     if state is False:
         if not_a_clone(h.build_dir, state):
             raise o.die(foreign_message(h.build_dir, "run halo setup"))
         if os.path.lexists(h.build_dir) and not os.path.isdir(h.build_dir):
             raise o.die(not_a_folder_message(h.build_dir, "run halo setup"))
-        raise o.die("llama.cpp is not built yet. Run: halo setup")
+        need_clone = True                # the source was removed: fetch it again for the target
     with open(lkg_file) as fh:
         target = fh.readline().rstrip("\n")
     if not re.fullmatch(r"[0-9a-f]{7,40}", target):
@@ -1125,12 +1137,17 @@ def update_rollback(h: Halo) -> None:
     built = os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
     if built and target == current:
         raise o.die("already at %s" % target[:12])
-    question = ("Roll llama.cpp back from %s to %s and rebuild?" % (current[:12], target[:12]) if built
-                else "llama-server is not installed. Build llama.cpp %s (the last-known-good commit)?" % target[:12])
+    question = ("Roll llama.cpp back from %s to %s and rebuild?" % (current[:12] or "the installed build", target[:12])
+                if built else "llama-server is not installed. Build llama.cpp %s (the last-known-good commit)?"
+                % target[:12])
     if not confirm(h, question):
         o.note("kept")
         return
     o.say(("Rolling llama.cpp back to %s" if built else "Building llama.cpp %s") % target[:12])
+    if need_clone:
+        repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
+        if git("clone", "--depth", "1", repo, h.build_dir) != 0:
+            raise o.die("could not clone llama.cpp. Network issue?")
     if capture(["git", "-C", h.build_dir, "cat-file", "-e", target + "^{commit}"])[0] != 0:
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", target) != 0:
             raise o.die("could not fetch %s. Network issue?" % target)
