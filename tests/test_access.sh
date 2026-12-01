@@ -529,6 +529,17 @@ try:
     subprocess.run(["git", "init", "-q", cb], check=True)
     subprocess.run(["git", "-C", cb, "config", "core.bare", "true"], check=True)
     assert _setup.is_clone(cb) is True, "a clone with core.bare=true"
+    # A bare repository as the folder itself is not a clone of its own.
+    bare = os.path.join(sb, "pincheck", "bare")
+    subprocess.run(["git", "init", "-q", "--bare", bare], check=True)
+    assert _setup.is_clone(bare) is False, "a bare repository"
+    # A ':' in the parent path defeats GIT_CEILING_DIRECTORIES: an empty .git
+    # inside a repository must still not count as a clone.
+    colon = os.path.join(sb, "pincheck", "a:b", "llama.cpp")
+    os.makedirs(os.path.join(colon, ".git"))
+    subprocess.run(["git", "-C", os.path.join(sb, "pincheck"), "init", "-q"], check=True)
+    assert _setup.is_clone(colon) is False and _setup.not_a_clone(colon), "the repository git opens must be its own"
+    _sh.rmtree(os.path.join(sb, "pincheck", ".git"))
     # setup with llama-server gone starts over (tested pin, no rollback
     # target, stale records removed); update keeps its rollback target.
     calls = {}
@@ -546,11 +557,14 @@ try:
     try:
         _setup.setup_llama_cpp(context.Halo({}))
         assert calls.get("pin") and calls["previous"] == "", calls
-        assert not os.path.exists(os.path.join(h.data_dir, "last-known-good.sha")), "no rollback target"
+        assert not os.path.exists(os.path.join(h.data_dir, "last-known-good.sha")), "no rollback target after the build"
         calls.clear()
+        lkg = os.path.join(h.data_dir, "last-known-good.sha")
+        open(lkg, "w").write("1111111\n")
         open(os.path.join(h.data_dir, "llama.cpp.installed"), "w").write(other + "\n")
         _setup.setup_llama_cpp(context.Halo({}), update=True)
         assert calls["previous"] == other and not calls.get("pin"), calls
+        assert open(lkg).read() == "1111111\n", "update leaves the rollback target to the build"
     finally:
         _setup.git, _setup.checkout_pin, _setup.build_llama_cpp = saved
         open(srv, "w").write("#!/bin/sh\n")

@@ -55,21 +55,37 @@ def git_env() -> dict[str, str]:
 CLONE_ERRORS: dict[str, str] = {}      # folder -> why git could not say (for messages)
 
 
+def _own_git_dir(d: str) -> str:
+    """The repository d itself names: d/.git, or the target of its gitfile."""
+    g = os.path.join(d, ".git")
+    if os.path.isfile(g):
+        try:
+            with open(g, encoding="utf-8", errors="surrogateescape") as fh:
+                line = fh.readline()
+        except OSError:
+            return ""
+        if not line.startswith("gitdir:"):
+            return ""
+        target = line[len("gitdir:"):].strip()
+        return target if os.path.isabs(target) else os.path.join(d, target)
+    return g
+
+
 def is_clone(d: str) -> bool | None:
-    """Whether d is the top of its own git repository: True, False, or None
-    when git cannot say (not installed, a folder owned by another user, a
-    stalled mount; the reason goes to CLONE_ERRORS). git is stopped from
-    looking above d, so an empty or broken d/.git inside another repository
-    (dotfiles kept in git) is never taken for a clone: fetch and reset --hard
-    must never reach that other repository. The work tree is pinned as git()
-    pins it, so core.bare from any config cannot change the answer."""
+    """Whether d is a git repository of its own: True, False, or None when
+    git cannot say (not installed, a folder owned by another user, a stalled
+    mount; the reason goes to CLONE_ERRORS). The repository git opens must
+    be d's own (d/.git, or its gitfile's target): an empty or broken d/.git
+    inside another repository (dotfiles kept in git) makes git open that
+    other one, and fetch and reset --hard must never reach it. Asking for
+    the repository, not the work tree, keeps core.bare out of the answer."""
     if not os.path.exists(os.path.join(d, ".git")):
         return False
     env = git_env()
     env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(d))
     env["LC_ALL"] = "C"                  # git's messages are read below: untranslated
     try:
-        r = subprocess.run(["git", "-C", d, "--work-tree", os.path.abspath(d), "rev-parse", "--show-toplevel"],
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--absolute-git-dir"],
                            stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=30)
     except (OSError, subprocess.SubprocessError) as e:
         CLONE_ERRORS[d] = str(e)
@@ -84,8 +100,10 @@ def is_clone(d: str) -> bool | None:
                   or [ln for ln in lines if ln.strip()] or ["git failed"])[0]
         CLONE_ERRORS[d] = reason
         return None
+    found = out[:-1] if out.endswith("\n") else out     # only git's own line end
+    own = _own_git_dir(d)
     try:
-        return os.path.samefile(out.rstrip("\n"), d)
+        return bool(own) and os.path.samefile(found, own)
     except OSError:
         return False
 
@@ -97,10 +115,13 @@ def _has_content(d: str) -> bool:
         return True                      # unreadable: certainly not usable as a clone
 
 
-def not_a_clone(d: str, state: bool | None = None) -> bool:
+_UNASKED = object()
+
+
+def not_a_clone(d: str, state=_UNASKED) -> bool:
     """d exists with content but is definitely not a clone of its own:
     never fetch, reset or clone into it. state: is_clone's answer, if asked."""
-    if state is None:
+    if state is _UNASKED:
         state = is_clone(d)
     return state is False and _has_content(d)
 
@@ -447,17 +468,11 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
         os.makedirs(d, exist_ok=True)
     previous = ""
     repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
+    # setup with llama-server gone starts over: the tested pin, and no
+    # record of the earlier install (dropped once the new build is in).
+    fresh = not update and not os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
     if clone_check(h.build_dir, o.die):
-        previous = llama_installed_sha(h)
-        if not update and not os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK):
-            # setup with llama-server gone starts over: the tested pin, and
-            # no record of the earlier install to roll back to or report.
-            previous = ""
-            for f in ("last-known-good.sha", "llama.cpp.installed"):
-                try:
-                    os.unlink(os.path.join(h.data_dir, f))
-                except FileNotFoundError:
-                    pass
+        previous = "" if fresh else llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
             raise o.die("could not fetch llama.cpp source. Network issue?")
         if git("-C", h.build_dir, "reset", "--hard", "origin/master") != 0:
@@ -471,6 +486,14 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
             raise o.die("could not clone llama.cpp. Network issue?")
         checkout_pin(h, "llama.cpp", h.build_dir, repo)
     build_llama_cpp(h, previous)
+    if fresh:
+        # The rollback target of the earlier install: not this one's.
+        try:
+            os.unlink(os.path.join(h.data_dir, "last-known-good.sha"))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            o.warn("could not remove the earlier install's rollback target: %s" % e)
 
 
 def checkout_pin(h: Halo, name: str, d: str, repo: str) -> None:
