@@ -741,6 +741,20 @@ try:
         assert "move it away" in msg and "--whisper-only" in msg, msg
         os.unlink(os.path.join(wdir, "mine"))
         os.rmdir(wdir)
+        # A folder git cannot read, with no record: left alone, not rebuilt.
+        real_is_clone = _setup.is_clone
+        _setup.is_clone = lambda d: None
+        try:
+            assert _setup.aux_ownership(context.Halo({}), "whisper.cpp", "whisper-server")[0] == "unknown"
+        finally:
+            _setup.is_clone = real_is_clone
+        # The newest commit: the default branch, or master when HEAD names none.
+        real_cap2 = _setup.capture
+        _setup.capture = lambda argv: (0, "6666666\trefs/heads/master\n") if argv[-1] == "refs/heads/master" else (2, "")
+        try:
+            assert _setup.remote_newest("file:///x") == "6666666"
+        finally:
+            _setup.capture = real_cap2
         _up.record(context.Halo({}), "whisper.cpp", {"commit": "4444444"})
         assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "halo's, source removed"
         gitcalls2, pins = [], []
