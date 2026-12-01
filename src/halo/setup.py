@@ -152,7 +152,7 @@ def not_a_folder_message(d: str, then: str = "try again") -> str:
         try:
             os.stat(d)
             what = "a symlink to something that is not a folder"
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             what = "a broken symlink"
         except OSError as e:
             what = "a symlink halo cannot follow (%s)" % e.strerror
@@ -796,10 +796,10 @@ AUX_BUILDS = (("whisper.cpp", "whisper-server"), ("stable-diffusion.cpp", "sd-se
 
 
 def aux_installed(h: Halo, name: str, target: str) -> bool:
-    # Its binary is there and something stands where its source belongs:
-    # update then rebuilds it, and says why when that is not a clone halo can
-    # use (a foreign folder, a stray file), instead of skipping it.
-    return os.path.lexists(os.path.join(h.data_dir, name)) and os.access(os.path.join(h.bin_dir, target), os.X_OK)
+    # Its binary is there: update rebuilds it, cloning its source again when
+    # that was removed, and says why when something halo cannot use (a
+    # foreign folder, a stray file) stands in the way, instead of skipping it.
+    return os.access(os.path.join(h.bin_dir, target), os.X_OK)
 
 
 def hf_venv_python(h: Halo) -> str:
@@ -1032,7 +1032,7 @@ def update_check(h: Halo) -> None:
                 # An empty folder, or one without .git: halo update clones it afresh.
                 rec = recorded.get(name)
                 a_local = (rec.get("commit") if isinstance(rec, dict) else "") or ""
-                refused[name] = "its source folder is empty; halo update clones it again"
+                refused[name] = "its source folder is missing or empty; halo update clones it again"
         elif state is True:
             # The commit the installed binary was built from: after a failed
             # build the clone already sits at the newer commit.
@@ -1159,8 +1159,12 @@ def update_rollback(h: Halo) -> None:
             raise o.die("could not clone llama.cpp. Network issue?")
     if capture(["git", "-C", h.build_dir, "cat-file", "-e", target + "^{commit}"])[0] != 0:
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", target) != 0:
-            raise o.die("could not fetch %s from %s: the network is down, or the commit is not in that repository "
-                        "(HALO_LLAMA_CPP_REPO names the one it came from)" % (target, clone_origin(h.build_dir) or "origin"))
+            where = clone_origin(h.build_dir) or "origin"
+            fix = ("HALO_LLAMA_CPP_REPO names the repository it came from" if need_clone
+                   else "point the clone at the repository it came from: git -C %s remote set-url origin <url>"
+                   % h.build_dir)
+            raise o.die("could not fetch %s from %s: the network is down, or the commit is not in that repository (%s)"
+                        % (target, where, fix))
     if git("-C", h.build_dir, "reset", "--hard", target) != 0:
         raise o.die("could not check out %s" % target)
     # With binaries to move on from, it records `current` as the target, so

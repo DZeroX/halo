@@ -660,6 +660,7 @@ try:
         _sh.rmtree(wdir, ignore_errors=True)
         open(wdir, "w").write("x")
         assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "not skipped"
+        saved_api = os.environ.get("HALO_LLAMA_SWAP_API")
         os.environ["HALO_LLAMA_SWAP_API"] = "file://" + os.path.join(sb, "pincheck", "none")   # no network
         hq = context.Halo({"json": True})
         buf = io.StringIO()
@@ -670,11 +671,42 @@ try:
                 _setup.update_check(hq)
         finally:
             _setup.capture = real_cap
-        os.environ.pop("HALO_LLAMA_SWAP_API", None)
+            if saved_api is None:
+                os.environ.pop("HALO_LLAMA_SWAP_API", None)
+            else:
+                os.environ["HALO_LLAMA_SWAP_API"] = saved_api
         rep = json.loads(buf.getvalue())
         assert "is a file, not a folder" in (rep["whisper_cpp"]["problem"] or ""), rep["whisper_cpp"]
         os.unlink(wdir)
-        os.unlink(wbin)
+        # An existing aux clone without its binary takes the tested pin; with
+        # the binary it stays at the newest.
+        subprocess.run(["git", "init", "-q", wdir], check=True)
+        pins = []
+        class _Stop(Exception):
+            pass
+        def pin_and_stop(*a):
+            pins.append(a[1])
+            raise _Stop()
+        saved_aux = (_setup.git, _setup.checkout_pin)
+        _setup.git = lambda *a: 0
+        _setup.checkout_pin = pin_and_stop
+        real_run = _setup.run
+        _setup.run = lambda argv, **kw: (_ for _ in ()).throw(_Stop())    # stop before cmake
+        try:
+            for with_bin, want in ((True, []), (False, ["whisper.cpp"])):
+                pins.clear()
+                if not with_bin:
+                    os.unlink(wbin)
+                try:
+                    _setup.build_aux(context.Halo({}), "whisper.cpp", "HALO_WHISPER_REPO", "https://example.org/w",
+                                     "whisper-server", [], False)
+                except _Stop:
+                    pass
+                assert pins == want, (with_bin, pins)
+        finally:
+            _setup.git, _setup.checkout_pin = saved_aux
+            _setup.run = real_run
+        _sh.rmtree(wdir)
         # A stray file where the folder belongs: said so, not 'git cannot read'.
         stray = os.path.join(sb, "pincheck", "strayfile")
         open(stray, "w").write("x")
