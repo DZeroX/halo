@@ -668,11 +668,14 @@ try:
         buf = io.StringIO()
         real_cap = _setup.capture
         _setup.capture = lambda argv: (1, "")     # no network in the check
+        real_ls = _setup.ls_remote_head
+        _setup.ls_remote_head = lambda url: (128, "", "fatal: offline")
         try:
             with contextlib.redirect_stdout(buf):
                 _setup.update_check(hq)
         finally:
             _setup.capture = real_cap
+            _setup.ls_remote_head = real_ls
             if saved_api is None:
                 os.environ.pop("HALO_LLAMA_SWAP_API", None)
             else:
@@ -684,12 +687,14 @@ try:
         # the recorded commit as local and no made-up one.
         os.environ["HALO_LLAMA_SWAP_API"] = "file://" + os.path.join(sb, "pincheck", "none")
         buf = io.StringIO()
-        _setup.capture = lambda argv: (0, "5555555555\tHEAD\n") if "ls-remote" in argv else (1, "")
+        _setup.capture = lambda argv: (1, "")
+        _setup.ls_remote_head = lambda url: (0, "5555555555\tHEAD\n", "")
         try:
             with contextlib.redirect_stdout(buf):
                 _setup.update_check(context.Halo({"json": True}))
         finally:
             _setup.capture = real_cap
+            _setup.ls_remote_head = real_ls
             if saved_api is None:
                 os.environ.pop("HALO_LLAMA_SWAP_API", None)
             else:
@@ -750,17 +755,25 @@ try:
             _setup.is_clone = real_is_clone
         # The newest commit is the remote's HEAD exactly, never another ref
         # that ends in /HEAD, and never master in its place.
-        real_cap2 = _setup.capture
-        _setup.capture = lambda argv: (0, "7777777\trefs/remotes/origin/HEAD\n6666666\tHEAD\n")
+        real_cap2 = _setup.ls_remote_head
+        _setup.ls_remote_head = lambda url: (0, "7777777\trefs/remotes/origin/HEAD\n6666666\tHEAD\n", "")
         try:
             assert _setup.remote_newest("file:///x") == "6666666"
-            _setup.capture = lambda argv: (0, "7777777\trefs/remotes/origin/HEAD\n")
+            _setup.ls_remote_head = lambda url: (0, "7777777\trefs/remotes/origin/HEAD\n", "")
             assert _setup.remote_newest("file:///x") == ""
             assert "names no default branch" in _setup.remote_head("file:///x")[1]
-            _setup.capture = lambda argv: (128, "")
-            assert _setup.remote_head("file:///x") == ("", "could not reach file:///x")
+            _setup.ls_remote_head = real_cap2
+            # Unreachable: git's own reason, with any token left out of the URL.
+            sec = "https://bob:SECRET@example.invalid/r.git"
+            sha, why = _setup.remote_head(sec)
+            assert sha == "" and "SECRET" not in why and "example.invalid/r.git" in why, why
+            assert _setup.safe_url(sec) == "https://example.invalid/r.git"
+            assert "SECRET" not in _setup.clone_failure(sec, "x")
+            # A URL that looks like an option is never taken as one.
+            assert _setup.remote_head("--upload-pack=touch " + os.path.join(sb, "pwned"))[0] == ""
+            assert not os.path.exists(os.path.join(sb, "pwned"))
         finally:
-            _setup.capture = real_cap2
+            _setup.ls_remote_head = real_cap2
         _up.record(context.Halo({}), "whisper.cpp", {"commit": "4444444"})
         assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "halo's, source removed"
         gitcalls2, pins = [], []
@@ -776,6 +789,16 @@ try:
             _setup.git, _setup.checkout_pin = saved_aux
             _setup.run = real_run
         assert any(c[:1] == ("clone",) for c in gitcalls2) and pins == [], (gitcalls2, pins)
+        # fetch_failure: a clone without origin is told to add one; with one,
+        # the reason names the repository.
+        fdir = os.path.join(sb, "pincheck", "noorigin")
+        subprocess.run(["git", "init", "-q", fdir], check=True)
+        assert "has no origin remote" in _setup.fetch_failure(fdir, "x")
+        subprocess.run(["git", "-C", fdir, "remote", "add", "origin", "https://u:TOKEN@example.invalid/f.git"],
+                       check=True)
+        msg = _setup.fetch_failure(fdir, "x")
+        assert "example.invalid/f.git" in msg and "TOKEN" not in msg, msg
+        _sh.rmtree(fdir)
         os.unlink(wbin)
         _up.record(context.Halo({}), "whisper.cpp", {"commit": ""})      # no record left for later checks
         # A stray file where the folder belongs: said so, not 'git cannot read'.

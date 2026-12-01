@@ -17,6 +17,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 
 from . import jsonfmt, upstream
@@ -540,7 +541,7 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
             checkout_pin(h, "llama.cpp", h.build_dir, clone_origin(h.build_dir) or repo)
     else:
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
-            raise o.die("could not clone llama.cpp. Network issue?")
+            raise o.die(clone_failure(repo, "llama.cpp"))
         if fresh:
             # A fresh install starts at the tested commit; an update, or a
             # re-clone of an installed one, stays at the newest.
@@ -673,7 +674,7 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
         extra = ["--recurse-submodules", "--shallow-submodules"] if submodules else []
         repo = h.var(repo_var, default_repo)
         if git("clone", "--depth", "1", *extra, repo, d) != 0:
-            raise BuildFailed("could not clone %s. Network issue?" % name)
+            raise BuildFailed(clone_failure(repo, name))
         if pinned:
             checkout_pin(h, name, d, repo)
         if pinned and submodules and same_repo(upstream.pin(h, name).get("repo") or "", repo):
@@ -833,30 +834,65 @@ def fetch_newest(d: str) -> bool:
     return git("-C", d, "fetch", "--depth", "1", "origin", "HEAD") == 0
 
 
+def safe_url(url: str) -> str:
+    """url for messages: any user:password@ part (a token) left out."""
+    try:
+        p = urllib.parse.urlsplit(url)
+        if p.scheme and "@" in p.netloc:
+            return urllib.parse.urlunsplit(p._replace(netloc=p.netloc.rsplit("@", 1)[1]))
+    except ValueError:
+        pass
+    return url
+
+
+def ls_remote_head(url: str) -> tuple[int, str, str]:
+    """git ls-remote url HEAD: (exit code, output, error output)."""
+    try:
+        r = subprocess.run(["git", "ls-remote", "--", url, "HEAD"], stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, errors="replace", env=git_env(), timeout=60)
+        return r.returncode, r.stdout, r.stderr
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 127, "", str(e)
+
+
 def remote_head(url: str) -> tuple[str, str]:
     """(the commit fetch_newest would fetch from url, i.e. its HEAD exactly,
-    '') or ('', why not: unreachable, or no default branch named)."""
-    rc, out = capture(["git", "ls-remote", url, "HEAD"])
+    '') or ('', why not: what git said, or that it names no default branch)."""
+    shown = safe_url(url)
+    rc, out, err = ls_remote_head(url)
     if rc != 0:
-        return "", "could not reach %s" % url
+        lines = [ln.strip() for ln in err.replace(url, shown).splitlines() if ln.strip()]
+        said = ([ln for ln in lines if ln.startswith("fatal:")] or lines or ["no answer"])[-1]
+        return "", "git could not read %s (%s)" % (shown, said)
     for line in out.splitlines():
         sha, _, ref = line.partition("\t")
         if ref.strip() == "HEAD":
             return sha.strip(), ""
-    return "", "%s names no default branch (its HEAD is unset); set one there" % url
+    return "", "%s has no commits yet or names no default branch (its HEAD is unset)" % shown
 
 
 def remote_newest(url: str) -> str:
     return remote_head(url)[0]
 
 
+def origin_url(d: str) -> str:
+    """remote.origin.url of d, a clone clone_check has already confirmed."""
+    rc, out = capture(["git", "-C", d, "config", "--get", "remote.origin.url"])
+    return out.strip() if rc == 0 else ""
+
+
 def fetch_failure(d: str, what: str) -> str:
     """Why fetching the clone in d failed, as far as halo can tell."""
-    url = clone_origin(d)
+    url = origin_url(d)
     if not url:
         return "could not fetch %s: the clone has no origin remote (git -C %s remote add origin <url>)" % (what, d)
     why = remote_head(url)[1]
-    return "could not fetch %s: %s" % (what, why or "the fetch from %s failed" % url)
+    return "could not fetch %s: %s" % (what, why or "the fetch from %s failed" % safe_url(url))
+
+
+def clone_failure(url: str, what: str) -> str:
+    why = remote_head(url)[1]
+    return "could not clone %s: %s" % (what, why or "git clone from %s failed" % safe_url(url))
 
 
 def aux_only_flag(name: str) -> str:
@@ -1089,8 +1125,7 @@ def update_check(h: Halo) -> None:
         llama_problem = not_a_folder_message(h.build_dir, "run halo update")
     url = ""
     if state is True:
-        rc, out = capture(["git", "-C", h.build_dir, "config", "--get", "remote.origin.url"])
-        url = out.strip() if rc == 0 else ""
+        url = origin_url(h.build_dir)
         if not url:
             llama_problem = ("the clone in %s has no origin remote, so halo update cannot fetch "
                              "(git -C %s remote add origin <url>)" % (h.build_dir, h.build_dir))
@@ -1116,6 +1151,13 @@ def update_check(h: Halo) -> None:
     aux = {}
     refused = {}                          # aux parts halo reports instead of comparing
     aux_why = {}                          # why an aux part's newest commit is unknown
+
+    def aux_problem(name: str, a_local: str, a_remote: str) -> str:
+        """Why an installed aux part's newest commit is unknown ('' if known)."""
+        if not a_local or a_remote:
+            return ""
+        return aux_why.get(name) or ("its clone has no origin remote (git -C %s remote add origin <url>)"
+                                     % os.path.join(h.data_dir, name))
     recorded = upstream.installed(h)
     for name, target in AUX_BUILDS:
         d = os.path.join(h.data_dir, name)
@@ -1144,7 +1186,8 @@ def update_check(h: Halo) -> None:
                 var, default = AUX_REPOS[name]
                 a_remote, aux_why[name] = remote_head(h.var(var, default))
                 refused[name] = ("its source folder is missing or empty; halo update clones it again%s"
-                                 % (" (newest: %s)" % a_remote[:12] if a_remote else ""))
+                                 % (" (newest: %s)" % a_remote[:12] if a_remote
+                                    else "; but %s" % aux_why.get(name, "") if aux_why.get(name) else ""))
         elif state is True and owner == "halo":
             # The commit the installed binary was built from: after a failed
             # build the clone already sits at the newer commit.
@@ -1177,7 +1220,7 @@ def update_check(h: Halo) -> None:
         for name, (a_local, a_remote, a_pin) in aux.items():
             report[name.replace(".", "_").replace("-", "_")] = {
                 "local": n(a_local), "remote": n(a_remote), "update": bool(a_local and a_remote and a_local != a_remote),
-                "tested": n(a_pin), "problem": refused.get(name)}
+                "tested": n(a_pin), "problem": n(refused.get(name) or aux_problem(name, a_local, a_remote))}
         report["huggingface_hub"] = {"local": n(hf_local),
                                      "update": hf_update,
                                      "tested": n(pin_hf)}
@@ -1185,7 +1228,7 @@ def update_check(h: Halo) -> None:
         return
     o.say("llama.cpp")
     if not local:
-        o.warn("not built yet: halo setup")
+        o.warn(llama_problem or "not built yet: halo setup")
     elif llama_problem or not remote:
         o.warn(llama_problem or remote_why)
     elif local == remote:
@@ -1216,8 +1259,7 @@ def update_check(h: Halo) -> None:
             continue
         o.say(name)
         if not a_remote:
-            o.warn(aux_why.get(name) or "its clone has no origin remote (git -C %s remote add origin <url>)"
-                   % os.path.join(h.data_dir, name))
+            o.warn(aux_problem(name, a_local, a_remote))
         elif a_local == a_remote:
             o.ok("up to date (%s)" % a_local[:12])
         else:
@@ -1269,7 +1311,7 @@ def update_rollback(h: Halo) -> None:
     if need_clone:
         repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
-            raise o.die("could not clone llama.cpp. Network issue?")
+            raise o.die(clone_failure(repo, "llama.cpp"))
     if capture(["git", "-C", h.build_dir, "cat-file", "-e", target + "^{commit}"])[0] != 0:
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", target) != 0:
             origin = clone_origin(h.build_dir)
@@ -1295,13 +1337,13 @@ def update_rollback(h: Halo) -> None:
                     shutil.rmtree(h.build_dir, ignore_errors=True)
                 left = _has_content(h.build_dir)
                 fix = ("cloned from %s: check the network, or set HALO_LLAMA_CPP_REPO to the repository the commit "
-                       "came from%s" % (cloned_from, "; first remove %s, which halo could not" % h.build_dir
+                       "came from%s" % (safe_url(cloned_from), "; first remove %s, which halo could not" % h.build_dir
                                         if left else ""))
             else:
                 fix = ("point the clone at the repository it came from: git -C %s remote %s origin <url>"
                        % (h.build_dir, "set-url" if origin else "add"))
             raise o.die("could not fetch %s from %s: the network is down, or the commit is not in that repository (%s)"
-                        % (target, where, fix))
+                        % (target, safe_url(where), fix))
     if git("-C", h.build_dir, "reset", "--hard", target) != 0:
         raise o.die("could not check out %s" % target)
     # With binaries to move on from, it records `current` as the target, so

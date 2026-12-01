@@ -88,15 +88,17 @@ class SetupPage(Page):
             self.check()
 
     def check(self):
-        self.update_status.setText("Checking GitHub…")
+        self.update_status.setText("Checking for updates…")
 
         def got(d):
             lc, ls = d.get("llama_cpp") or {}, d.get("llama_swap") or {}
             parts = []
-            if lc.get("local") is None:
+            if lc.get("problem"):
+                parts.append("llama.cpp: %s" % lc["problem"])
+            elif lc.get("local") is None:
                 parts.append("llama.cpp: not built")
             elif lc.get("remote") is None:
-                parts.append("llama.cpp: could not reach GitHub")
+                parts.append("llama.cpp: newest commit unknown")
             else:
                 parts.append("llama.cpp: %s" % ("update available (%s → %s)" % (lc["local"][:10], lc["remote"][:10])
                                                  if lc.get("update") else "up to date (%s)" % lc["local"][:10]))
