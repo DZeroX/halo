@@ -158,77 +158,92 @@ def supports_validate(binary: str) -> bool:
     return b"-validate" in r.stdout
 
 
-def _env_files_in(paths: list[str]) -> list[str] | None:
-    """The key files these unit files load, read as systemd reads them:
+def _env_files_in(path: str) -> list[str] | None:
+    """The key files one unit file names, read as systemd reads them:
     EnvironmentFile= under [Service] only, spaces around '=', one optional
-    '-', the rest of the line as the path, an empty value resetting the
-    list, files in order. None when a path cannot be judged here (a
-    %-specifier, or not absolute)."""
-    out: list[str] = []
-    for path in paths:
-        try:
-            with open(path, encoding="utf-8", errors="replace") as fh:
-                text = fh.read().replace("\\\n", " ")
-        except OSError:
+    '-', the rest of the line as the path (normalised), an empty value
+    resetting the list. None when it cannot be judged here: the file cannot
+    be read, or a path has a %-specifier or is not absolute."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read().replace("\\\n", " ")
+    except OSError:
+        return None
+    out: list[str | None] = []
+    section = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line
             continue
-        section = ""
-        for line in text.splitlines():
-            line = line.strip()
-            if line.startswith("[") and line.endswith("]"):
-                section = line
-                continue
-            m = re.match(r"^EnvironmentFile\s*=\s*(.*)$", line)
-            if section != "[Service]" or not m:
-                continue
-            v = m.group(1).strip()
-            if not v:
-                out = []
-                continue
-            v = v[1:] if v.startswith("-") else v
-            if "%" in v or not v.startswith("/"):
-                return None
-            out.append(v)
-    return out
+        m = re.match(r"^EnvironmentFile\s*=\s*(.*)$", line)
+        if section != "[Service]" or not m:
+            continue
+        v = m.group(1).strip()
+        if not v:
+            out = []
+            continue
+        v = v[1:] if v.startswith("-") else v
+        out.append(os.path.normpath(v) if "%" not in v and v.startswith("/") else None)
+    return None if None in out else [p for p in out if p]
+
+
+def _dropin_dirs(h: Halo) -> list[str]:
+    """Where systemd looks for user drop-ins for this unit (any that exists
+    makes the file-only reading uncertain)."""
+    names = (h.service + ".d", "service.d", re.sub(r"-[^-]*$", "-", h.service.rsplit(".", 1)[0]) + ".service.d")
+    bases = [h.unit_dir, os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()),
+                                     "systemd", "user"),
+             "/etc/systemd/user", "/run/systemd/user", "/usr/local/lib/systemd/user", "/usr/lib/systemd/user"]
+    return [os.path.join(b, n) for b in bases for n in names if os.path.isdir(os.path.join(b, n))]
 
 
 def unit_state(h: Halo) -> dict | None:
-    """What the service unit does about keys, or None when there is no unit
-    file: {"loads": key files (None: cannot tell), "reload": systemd holds
-    an older copy, "dropins": drop-in files, "file_loads": what the main
-    file alone names}. systemd is asked once; its answer counts only for
-    the unit file halo manages (a sandbox or another XDG_CONFIG_HOME has
-    its own). Without it, the files are read by systemd's rules."""
+    """What the service unit does about keys, or None when there is none:
+    {"loads": key files the service loads (None: cannot tell), "reload":
+    systemd holds an older copy, "dropins": drop-in files, "file_loads":
+    what the unit file alone names (what applies after a reload)}.
+    systemd is asked once, and its answer counts only for the unit file
+    halo manages (a sandbox or another XDG_CONFIG_HOME has its own).
+    Without it, only a plain case is judged: the unit file alone, no
+    drop-in directory anywhere systemd looks; anything else is 'cannot tell'."""
     cached = getattr(h, "_unit_state", False)
     if cached is not False:
         return cached
     unit = os.path.join(h.unit_dir, h.service)
+    try:
+        r = subprocess.run(["systemctl", "--user", "show", "-p", "FragmentPath", "-p", "NeedDaemonReload",
+                            "-p", "DropInPaths", "-p", "EnvironmentFiles", h.service],
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           encoding="utf-8", errors="replace", timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        r = None
+    ours = r is not None and r.returncode == 0 and ("FragmentPath=%s\n" % unit) in r.stdout + "\n"
+    file_loads = _env_files_in(unit) if os.path.isfile(unit) else None
     state = None
-    if os.path.isfile(unit):
-        import glob
-        dropins = sorted(glob.glob(glob.escape(unit + ".d") + "/*.conf"))
-        state = {"loads": _env_files_in([unit, *dropins]), "reload": False, "dropins": dropins,
-                 "file_loads": _env_files_in([unit])}
-        try:
-            r = subprocess.run(["systemctl", "--user", "show", "-p", "FragmentPath", "-p", "NeedDaemonReload",
-                                "-p", "DropInPaths", "-p", "EnvironmentFiles", h.service],
-                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               encoding="utf-8", errors="replace", timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            r = None
-        if r is not None and r.returncode == 0 and ("FragmentPath=%s\n" % unit) in r.stdout + "\n":
-            state["loads"] = [m.group(1) for m in re.finditer(
-                r"(?m)^EnvironmentFiles=(.*?)(?: \(ignore_errors=\w+\))?$", r.stdout) if m.group(1)]
-            state["reload"] = "NeedDaemonReload=yes" in r.stdout
-            dm = re.search(r"(?m)^DropInPaths=(.*)$", r.stdout)
-            state["dropins"] = dm.group(1).split() if dm and dm.group(1) else []
+    if ours:
+        dm = re.search(r"(?m)^DropInPaths=(.*)$", r.stdout)
+        state = {
+            "loads": [m.group(1) for m in re.finditer(r"(?m)^EnvironmentFiles=(.*?)(?: \(ignore_errors=\w+\))?$",
+                                                      r.stdout) if m.group(1)],
+            "reload": "NeedDaemonReload=yes" in r.stdout,
+            # Paths are absolute: a space followed by '/' starts the next one.
+            "dropins": re.split(r" (?=/)", dm.group(1)) if dm and dm.group(1) else [],
+            "file_loads": file_loads,
+        }
+    elif os.path.isfile(unit):
+        state = {"loads": None if _dropin_dirs(h) else file_loads, "reload": False, "dropins": [],
+                 "file_loads": file_loads}
     h._unit_state = state
     return state
 
 
 def unit_loads_router_env(h: Halo) -> bool:
-    """Whether the installed unit loads router.env, as the unit this halo writes does."""
+    """Whether the unit loads router.env, as the unit this halo writes does;
+    with a reload pending, what the unit file will load after it."""
     st = unit_state(h)
-    return bool(st and st["loads"] and h.router_env_file in st["loads"])
+    loads = (st["file_loads"] if st["reload"] else st["loads"]) if st else None
+    return bool(loads and h.router_env_file in loads)
 
 
 def config_keys_missing(h: Halo) -> list[str]:

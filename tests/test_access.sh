@@ -366,24 +366,33 @@ h, st = state()
 unit = h.unit_dir + "/" + h.service
 assert st is None, "no unit file: no unit"
 os.makedirs(unit + ".d", exist_ok=True)
-# Without systemd, by its rules: [Service] only, the whole line a path (spaces too), resets, drop-ins.
-open(unit, "w").write("[Unit]\nEnvironmentFile=-/nope\n[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
+# Without systemd, by its rules: [Service] only, the whole line a path (spaces too), normalised.
+os.rmdir(unit + ".d")
+open(unit, "w").write("[Unit]\nEnvironmentFile=-/nope\n[Service]\nEnvironmentFile=-%s\n"
+                      % h.router_env_file.replace("/halo/", "/halo//"))
 h, st = state()
 assert st["loads"] == [h.router_env_file], st
-open(unit + ".d/x.conf", "w").write("[Service]\n  EnvironmentFile =\n")
+os.chmod(unit, 0)
 h, st = state()
-assert st["loads"] == [] and st["file_loads"] == [h.router_env_file], st
-open(unit + ".d/x.conf", "w").write("[Service]\nEnvironmentFile=-%h/x.env\n")
+assert st["loads"] is None, "an unreadable unit cannot be judged"
+os.chmod(unit, 0o644)
+# A drop-in directory anywhere systemd looks: without systemd, cannot tell.
+os.makedirs(unit + ".d", exist_ok=True)
+open(unit + ".d/x.conf", "w").write("[Service]\nEnvironmentFile=\n")
 h, st = state()
-assert st["loads"] is None, "a specifier cannot be judged here"
+assert st["loads"] is None and st["file_loads"] == [h.router_env_file], st
 os.unlink(unit + ".d/x.conf")
 # With systemd describing halo's own unit file, its answer counts.
 show = "FragmentPath=%s\\nNeedDaemonReload=no\\nDropInPaths=%s/d.conf\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
 h, st = state(show % (unit, unit + ".d", h.apikeys_file))
-assert st["loads"] == [h.apikeys_file] and st["dropins"] and not st["reload"], st
+assert st["loads"] == [h.apikeys_file] and st["dropins"] == [unit + ".d/d.conf"] and not st["reload"], st
+# A reload pending: judged by the unit file, which applies after it.
+h, st = state(show.replace("NeedDaemonReload=no", "NeedDaemonReload=yes") % (unit, unit + ".d", h.apikeys_file))
+assert st["reload"] and upstream.unit_loads_router_env(h), st
 h, st = state(show.replace("NeedDaemonReload=no", "NeedDaemonReload=yes") % (unit, unit + ".d", h.router_env_file))
 assert st["reload"], st
 # systemd describing another unit file (another XDG_CONFIG_HOME): the file is read instead.
+os.rmdir(unit + ".d")
 h, st = state(show % ("/elsewhere/halo-swap.service", "/elsewhere", h.apikeys_file))
 assert st["loads"] == [h.router_env_file], st
 PY
