@@ -158,12 +158,13 @@ def supports_validate(binary: str) -> bool:
     return b"-validate" in r.stdout
 
 
-def _same_file(a: str, b: str) -> bool:
-    """Whether two paths are one file (symlinks and spellings aside)."""
+def _same_file(a: str, b: str) -> bool | None:
+    """Whether two paths are one file (symlinks and spellings aside); None
+    when that cannot be told (a path that cannot be looked at)."""
     try:
         return os.path.samefile(a, b)
     except OSError:
-        return False
+        return None
 
 
 def unit_is_halos(h: Halo) -> bool:
@@ -178,12 +179,13 @@ def unit_is_halos(h: Halo) -> bool:
 
 
 def unit_state(h: Halo) -> dict | None:
-    """What systemd says the service does about keys, or None when it cannot
-    say (no unit file, no reachable systemd, or systemd describing another
-    unit file than the one halo manages, as in a sandbox):
-    {"loads": the key files it loads, "reload": it holds an older copy of
-    the unit, "dropins": drop-ins change the unit}. Only systemd's own
-    answer is used: copying its lookup rules here would always miss a case."""
+    """What systemd says about the service's keys, from its own answer only
+    (copying its lookup rules here would always miss a case). None: no
+    unit file, or systemd cannot be asked or compared with. {"other": path}:
+    systemd runs a different, existing unit file. {"reload": True}: it holds
+    an older copy, or has not loaded the unit file yet; nothing else is
+    judged until a daemon-reload. Otherwise {"reload": False, "loads": the
+    key files it loads, "dropins": whether drop-ins change the unit}."""
     cached = getattr(h, "_unit_state", False)
     if cached is not False:
         return cached
@@ -198,15 +200,17 @@ def unit_state(h: Halo) -> dict | None:
         except (OSError, subprocess.SubprocessError):
             r = None
         frag = re.search(r"(?m)^FragmentPath=(.*)$", r.stdout) if r is not None and r.returncode == 0 else None
-        if frag and not _same_file(frag.group(1), unit):
-            # systemd answered, about another file (or none): it does not
-            # run the unit halo writes.
-            state = {"other": frag.group(1) or "no unit file"}
-        elif frag:
+        same = _same_file(frag.group(1), unit) if frag and frag.group(1) else None
+        if frag and ("NeedDaemonReload=yes" in r.stdout or not frag.group(1)):
+            # An older copy, or the unit file not loaded yet: a reload first.
+            state = {"reload": True}
+        elif frag and same is False:
+            state = {"other": frag.group(1)}
+        elif frag and same:
             state = {
                 "loads": [os.path.normpath(m.group(1)) for m in re.finditer(
                     r"(?m)^EnvironmentFiles=(.*?)(?: \(ignore_errors=\w+\))?$", r.stdout) if m.group(1)],
-                "reload": "NeedDaemonReload=yes" in r.stdout,
+                "reload": False,
                 "dropins": bool(re.search(r"(?m)^DropInPaths=.+$", r.stdout)),
             }
     h._unit_state = state
@@ -214,14 +218,11 @@ def unit_state(h: Halo) -> dict | None:
 
 
 def unit_loads_router_env(h: Halo) -> bool:
-    """Whether the service loads router.env, as the unit this halo writes
-    does: systemd's answer, or with a reload pending, what will apply after
-    it (halo's own unit file and no drop-ins). False when it cannot say."""
+    """Whether systemd says the service loads router.env, as the unit this
+    halo writes does. False when it cannot say, or a reload comes first."""
     st = unit_state(h)
-    if not st or "other" in st:
+    if not st or "other" in st or st["reload"]:
         return False
-    if st["reload"]:
-        return unit_is_halos(h) and not st["dropins"]
     return os.path.normpath(h.router_env_file) in st["loads"]
 
 
@@ -252,7 +253,7 @@ def compatibility_report(h: Halo) -> None:
     st = unit_state(h)
     missing_keys = config_keys_missing(h)
     other = st.get("other") if st else None
-    reload = bool(st and not other and st["reload"])
+    reload = bool(st and not other and st.get("reload"))
     unit_off = bool(st and not other and not reload and os.path.normpath(h.router_env_file) not in st["loads"])
     unasked = st is None and os.path.isfile(os.path.join(h.unit_dir, h.service))
     if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK) or unit_off or missing_keys or reload
@@ -267,8 +268,8 @@ def compatibility_report(h: Halo) -> None:
                % (h.service, other, os.path.join(h.unit_dir, h.service)))
         o.note("Another copy takes precedence, or systemd uses another config directory; skipped the key-file check")
     if reload:
-        o.warn("systemd still holds an older copy of %s" % h.service)
-        o.note("Reload it: systemctl --user daemon-reload")
+        o.warn("systemd has not loaded the current %s" % h.service)
+        o.note("Reload it: systemctl --user daemon-reload (the key-file check follows on the next doctor run)")
     elif unit_off:
         loads = ", ".join(st["loads"]) or "no key file"
         if os.path.normpath(h.apikeys_file) in st["loads"]:

@@ -347,7 +347,7 @@ run models flags qwen3.6-35b --set "extra=--parallel 4" >/dev/null
 check "  --parallel in the extra flags counts (it wins on the command line)" has "context: 16384"
 run models flags qwen3.6-35b --unset parallel --unset ctx --unset extra >/dev/null 2>&1
 check "doctor takes the unit's key files from systemd, and only for halo's unit" python3 - "$repo" "$sb" <<'PY'
-import os, sys
+import contextlib, io, os, sys
 sys.path.insert(0, sys.argv[1] + "/src")
 sb = sys.argv[2]
 stub = sb + "/stubctl"
@@ -357,45 +357,58 @@ with open(stub + "/systemctl", "w") as fh:
 os.chmod(stub + "/systemctl", 0o755)
 os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/u//cfg", "XDG_DATA_HOME": sb + "/data",
                    "PATH": stub + ":" + os.environ["PATH"]})
-from halo import context, upstream
+from halo import context, service, upstream
 def state(show=""):
     os.environ["STUB_SHOW"] = show
     h = context.Halo({})
     return h, upstream.unit_state(h)
+def report(show):
+    os.environ["STUB_SHOW"] = show
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        upstream.compatibility_report(context.Halo({}))
+    return buf.getvalue()
 h, st = state()
 unit = os.path.normpath(h.unit_dir + "/" + h.service)
+other = sb + "/other-units/halo-swap.service"
+link = sb + "/linked-units"
 assert st is None, "no unit file: nothing to say"
 os.makedirs(h.unit_dir, exist_ok=True)
-open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
-h, st = state()
-assert st is None, "no systemd: nothing to say"
-show = "FragmentPath=%s\\nNeedDaemonReload=%s\\nDropInPaths=%s\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
-h, st = state(show % ("/elsewhere/halo-swap.service", "no", "", h.router_env_file))
-assert st == {"other": "/elsewhere/halo-swap.service"} and not upstream.unit_loads_router_env(h), st
-h, st = state(show % (unit, "no", "", os.path.normpath(h.router_env_file)))
-assert st["loads"] and upstream.unit_loads_router_env(h), "halo's unit, paths compared normalised"
-h, st = state(show % (unit, "yes", "", h.router_env_file))
-assert st["reload"] and not upstream.unit_loads_router_env(h), "a reload pending: no key verdict yet"
-h, st = state(show % (unit, "no", unit + ".d/my x.conf", h.apikeys_file))
-assert st["dropins"] and not upstream.unit_loads_router_env(h), st
-# A reload pending with halo's own unit on disk: the key check still runs.
-from halo import service
-open(unit, "w").write(service.router_unit(h))
-h, st = state(show % (unit, "yes", "", h.apikeys_file))
-assert st["reload"] and upstream.unit_loads_router_env(h), "halo's own unit file loads router.env after the reload"
-h, st = state(show % (unit, "yes", unit + ".d/x.conf", h.apikeys_file))
-assert not upstream.unit_loads_router_env(h), "a reload pending with drop-ins: no key verdict"
-# systemd naming the unit through a symlinked folder: the same file, so its answer counts.
-link = sb + "/linked-units"
-if os.path.islink(link):
-    os.unlink(link)
-os.symlink(h.unit_dir, link)
+os.makedirs(os.path.dirname(other), exist_ok=True)
 try:
+    open(unit, "w").write("[Service]\nEnvironmentFile=-%s\n" % h.router_env_file)
+    open(other, "w").write("[Service]\n")
+    h, st = state()
+    assert st is None, "no systemd: nothing to say"
+    show = "FragmentPath=%s\\nNeedDaemonReload=%s\\nDropInPaths=%s\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
+    h, st = state(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
+    assert st is None, "a path that cannot be compared: nothing to say"
+    h, st = state(show % (other, "no", "", h.router_env_file))
+    assert st == {"other": other} and not upstream.unit_loads_router_env(h), st
+    out = report(show % (other, "no", "", h.router_env_file))
+    assert "systemd runs %s from %s" % (h.service, other) in out, out
+    h, st = state(show % (unit, "no", "", os.path.normpath(h.router_env_file)))
+    assert st["loads"] and upstream.unit_loads_router_env(h), "halo's unit, paths compared normalised"
+    for show_reload in (show % (unit, "yes", "", h.router_env_file), show % ("", "no", "", "")):
+        h, st = state(show_reload)
+        assert st == {"reload": True} and not upstream.unit_loads_router_env(h), st
+    assert "daemon-reload" in report(show % (unit, "yes", "", h.router_env_file))
+    h, st = state(show % (unit, "no", unit + ".d/my x.conf", h.apikeys_file))
+    assert st["dropins"] and not upstream.unit_loads_router_env(h), st
+    # halo's own unit with a drop-in overriding it: a restart will not help.
+    open(unit, "w").write(service.router_unit(h))
+    out = report(show % (unit, "no", unit + ".d/x.conf", h.apikeys_file))
+    assert "halo restart will not help" in out, out
+    # systemd naming the unit through a symlinked folder: the same file.
+    if os.path.islink(link):
+        os.unlink(link)
+    os.symlink(h.unit_dir, link)
     h, st = state(show % (link + "/" + h.service, "no", "", h.router_env_file))
     assert st and upstream.unit_loads_router_env(h), "a symlinked spelling of the unit path"
 finally:
-    os.unlink(link)
-    os.unlink(unit)          # no unit left for later steps
+    for f in (link, unit, other):
+        if os.path.lexists(f):
+            os.unlink(f)
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
 check "doctor's check names a key variable router.env lacks" python3 - "$repo" "$sb" <<'PY'
