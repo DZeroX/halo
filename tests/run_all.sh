@@ -35,6 +35,7 @@ run bash tests/test_install.sh
 run python3 tests/test_metrics.py
 run bash tests/test_build_safety.sh
 run python3 tests/test_guard_resolve.py
+run bash tests/test_data_safety.sh
 if /usr/bin/python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
   run env QT_QPA_PLATFORM=offscreen /usr/bin/python3 tests/test_gui_smoke.py
 else

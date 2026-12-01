@@ -126,8 +126,8 @@ class BenchPage(Page):
         self.prepare(slot, go)
 
     def start(self, args, title):
-        # Benchmarks are not locked by halo, but two at once would fight for
-        # memory; queue them with the other heavy work.
+        # Benchmarks take halo's lock (two at once would fight for memory);
+        # queue them with the other locked work.
         # A confirmation or "Run when free" runs a new job: follow each one.
         self.ctx.run(args, title, queued=True, on_done=lambda _j: self.load_history(), on_job=self.follow)
 

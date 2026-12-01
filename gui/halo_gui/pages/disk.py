@@ -66,7 +66,9 @@ class DiskPage(Page):
             if not doomed:
                 msg = "Nothing to clean."
                 if d.get("skipped"):
-                    msg += "\n\nSkipped %s: no resolved file list. Resolve quants first." % ", ".join(d["skipped"])
+                    msg += ("\n\nLeft alone: %s. Their files are not resolved yet, are still downloading, or a "
+                            "saved profile uses a model there without a file list; 'halo models clean "
+                            "--dry-run' in a terminal says which." % ", ".join(d["skipped"]))
                 W.info(self, "Clean up", msg)
                 return
             details = ["%10s  %s" % (W.human_bytes(x["bytes"]), x["path"]) for x in doomed]
