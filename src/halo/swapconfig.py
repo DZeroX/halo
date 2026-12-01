@@ -29,17 +29,13 @@ def add_api_key(h: Halo, name: str) -> str:
     """Append a new key to apikeys.env (mode 600) and return it."""
     key = new_key()
     os.makedirs(h.config_dir, exist_ok=True)
-    try:
-        with open(h.apikeys_file, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-    except OSError:
-        text = ""
+    text = S.read_apikeys(h)
     # A same-named line (an empty HALO_KEY_x=, which counts as no key) is
     # replaced, never left beside the new one.
     text = "".join(ln for ln in text.splitlines(keepends=True) if not ln.startswith("HALO_KEY_%s=" % name))
     if text and not text.endswith("\n"):
         text += "\n"
-    files.atomic_write(h.apikeys_file, text + "HALO_KEY_%s=%s\n" % (name, key), prefix=".apikeys.", mode=0o600)
+    S.write_apikeys(h, text + "HALO_KEY_%s=%s\n" % (name, key))
     return key
 
 

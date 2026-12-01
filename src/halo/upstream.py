@@ -134,10 +134,11 @@ def swap_validates(binary: str, config: str) -> tuple[bool, str]:
     """Whether a llama-swap accepts the config (llama-swap -validate)."""
     env = dict(os.environ)
     # The API key macros are filled from apikeys.env at service start.
-    for line in _read_lines(os.path.join(os.path.dirname(config), "apikeys.env")):
-        k, _, v = line.partition("=")
-        if k.startswith("HALO_KEY_"):
-            env[k] = S.unquote_key(v)
+    from .context import Halo as _Halo
+    hh = _Halo({})
+    hh.apikeys_file = os.path.join(os.path.dirname(config), "apikeys.env")
+    for name, value in S.apikey_items(hh):
+        env["HALO_KEY_" + name] = value
     try:
         r = subprocess.run([binary, "-validate", "-config", config], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, env=env, timeout=60)

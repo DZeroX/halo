@@ -1145,8 +1145,13 @@ class GenTab(QWidget):
             # It goes into the poll and cancel URLs: only a plain id.
             _h, gen = self.halo()
             check = getattr(gen, "valid_job_id", None)
-            if gen is None or not (check(jid) if check else
-                                   isinstance(jid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", jid)):
+            plain = isinstance(jid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", jid)
+            if gen is None:
+                # halo's package did not load: stop the job the server took.
+                if plain:
+                    self.ctx.router.post("%s/jobs/%s/cancel" % (self.base, jid), {}, lambda _d: None, lambda *_a: None)
+                return self.finish("error: halo could not be loaded, so the job was cancelled")
+            if not (check(jid) if check else plain):
                 return self.finish("cancelled" if self.cancelled else "error: the server did not return a job")
             self.job = jid
             self.fails = 0
@@ -1234,8 +1239,7 @@ class GenTab(QWidget):
                     len(files), time.time() - self.started, self.body["seed"], os.path.dirname(files[0])))
             if s in ("failed", "cancelled"):
                 self.timer.stop()
-                err = st.get("error") or {}
-                return self.finish("%s: %s" % (s, err.get("message") or err.get("code") or "no reason given"))
+                return self.finish("%s: %s" % (s, gen.error_text(st) if hasattr(gen, "error_text") else "failed"))
             self.status.setText("%s%s  (%.0fs)" % ("cancelling… " if self.cancelled else "",
                                                    gen.progress_text(st), time.time() - self.started))
 

@@ -352,10 +352,11 @@ def cancel(h: Halo, slot: str, jid: str) -> None:
 
 
 def progress_text(st: dict[str, Any]) -> str:
-    p = st.get("progress") or {}
+    p = st.get("progress")
+    p = p if isinstance(p, dict) else {}
     stage = p.get("stage") or st.get("status") or ""
     done, total = p.get("completed"), p.get("total")
-    el = (p.get("elapsed_ms") or 0) / 1000
+    el = _elapsed(st)
     s = "%s %s/%s" % (stage, done, total) if done is not None and total else str(stage)
     return "%s  %ds" % (s, el) if el else s
 
@@ -396,8 +397,7 @@ def run(h: Halo, slot: str, body: dict[str, Any], on_progress: Callable[[dict[st
             if s == "completed":
                 return st
             if s in ("failed", "cancelled"):
-                err = st.get("error") or {}
-                raise GenError("generation %s: %s" % (s, err.get("message") or err.get("code") or "no reason given"))
+                raise GenError("generation %s: %s" % (s, error_text(st)))
             time.sleep(poll)
     except GenError:
         raise
@@ -534,10 +534,18 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
     server_fmt = res.get("output_format")
     fmt = server_fmt or body.get("output_format") or ("avi" if kind == "video" else "png")
     images = res.get("images") if isinstance(res.get("images"), list) else []
-    blobs = [res.get("b64_json")] if kind == "video" else [i.get("b64_json") for i in images if isinstance(i, dict)]
-    blobs = [b for b in blobs if isinstance(b, str) and b]
-    if not blobs:
-        raise GenError("the job finished without any output")
+    blobs = [res.get("b64_json")] if kind == "video" else [i.get("b64_json") if isinstance(i, dict) else None
+                                                          for i in images]
+    if not blobs or not all(isinstance(b, str) and b for b in blobs):
+        # Every entry or none: a dropped one would shift the seeds the
+        # sidecars record (image i is seed + i).
+        raise GenError("the job finished without usable output")
+    datas = []
+    for b in blobs:   # all decoded before anything is written: never half a batch
+        try:
+            datas.append(base64.b64decode(re.sub(r"\s+", "", b), validate=True))
+        except (ValueError, TypeError):
+            raise GenError("the server's output is not valid base64") from None
     # Only a known format becomes a file extension (a name from the server
     # with a slash would leave the folder); an unknown one falls back to what
     # halo asked for, so a finished job is never thrown away.
@@ -556,11 +564,7 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             "seconds": _elapsed(job),
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     paths = []
-    for i, (b, want) in enumerate(zip(blobs, planned_paths(h, kind, body, out, len(blobs), ext), strict=True)):
-        try:
-            data = base64.b64decode(b, validate=True)
-        except (ValueError, TypeError):
-            raise GenError("the server's output is not valid base64") from None
+    for i, (data, want) in enumerate(zip(datas, planned_paths(h, kind, body, out, len(datas), ext), strict=True)):
         p = want
         while True:
             try:
@@ -585,6 +589,14 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
     return paths
 
 
+def error_text(st: dict[str, Any]) -> str:
+    """Why a job failed, from whatever shape the server's error has."""
+    err = st.get("error")
+    if isinstance(err, dict):
+        return str(err.get("message") or err.get("code") or "no reason given")[:500]
+    return str(err)[:500] if err else "no reason given"
+
+
 def _elapsed(job: dict[str, Any]) -> float:
     prog = job.get("progress")
     ms = prog.get("elapsed_ms") if isinstance(prog, dict) else None
@@ -607,4 +619,4 @@ def generate(h: Halo, kind: str, opts: dict[str, Any], slot: str = "", out: str 
     job = run(h, slot, body, on_progress, should_cancel)
     files = save(h, slot, body, job, out)
     return {"slot": slot, "model": S.selected_for_slot(h, slot), "files": files, "seed": body["seed"],
-            "seconds": round(((job.get("progress") or {}).get("elapsed_ms") or 0) / 1000, 1)}
+            "seconds": _elapsed(job)}

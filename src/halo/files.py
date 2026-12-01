@@ -12,7 +12,8 @@ from . import jsonfmt
 from .context import Halo
 
 
-def atomic_write(path: str, text: str, prefix: str | None = None, mode: int | None = None) -> None:
+def atomic_write(path: str, text: str, prefix: str | None = None, mode: int | None = None,
+                 errors: str = "strict") -> None:
     """Write text to path via a same-directory temp file. Without `mode` the
     file ends up 0600, as mktemp made it in bash. A symlink is written
     through (dotfiles kept elsewhere stay linked), not replaced."""
@@ -22,7 +23,7 @@ def atomic_write(path: str, text: str, prefix: str | None = None, mode: int | No
     os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=prefix or ("." + os.path.basename(path) + "."), dir=d)
     try:
-        with os.fdopen(fd, "w") as fh:
+        with os.fdopen(fd, "w", encoding="utf-8", errors=errors) as fh:
             fh.write(text)
             # On disk before the rename, so a crash cannot leave an empty file
             # where the old one was.

@@ -235,6 +235,23 @@ ok = router.api_key() == "sk-quoted"
 open(os.environ["XDG_CONFIG_HOME"] + "/halo/apikeys.env", "w").write("\n".join(lines) + "\n")
 sys.exit(0 if ok else 1)
 PY
+# As systemd reads them: the last line for a name wins.
+cp "$sb/cfg/halo/apikeys.env" "$sb/apikeys.save2"
+printf 'HALO_KEY_d=sk-first\nHALO_KEY_d=sk-second\n' >>"$sb/cfg/halo/apikeys.env"
+expect "a name given twice is its last value" "$(run apikey show d)" "sk-second"
+printf 'HALO_KEY_d=\n' >>"$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
+check "  and an empty last line makes it no key" lacks 'HALO_KEY_d'
+run apikey revoke d --yes >/dev/null; rc=$?
+expect "an empty key line can still be revoked" "$rc" "0"
+check "  and is gone from the file" bash -c "! grep -q '^HALO_KEY_d=' '$sb/cfg/halo/apikeys.env'"
+# Bytes that are not UTF-8 survive a rewrite unchanged.
+printf 'HALO_KEY_odd=sk-\xe9x\n' >>"$sb/cfg/halo/apikeys.env"
+run apikey new extra >/dev/null
+check "a rewrite keeps every byte of other lines" grep -qa "$(printf 'HALO_KEY_odd=sk-\xe9x')" "$sb/cfg/halo/apikeys.env"
+check "  and such a key is not passed on changed" bash -c "! grep -q 'sk-.x' '$keys'"
+cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
 # One empty key among others: left out of the config, which llama-swap would refuse.
 printf 'HALO_KEY_old=\n' >>"$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null
@@ -279,6 +296,22 @@ for job in ({"result": "x"}, {"result": {"images": ["x"]}}, {"result": {"images"
 files = gen.save(h, "paint", body, {"result": {"images": [{"b64_json": "UE5H"}]}, "progress": {"elapsed_ms": None}}, out)
 if not files:
     sys.exit("nothing saved")
+# One bad entry in a batch: nothing written, not half the batch.
+import glob
+before = len(glob.glob(out + "*"))
+try:
+    gen.save(h, "paint", body, {"result": {"images": [{"b64_json": "UE5H"}, {"b64_json": "!!"}]}}, out)
+    sys.exit("saved half a batch")
+except gen.GenError:
+    pass
+if len(glob.glob(out + "*")) != before:
+    sys.exit("a bad batch left files behind")
+# Wrapped base64 (line breaks) is still the same image.
+if not gen.save(h, "paint", body, {"result": {"images": [{"b64_json": "UE\n5H\n"}]}}, out):
+    sys.exit("wrapped base64 refused")
+# Odd progress and error shapes never crash.
+for st in ({"progress": []}, {"progress": {"elapsed_ms": "12"}}, {"status": "failed", "error": "boom"}):
+    gen.progress_text(st), gen.error_text(st)
 ok = gen.valid_job_id("job_18c_00000001") and not gen.valid_job_id("x" * 129) \
     and not gen.valid_job_id("../x") and not gen.valid_job_id(None)
 ok = ok and gen.media_ext({"output_format": "png/../../x"}) == "png" and gen.media_ext({}, "video") == "avi"

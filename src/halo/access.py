@@ -96,9 +96,9 @@ def apikey_revoke(h: Halo, name: str) -> None:
     if not name or not re.fullmatch(r"[A-Za-z0-9_]+", name):
         raise o.usage("usage: halo apikey revoke <name>")
     names = S.apikey_names(h)
-    if name not in names:
+    if name not in names and name not in S.apikey_lines(h):
         raise o.die("no key named '%s'" % name)
-    last = len(names) == 1
+    last = names == [name] or not names
     question = "Revoke key '%s'? Clients using it stop working." % name
     if last:
         # The router always requires a key: the last one is replaced, never
@@ -107,11 +107,10 @@ def apikey_revoke(h: Halo, name: str) -> None:
     if not confirm(h, question):
         o.note("kept")
         return
-    with open(h.apikeys_file) as fh:
-        kept = [ln for ln in fh.read().splitlines(keepends=True) if not ln.startswith("HALO_KEY_%s=" % name)]
+    kept = [ln for ln in S.read_apikeys(h).splitlines(keepends=True) if not ln.startswith("HALO_KEY_%s=" % name)]
     if kept and not kept[-1].endswith("\n"):
         kept[-1] += "\n"
-    files.atomic_write(h.apikeys_file, "".join(kept), prefix=".apikeys.", mode=0o600)
+    S.write_apikeys(h, "".join(kept))
     o.ok("revoked '%s'" % name)
     created = ensure_api_key(h)
     if created:

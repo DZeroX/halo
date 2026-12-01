@@ -33,18 +33,21 @@ def api_key():
     if _key_cache[0] == stamp:
         return _key_cache[1]
     key = None
+    seen = {}
     try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
+        with open(path, encoding="utf-8", errors="surrogateescape") as fh:
             for line in fh:
-                # The raw line, as halo's slots.apikey_items reads it.
-                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line.rstrip("\r\n"))
-                v = m.group(1).strip() if m else ""
-                # As systemd reads it (and halo's slots.unquote_key): one pair of quotes dropped.
+                # As halo's slots.apikey_items reads them: the raw line, the
+                # last line for a name wins, one pair of quotes dropped,
+                # empty or non-ASCII values are no key.
+                m = re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=(.*)$", line.rstrip("\r\n"))
+                if not m:
+                    continue
+                v = m.group(2).strip()
                 if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
                     v = v[1:-1]
-                if v:
-                    key = v
-                    break
+                seen[m.group(1)] = v
+        key = next((v for v in seen.values() if v and re.fullmatch(r"[\x21-\x7e]+", v)), None)
     except OSError:
         pass
     _key_cache = (stamp, key)

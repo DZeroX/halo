@@ -693,19 +693,39 @@ def unquote_key(v: str) -> str:
     return v
 
 
-def apikey_items(h: Halo) -> list[tuple[str, str]]:
-    """(name, value) for every key with a value, in file order."""
-    out = []
+def read_apikeys(h: Halo) -> str:
+    """apikeys.env as text, every byte kept (surrogateescape), so a rewrite
+    puts back exactly what was there."""
     try:
-        with open(h.apikeys_file, encoding="utf-8", errors="replace") as fh:
-            lines = fh.read().splitlines()
+        with open(h.apikeys_file, encoding="utf-8", errors="surrogateescape") as fh:
+            return fh.read()
     except OSError:
-        return out
-    for line in lines:
+        return ""
+
+
+def write_apikeys(h: Halo, text: str) -> None:
+    from . import files
+    files.atomic_write(h.apikeys_file, text, prefix=".apikeys.", mode=0o600, errors="surrogateescape")
+
+
+def apikey_items(h: Halo) -> list[tuple[str, str]]:
+    """(name, value) for every key, as systemd hands them to the router: the
+    last line for a name wins, one pair of quotes is dropped, and a name
+    whose value is empty is no key. Values that are not plain printable
+    ASCII (halo's keys never are otherwise) are left out rather than passed
+    on changed."""
+    seen: dict[str, str] = {}
+    for line in read_apikeys(h).splitlines():
         m = re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=(.*)$", line)
-        if m and unquote_key(m.group(2)):
-            out.append((m.group(1), unquote_key(m.group(2))))
-    return out
+        if m:
+            seen[m.group(1)] = unquote_key(m.group(2))
+    return [(n, v) for n, v in seen.items() if v and re.fullmatch(r"[\x21-\x7e]+", v)]
+
+
+def apikey_lines(h: Halo) -> list[str]:
+    """Every name with a HALO_KEY_ line, empty or not (for revoke)."""
+    return [m.group(1) for m in (re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=", ln)
+                                 for ln in read_apikeys(h).splitlines()) if m]
 
 
 def apikey_values(h: Halo) -> list[str]:
