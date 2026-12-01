@@ -74,8 +74,15 @@ def is_clone(d: str) -> bool | None:
     other one, and fetch and reset --hard must never reach it. Only a real
     d/.git directory counts (see _own_git_dir). Asking for the repository,
     not the work tree, keeps core.bare out of the answer."""
+    try:
+        os.lstat(os.path.join(d, ".git"))
+    except FileNotFoundError:
+        return False
+    except OSError as e:                 # cannot even look: a permissions problem, not a foreign folder
+        CLONE_ERRORS[d] = str(e)
+        return None
     if not _own_git_dir(d):
-        return False                     # no .git, or one that is not a real directory: never d's own
+        return False                     # a .git that is not a real directory: never d's own
     env = git_env()
     env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(d))
     env["LC_ALL"] = "C"                  # git's messages are read below: untranslated
@@ -123,8 +130,9 @@ def not_a_clone(d: str, state: bool | object | None = _UNASKED) -> bool:
     return state is False and _has_content(d)
 
 
-def foreign_message(d: str) -> str:
-    """Why halo will not use d, for setup, update and rollback alike."""
+def foreign_message(d: str, then: str = "try again") -> str:
+    """Why halo will not use d, for setup, update and rollback alike; then:
+    the next step after moving it away."""
     g = os.path.join(d, ".git")
     links = os.path.isdir(g) and os.path.islink(g)          # a symlink to a repository
     if not links and os.path.isfile(g):
@@ -135,8 +143,8 @@ def foreign_message(d: str) -> str:
             pass
     if links:
         return ("%s is a worktree, submodule or linked checkout; halo needs a plain clone of its own there "
-                "(its shallow fetch would change the repository it links to). Move it away, then try again" % d)
-    return "%s is not a git clone of its own; move it away, then try again" % d
+                "(its shallow fetch would change the repository it links to). Move it away, then %s" % (d, then))
+    return "%s is not a git clone of its own; move it away, then %s" % (d, then)
 
 
 def clone_check(d: str, die) -> bool:
@@ -289,11 +297,11 @@ def _read_installed_file(h: Halo) -> str:
 
 
 def llama_installed_sha(h: Halo) -> str:
-    """The installed commit, one rule everywhere (update --check, rollback,
-    version, the pin status): installed_llama_commit, and only for an
-    install from before either record was kept, the clone's HEAD (with
-    llama-server installed)."""
-    sha = installed_llama_commit(h)
+    """The commit the last install was built from, for rollback and update's
+    rollback target: llama.cpp.installed even with llama-server gone (a
+    rollback rebuilds from source), else halo's record or, for an install
+    from before either was kept, the clone's HEAD (both with llama-server)."""
+    sha = _read_installed_file(h) or installed_llama_commit(h)
     if not sha and os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and is_clone(h.build_dir) is True:
         rc, out = capture(["git", "-C", h.build_dir, "rev-parse", "HEAD"])
         sha = out.strip() if rc == 0 else ""
@@ -492,10 +500,6 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
     repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
     # setup with llama-server gone starts over at the tested pin.
     fresh = not update and not os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
-    if fresh:
-        # Its binaries are gone, so its install record goes now, whatever
-        # happens next (nothing may report it as installed).
-        _drop_record(h, "llama.cpp.installed")
     if clone_check(h.build_dir, o.die):
         previous = "" if fresh else llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
@@ -511,10 +515,11 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
             raise o.die("could not clone llama.cpp. Network issue?")
         checkout_pin(h, "llama.cpp", h.build_dir, repo)
     build_llama_cpp(h, previous)
-    if fresh:
-        # The earlier install's rollback target rebuilds from source, so it
-        # stays useful until this build is in; once it is, it is not this
-        # install's to roll back to.
+    if not previous:
+        # Built with nothing to move on from (a fresh install, or one whose
+        # binaries were gone): an older rollback target belongs to an install
+        # that no longer exists. A failed build never gets here, so both
+        # records stay as they were for a rollback.
         _drop_record(h, "last-known-good.sha")
 
 
@@ -868,18 +873,26 @@ def same_commit(a: str, b: str) -> bool:
 
 
 def installed_llama_commit(h: Halo) -> str:
-    """The llama.cpp commit halo installed, never the clone's HEAD (a failed
-    build leaves that ahead): llama.cpp.installed, which only an install
-    writes; else halo's record in upstream.installed.json, trusted only with
-    llama-server installed. '' when neither gives a valid one."""
+    """The llama.cpp commit that is installed now, for reports (version,
+    update --check, the pin status): only with llama-server there, then
+    llama.cpp.installed or halo's record, never the clone's HEAD (a failed
+    build leaves that ahead). '' when nothing is installed."""
+    if not os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK):
+        return ""
     sha = _read_installed_file(h)
     if sha:
         return sha
-    if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK):
-        rec = _recorded(h, "llama.cpp")
-        if re.fullmatch(r"[0-9a-f]{7,40}", rec):
-            return rec
-    return ""
+    rec = _recorded(h, "llama.cpp")
+    return rec if re.fullmatch(r"[0-9a-f]{7,40}", rec) else ""
+
+
+def installed_report_sha(h: Halo) -> str:
+    """What version and update --check show as installed: nothing without
+    llama-server, else llama_installed_sha (with its HEAD fallback for an
+    install from before the records were kept)."""
+    if not os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK):
+        return ""
+    return llama_installed_sha(h)
 
 
 def _recorded(h: Halo, name: str) -> str:
@@ -945,7 +958,7 @@ def update_check(h: Halo) -> None:
     o = h.out
     # The commit the installed binaries came from: after a failed or refused
     # build the clone already sits at the newer commit.
-    local = llama_installed_sha(h)
+    local = installed_report_sha(h)
     _rc, out = capture(["git", "ls-remote", h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp"),
                        "refs/heads/master"])
     remote = out.split("\t", 1)[0].strip() if out else ""
@@ -966,11 +979,16 @@ def update_check(h: Halo) -> None:
     pin_cpp = upstream.pin(h, "llama.cpp").get("commit") or ""
     pin_swap = upstream.pin(h, "llama-swap").get("tag") or ""
     aux = {}
+    refused = {}                          # aux folders that are there but not clones halo can use
     recorded = upstream.installed(h)
     for name, target in AUX_BUILDS:
         d = os.path.join(h.data_dir, name)
         a_local = a_remote = a_pin = ""
-        if aux_installed(h, name, target):
+        state = is_clone(d) if aux_installed(h, name, target) else False
+        if state is not True and aux_installed(h, name, target):
+            refused[name] = (foreign_message(d, "run halo update") if state is False
+                             else "git cannot read %s: %s" % (d, CLONE_ERRORS.get(d, "unknown error")))
+        elif state is True:
             # The commit the installed binary was built from: after a failed
             # build the clone already sits at the newer commit.
             rec = recorded.get(name)
@@ -1032,6 +1050,9 @@ def update_check(h: Halo) -> None:
         o.ok("update available: %s -> %s" % (swap_local, swap_remote))
     if pin_swap and swap_local and pin_swap != swap_local:
         o.note("tested pin: %s (upstream.lock.json)" % pin_swap)
+    for name, why in refused.items():
+        o.say(name)
+        o.warn(why)
     # Optional parts: shown only when installed, so a plain install reads as before.
     for name, (a_local, a_remote, a_pin) in aux.items():
         if not a_local:
@@ -1067,7 +1088,7 @@ def update_rollback(h: Halo) -> None:
         raise o.die("git cannot read %s: %s" % (h.build_dir, CLONE_ERRORS.get(h.build_dir, "unknown error")))
     if state is False:
         if not_a_clone(h.build_dir, state):
-            raise o.die(foreign_message(h.build_dir))
+            raise o.die(foreign_message(h.build_dir, "run halo setup"))
         raise o.die("llama.cpp is not built yet. Run: halo setup")
     with open(lkg_file) as fh:
         target = fh.readline().rstrip("\n")

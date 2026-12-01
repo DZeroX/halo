@@ -595,8 +595,7 @@ try:
         _setup.setup_llama_cpp(context.Halo({}))
         assert calls.get("pin") and calls["previous"] == "", calls
         assert not os.path.exists(os.path.join(h.data_dir, "last-known-good.sha")), "no rollback target after the build"
-        assert not os.path.exists(os.path.join(h.data_dir, "llama.cpp.installed")), "no stale record of the old install"
-        # A fresh build that fails: the install record is gone, the rollback target kept.
+        # A fresh build that fails: both records stay as they were (rollback).
         for f, v in (("llama.cpp.installed", other), ("last-known-good.sha", other)):
             open(os.path.join(h.data_dir, f), "w").write(v + "\n")
         def failing(hh, previous):
@@ -606,8 +605,9 @@ try:
             _setup.setup_llama_cpp(context.Halo({}))
         except _setup.BuildFailed:
             pass
-        assert not os.path.exists(os.path.join(h.data_dir, "llama.cpp.installed")), "nothing reported as installed"
         assert os.path.exists(os.path.join(h.data_dir, "last-known-good.sha")), "rollback still possible"
+        assert _setup.llama_installed_sha(context.Halo({})) == other, "rollback still sees the old install"
+        assert _setup.installed_report_sha(context.Halo({})) == "", "nothing reported installed without llama-server"
         _setup.build_llama_cpp = lambda hh, previous: calls.__setitem__("previous", previous)
         calls.clear()
         lkg = os.path.join(h.data_dir, "last-known-good.sha")

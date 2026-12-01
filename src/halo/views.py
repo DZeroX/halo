@@ -229,8 +229,8 @@ def version_json(h: Halo) -> dict[str, Any]:
     sha = ""
     # The installed commit (as update --check reports it), not the clone's
     # HEAD, which a failed build leaves ahead.
-    from .setup import llama_installed_sha
-    sha = llama_installed_sha(h)[:7]
+    from .setup import installed_report_sha
+    sha = installed_report_sha(h)[:7]
     lkg = ""
     try:
         with open(os.path.join(h.data_dir, "last-known-good.sha"), "rb") as fh:
