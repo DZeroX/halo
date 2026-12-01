@@ -161,15 +161,19 @@ def install_hf_venv(h: Halo) -> None:
         raise BuildFailed("venv created but no hf binary found in it")
 
 
-def llama_installed_sha(h: Halo) -> str:
-    f = os.path.join(h.data_dir, "llama.cpp.installed")
-    sha = ""
+def _read_installed_file(h: Halo) -> str:
+    """llama.cpp.installed's commit, as written ('' if missing or invalid)."""
     try:
-        with open(f) as fh:
-            sha = fh.readline().strip()
+        with open(os.path.join(h.data_dir, "llama.cpp.installed")) as fh:
+            sha = fh.readline().strip().lower()
     except OSError:
-        pass
-    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+        return ""
+    return sha if re.fullmatch(r"[0-9a-f]{7,40}", sha) else ""
+
+
+def llama_installed_sha(h: Halo) -> str:
+    sha = _read_installed_file(h)
+    if not sha:
         sha = ""
         if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and os.path.isdir(os.path.join(h.build_dir, ".git")):
             rc, out = capture(["git", "-C", h.build_dir, "rev-parse", "HEAD"])
@@ -683,11 +687,77 @@ def hf_venv_version(h: Halo) -> str:
     return max(found, key=version_key) if found else ""
 
 
+# Repositories known under another name (GitHub redirects the old one).
+REPO_ALIASES = {"github.com/ggerganov/llama.cpp": "github.com/ggml-org/llama.cpp"}
+
+
+def norm_repo(u: str) -> str:
+    """A repository URL as host/owner/repo, whatever its spelling: https,
+    http, ssh:// or scp-style (git@host:owner/repo), a user, 'www.', case,
+    a trailing '/' or '.git'."""
+    u = u.strip().lower().rstrip("/")
+    u = u[:-4] if u.endswith(".git") else u
+    m = re.match(r"^[a-z0-9+.-]+://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.*)$", u)
+    if m:
+        u = m.group(1) + "/" + m.group(2)
+    else:
+        m = re.match(r"^(?:[^@/]+@)?([^/:]+):(.*)$", u)      # scp-style
+        if m:
+            u = m.group(1) + "/" + m.group(2)
+    u = u[4:] if u.startswith("www.") else u
+    return REPO_ALIASES.get(u, u)
+
+
 def same_repo(a: str, b: str) -> bool:
-    def norm(u: str) -> str:
-        u = u.strip().rstrip("/")
-        return u[:-4] if u.endswith(".git") else u
-    return bool(a) and norm(a) == norm(b)
+    return bool(a) and bool(b) and norm_repo(a) == norm_repo(b)
+
+
+def clone_origin(d: str) -> str:
+    """The origin a clone was configured with (insteadOf rewrites aside), or
+    '' when d is not a clone; never a parent repository's."""
+    if not os.path.isdir(os.path.join(d, ".git")):
+        return ""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    try:
+        r = subprocess.run(["git", "-C", d, "config", "--get", "remote.origin.url"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
+    except OSError:
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def same_commit(a: str, b: str) -> bool:
+    """Whether two commit ids name the same commit (one may be a short form)."""
+    a, b = a.lower(), b.lower()
+    return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
+
+
+def recorded_llama_commit(h: Halo) -> str:
+    """The llama.cpp commit halo installed: llama.cpp.installed, else its
+    record in upstream.installed.json; never the clone's HEAD (a failed
+    build leaves that ahead). '' when neither holds a valid one."""
+    for sha in (_read_installed_file(h), _recorded(h, "llama.cpp")):
+        if re.fullmatch(r"[0-9a-f]{7,40}", sha):
+            return sha
+    return ""
+
+
+def _recorded(h: Halo, name: str) -> str:
+    rec = upstream.installed(h).get(name)
+    sha = rec.get("commit") if isinstance(rec, dict) else None
+    return sha.strip().lower() if isinstance(sha, str) else ""
+
+
+def llama_pin_status(h: Halo) -> dict:
+    """Whether the installed llama.cpp is the tested pin, one answer for
+    doctor and update --check: the pin applies only when the clone's origin
+    is the repository it names (a fork is not pinned)."""
+    p = upstream.pin(h, "llama.cpp")
+    pin_sha = (p.get("commit") or "").lower()
+    applies = bool(pin_sha) and same_repo(p.get("repo") or "", clone_origin(h.build_dir))
+    have = recorded_llama_commit(h)
+    return {"pin": pin_sha if applies else "", "installed": have,
+            "differs": applies and bool(have) and not same_commit(have, pin_sha)}
 
 
 def update_all(h: Halo) -> None:
@@ -749,6 +819,9 @@ def update_check(h: Halo) -> None:
             lkg = fh.readline().rstrip("\n")
     except OSError:
         pass
+    # The pin as upstream.lock.json states it; whether it applies to this
+    # clone (and differs) is llama_pin_status's answer, shared with doctor.
+    pin_status = llama_pin_status(h)
     pin_cpp = upstream.pin(h, "llama.cpp").get("commit") or ""
     pin_swap = upstream.pin(h, "llama-swap").get("tag") or ""
     aux = {}
@@ -762,8 +835,7 @@ def update_check(h: Halo) -> None:
             rec = recorded.get(name)
             a_local = (rec.get("commit") if isinstance(rec, dict) else "") or head_sha(d)
             # The clone's own origin: what `halo update` would fetch from.
-            rc, url = capture(["git", "-C", d, "remote", "get-url", "origin"])
-            url = url.strip() if rc == 0 else ""
+            url = clone_origin(d)
             if url:
                 _rc, out = capture(["git", "ls-remote", url, "refs/heads/master"])
                 a_remote = out.split("\t", 1)[0].strip() if out else ""
@@ -805,7 +877,7 @@ def update_check(h: Halo) -> None:
         o.ok("update available: %s -> %s" % (local[:12], remote[:12]))
     if lkg and lkg != local:
         o.note("rollback target: %s (halo update --rollback)" % lkg[:12])
-    if pin_cpp and local and pin_cpp != local:
+    if pin_status["differs"]:
         o.note("tested pin: %s (upstream.lock.json)" % pin_cpp[:12])
     o.say("llama-swap")
     if not swap_local:

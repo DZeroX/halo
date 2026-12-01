@@ -350,26 +350,13 @@ def compatibility_report(h: Halo) -> None:
 
 
 def pin_note(h: Halo, o, server: str) -> None:
-    """Say when the installed llama.cpp is not the tested pin, judged as
-    setup and update --check judge it: only with llama-server installed,
-    the commit from llama.cpp.installed (else halo's record, never the
-    clone's HEAD, which a failed build leaves ahead), and only when the
-    clone's origin is the repository the pin names (a fork is not pinned)."""
+    """Say when the installed llama.cpp is not the tested pin (only with
+    llama-server installed): setup.llama_pin_status, the same answer
+    update --check gives."""
     if not os.access(server, os.X_OK):
         return
-    from .setup import capture, same_repo
-    p = pin(h, "llama.cpp")
-    want = p.get("commit") or ""
-    rc, url = capture(["git", "-C", h.build_dir, "remote", "get-url", "origin"])
-    if not want or rc != 0 or not same_repo(p.get("repo") or "", url):
-        return
-    sha = ""
-    try:
-        with open(os.path.join(h.data_dir, "llama.cpp.installed")) as fh:
-            sha = fh.readline().strip()
-    except OSError:
-        pass
-    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
-        sha = (installed(h).get("llama.cpp") or {}).get("commit") or ""
-    if sha and not (sha.startswith(want) or want.startswith(sha)):
-        o.note("llama.cpp %s is not the commit upstream.lock.json was tested with (%s)" % (sha[:12], want[:12]))
+    from .setup import llama_pin_status
+    st = llama_pin_status(h)
+    if st["differs"]:
+        o.note("llama.cpp %s is not the commit upstream.lock.json was tested with (%s)"
+               % (st["installed"][:12], st["pin"][:12]))
