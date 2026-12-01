@@ -793,13 +793,19 @@ def cmd_update(h: Halo, args: list[str]) -> None:
 
 # Optional components that `halo update` rebuilds when `halo setup` installed them.
 AUX_BUILDS = (("whisper.cpp", "whisper-server"), ("stable-diffusion.cpp", "sd-server"))
+# Where each is cloned from: (the setting that overrides it, the default).
+AUX_REPOS = {"whisper.cpp": ("HALO_WHISPER_REPO", "https://github.com/ggml-org/whisper.cpp"),
+             "stable-diffusion.cpp": ("HALO_SD_REPO", "https://github.com/leejet/stable-diffusion.cpp")}
 
 
 def aux_installed(h: Halo, name: str, target: str) -> bool:
-    # Its binary is there: update rebuilds it, cloning its source again when
-    # that was removed, and says why when something halo cannot use (a
-    # foreign folder, a stray file) stands in the way, instead of skipping it.
-    return os.access(os.path.join(h.bin_dir, target), os.X_OK)
+    # halo installed it: its binary is there, and so is its source or halo's
+    # record of building it (a binary someone else put there is left alone).
+    # update rebuilds it, cloning the source again when that was removed, and
+    # says why when something halo cannot use stands in the way.
+    if not os.access(os.path.join(h.bin_dir, target), os.X_OK):
+        return False
+    return os.path.lexists(os.path.join(h.data_dir, name)) or bool(_recorded(h, name))
 
 
 def hf_venv_python(h: Halo) -> str:
@@ -1029,10 +1035,15 @@ def update_check(h: Halo) -> None:
             elif os.path.lexists(d) and not os.path.isdir(d):
                 refused[name] = not_a_folder_message(d, "run halo update")
             else:
-                # An empty folder, or one without .git: halo update clones it afresh.
+                # A missing or empty source: halo update clones it afresh, at
+                # the newest commit of the repository it would clone.
                 rec = recorded.get(name)
                 a_local = (rec.get("commit") if isinstance(rec, dict) else "") or ""
-                refused[name] = "its source folder is missing or empty; halo update clones it again"
+                var, default = AUX_REPOS[name]
+                _rc, out = capture(["git", "ls-remote", h.var(var, default), "refs/heads/master"])
+                a_remote = out.split("\t", 1)[0].strip() if out else ""
+                if not a_local:
+                    a_local = "unknown"
         elif state is True:
             # The commit the installed binary was built from: after a failed
             # build the clone already sits at the newer commit.
@@ -1159,10 +1170,15 @@ def update_rollback(h: Halo) -> None:
             raise o.die("could not clone llama.cpp. Network issue?")
     if capture(["git", "-C", h.build_dir, "cat-file", "-e", target + "^{commit}"])[0] != 0:
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", target) != 0:
-            where = clone_origin(h.build_dir) or "origin"
-            fix = ("HALO_LLAMA_CPP_REPO names the repository it came from" if need_clone
-                   else "point the clone at the repository it came from: git -C %s remote set-url origin <url>"
-                   % h.build_dir)
+            origin = clone_origin(h.build_dir)
+            where = origin or "origin"
+            if need_clone:
+                # Not left behind: the next try clones again, from the setting.
+                shutil.rmtree(h.build_dir, ignore_errors=True)
+                fix = "set HALO_LLAMA_CPP_REPO to the repository it came from, then try again"
+            else:
+                fix = ("point the clone at the repository it came from: git -C %s remote %s origin <url>"
+                       % (h.build_dir, "set-url" if origin else "add"))
             raise o.die("could not fetch %s from %s: the network is down, or the commit is not in that repository (%s)"
                         % (target, where, fix))
     if git("-C", h.build_dir, "reset", "--hard", target) != 0:

@@ -659,7 +659,7 @@ try:
         wdir = os.path.join(h.data_dir, "whisper.cpp")
         _sh.rmtree(wdir, ignore_errors=True)
         open(wdir, "w").write("x")
-        assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "not skipped"
+        assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "a stray file is reported, not skipped"
         saved_api = os.environ.get("HALO_LLAMA_SWAP_API")
         os.environ["HALO_LLAMA_SWAP_API"] = "file://" + os.path.join(sb, "pincheck", "none")   # no network
         hq = context.Halo({"json": True})
@@ -707,6 +707,29 @@ try:
             _setup.git, _setup.checkout_pin = saved_aux
             _setup.run = real_run
         _sh.rmtree(wdir)
+        # A binary halo did not build (no source, no record) is left alone;
+        # one halo built (its record) has a removed source cloned again, at
+        # the newest commit, not the pin.
+        open(wbin, "w").write("#!/bin/sh\n")
+        os.chmod(wbin, 0o755)
+        assert not _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "not halo's"
+        from halo import upstream as _up
+        _up.record(context.Halo({}), "whisper.cpp", {"commit": "4444444"})
+        assert _setup.aux_installed(context.Halo({}), "whisper.cpp", "whisper-server"), "halo's, source removed"
+        gitcalls2, pins = [], []
+        _setup.git = lambda *a: gitcalls2.append(a) or 0
+        _setup.checkout_pin = lambda *a: pins.append(a[1])
+        _setup.run = lambda argv, **kw: (_ for _ in ()).throw(_Stop())
+        try:
+            _setup.build_aux(context.Halo({}), "whisper.cpp", "HALO_WHISPER_REPO", "https://example.org/w",
+                             "whisper-server", [], False)
+        except _Stop:
+            pass
+        finally:
+            _setup.git, _setup.checkout_pin = saved_aux
+            _setup.run = real_run
+        assert any(c[:1] == ("clone",) for c in gitcalls2) and pins == [], (gitcalls2, pins)
+        os.unlink(wbin)
         # A stray file where the folder belongs: said so, not 'git cannot read'.
         stray = os.path.join(sb, "pincheck", "strayfile")
         open(stray, "w").write("x")
