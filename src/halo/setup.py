@@ -20,6 +20,7 @@ import time
 import urllib.request
 
 from . import jsonfmt, upstream
+from .files import atomic_write
 from . import slots as S
 from .context import Halo
 from .swapconfig import write_swap_config
@@ -215,18 +216,94 @@ def llama_build_number(h: Halo) -> str:
     return ""
 
 
+# The llama.cpp binaries halo installs. llama-cli is not one of them: halo
+# never runs it, and an old build's copy is removed on the next install.
+LLAMA_BINS = ("llama-server", "llama-bench")
+
+# Shared libraries a ggml-based build makes itself. An installed binary that
+# needs one of them works only while the build tree it came from is intact.
+BUILD_TREE_LIB = re.compile(r"lib(llama|ggml|mtmd|whisper|stable-diffusion)\b.*\.so(\..*)?")
+
+
+def build_tree_deps(h: Halo, binary: str, tree: str) -> list[str]:
+    """Why `binary` is not self-contained: libraries it needs from the build
+    (NEEDED libllama*.so, libggml*.so, ...) or a RUNPATH/RPATH into the build
+    tree. Empty when it is self-contained, is not an ELF file (readelf
+    fails), or readelf is not installed (nothing can be checked then)."""
+    readelf = which(h, "readelf")
+    if not readelf:
+        return []
+    rc, out = capture([readelf, "-d", binary])
+    if rc != 0:
+        return []
+    real_tree = os.path.realpath(tree)
+    found = []
+    for line in out.splitlines():
+        m = re.search(r"\((NEEDED|RUNPATH|RPATH)\)[^\[]*\[(.*)\]", line)
+        if not m:
+            continue
+        kind, value = m.groups()
+        if kind == "NEEDED":
+            if BUILD_TREE_LIB.fullmatch(value):
+                found.append(value)
+            continue
+        for p in value.split(":"):
+            if not p:
+                continue
+            rp = os.path.realpath(p) if p.startswith("/") else ""
+            if p.startswith("$ORIGIN") or (rp and (rp == real_tree or rp.startswith(real_tree + "/"))):
+                found.append("%s %s" % (kind, p))
+    return found
+
+
+def remove_stale_llama_cli(h: Halo) -> None:
+    """An old halo installed llama-cli too: a shared-library stub that loads
+    its libraries from the build tree, which newer builds no longer provide,
+    so it no longer runs. halo does not use it."""
+    p = os.path.join(h.bin_dir, "llama-cli")
+    if os.path.lexists(p):
+        try:
+            os.unlink(p)
+        except OSError:
+            return
+        h.out.note("removed the old llama-cli from %s (halo does not use it)" % h.bin_dir)
+
+
+def write_sha(path: str, sha: str) -> None:
+    atomic_write(path, sha + "\n", mode=0o644)
+
+
+def untouched_note(h: Halo, b: str, msg: str) -> None:
+    """The 'binaries untouched' note, unless the installed llama-server is an
+    older shared build that loads its libraries from this build tree."""
+    server = os.path.join(h.bin_dir, "llama-server")
+    if os.access(server, os.X_OK) and build_tree_deps(h, server, h.build_dir):
+        h.out.warn("your installed llama-server is an older shared build that loads its libraries from %s," % b)
+        h.out.note("so this build may have changed them. The next build that installs replaces it with")
+        h.out.note("self-contained binaries.")
+    else:
+        h.out.note(msg)
+
+
 def build_llama_cpp(h: Halo, previous: str = "") -> None:
+    """Configure, build and install llama.cpp from the checked-out source.
+    The installed binaries are statically linked copies, so nothing a later
+    build does to the build tree reaches them. When the installed commit
+    moves on from `previous`, `previous` becomes the rollback target."""
     o = h.out
     b = os.path.join(h.build_dir, "build-vulkan")
     number = llama_build_number(h)
-    extra = ["-DLLAMA_BUILD_NUMBER=%s" % number] if number else []
+    # -U drops a number an earlier build left in the CMake cache.
+    extra = ["-DLLAMA_BUILD_NUMBER=%s" % number] if number else ["-ULLAMA_BUILD_NUMBER"]
+    # BUILD_SHARED_LIBS is passed every time, so the cache of an older shared
+    # build is switched over too.
     if run(["cmake", "-S", h.build_dir, "-B", b, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_VULKAN=ON",
-            "-DGGML_CCACHE=%s" % ccache_flag(h), *extra, "-GNinja"]) != 0:
+            "-DBUILD_SHARED_LIBS=OFF", "-DGGML_CCACHE=%s" % ccache_flag(h), *extra, "-GNinja"]) != 0:
         raise o.die("cmake configure failed")
     if run(["cmake", "--build", b, "-j", h.var("HALO_THREADS")]) != 0:
         o.bad("build failed")
         if previous:
-            o.note("Your previous binaries in %s are untouched and still work." % h.bin_dir)
+            untouched_note(h, b, "Your previous binaries in %s are untouched and still work." % h.bin_dir)
             o.note("To pin the source back to the last commit that built:")
             o.note("  git -C %s reset --hard %s" % (h.build_dir, previous))
         raise o.die("llama.cpp did not build")
@@ -235,17 +312,29 @@ def build_llama_cpp(h: Halo, previous: str = "") -> None:
     missing = upstream.missing_server_flags(h, os.path.join(b, "bin", "llama-server"))
     if missing:
         o.bad("the new llama-server does not accept: %s" % " ".join(missing))
-        o.note("Your binaries in %s are untouched and still work." % h.bin_dir)
+        untouched_note(h, b, "Your binaries in %s are untouched and still work." % h.bin_dir)
         if previous:
             o.note("To pin the source back:  git -C %s reset --hard %s" % (h.build_dir, previous))
         raise o.die("not installing a llama.cpp build the router config cannot use")
-    for name in ("llama-server", "llama-bench"):
+    # The installed copies must not load anything from the build tree, or the
+    # next build (even one halo then refuses) changes the running server.
+    for name in LLAMA_BINS:
+        deps = build_tree_deps(h, os.path.join(b, "bin", name), h.build_dir)
+        if deps:
+            o.bad("the new %s needs files from the build tree: %s" % (name, ", ".join(deps)))
+            o.note("halo builds with -DBUILD_SHARED_LIBS=OFF; check %s" % os.path.join(b, "CMakeCache.txt"))
+            raise o.die("not installing a llama.cpp build that is not self-contained")
+    for name in LLAMA_BINS:
         install_bin(os.path.join(b, "bin", name), os.path.join(h.bin_dir, name))
+    remove_stale_llama_cli(h)
     sha = head_sha(h.build_dir)
     if sha:
-        with open(os.path.join(h.data_dir, "llama.cpp.installed"), "w") as fh:
-            fh.write(sha + "\n")
+        write_sha(os.path.join(h.data_dir, "llama.cpp.installed"), sha)
         upstream.record(h, "llama.cpp", {"commit": sha})
+        # Only a build that installed moves the rollback target: a failed or
+        # refused one leaves it where it was.
+        if previous and previous != sha:
+            write_sha(os.path.join(h.data_dir, "last-known-good.sha"), previous)
     o.ok("binaries installed into %s" % h.bin_dir)
 
 
@@ -259,24 +348,27 @@ def install_bin(src: str, dst: str) -> None:
     os.replace(tmp, dst)
 
 
-def setup_llama_cpp(h: Halo) -> None:
+def setup_llama_cpp(h: Halo, update: bool = False) -> None:
+    """setup: a fresh clone, or an existing one nothing was installed from
+    yet, goes to the tested pin; an installed one moves to the newest commit.
+    update: always the newest commit."""
     o = h.out
     o.say("Building llama.cpp with the Vulkan backend")
     for d in (h.data_dir, h.bin_dir, h.model_dir):
         os.makedirs(d, exist_ok=True)
     previous = ""
+    repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
     if os.path.isdir(os.path.join(h.build_dir, ".git")):
         previous = llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
             raise o.die("could not fetch llama.cpp source. Network issue?")
         if git("-C", h.build_dir, "reset", "--hard", "origin/master") != 0:
             raise o.die("could not update the source tree")
-        now = head_sha(h.build_dir)
-        if previous and previous != now:
-            with open(os.path.join(h.data_dir, "last-known-good.sha"), "w") as fh:
-                fh.write(previous + "\n")
+        if not previous and not update:
+            # As a fresh clone: setup installs the tested commit first.
+            rc, origin = capture(["git", "-C", h.build_dir, "remote", "get-url", "origin"])
+            checkout_pin(h, "llama.cpp", h.build_dir, origin.strip() if rc == 0 and origin.strip() else repo)
     else:
-        repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
         if git("clone", "--depth", "1", repo, h.build_dir) != 0:
             raise o.die("could not clone llama.cpp. Network issue?")
         checkout_pin(h, "llama.cpp", h.build_dir, repo)
@@ -397,7 +489,8 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
             raise BuildFailed("could not clone %s. Network issue?" % name)
         checkout_pin(h, name, d, repo)
         if submodules and same_repo(upstream.pin(h, name).get("repo") or "", repo):
-            git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive")
+            if git("-C", d, "submodule", "update", "--init", "--depth", "1", "--recursive") != 0:
+                raise BuildFailed("could not check out its submodules for the tested commit")
     b = os.path.join(d, "build-vulkan")
     if run(["cmake", "-S", d, "-B", b, "-DCMAKE_BUILD_TYPE=Release", *cmake_flags,
             "-DGGML_CCACHE=%s" % ccache_flag(h), *(["-DBUILD_SHARED_LIBS=OFF", "-DWHISPER_BUILD_EXAMPLES=ON",
@@ -406,6 +499,9 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
         raise BuildFailed("%s cmake configure failed" % name)
     if run(["cmake", "--build", b, "-j", h.var("HALO_THREADS"), "--target", target]) != 0:
         raise BuildFailed("%s did not build" % name)
+    deps = build_tree_deps(h, os.path.join(b, "bin", target), d)
+    if deps:
+        raise BuildFailed("the new %s needs files from its build tree (%s); not installed" % (target, ", ".join(deps)))
     install_bin(os.path.join(b, "bin", target), os.path.join(h.bin_dir, target))
     sha = head_sha(d)
     if sha:
@@ -600,7 +696,7 @@ def update_all(h: Halo) -> None:
     tested huggingface_hub. A failure in those optional parts keeps what was installed."""
     from .service import cmd_restart, is_active
     o = h.out
-    setup_llama_cpp(h)
+    setup_llama_cpp(h, update=True)
     setup_llama_swap(h, True)
     for name, target in AUX_BUILDS:
         if aux_installed(h, name, target):
@@ -631,7 +727,9 @@ def update_all(h: Halo) -> None:
 def update_check(h: Halo) -> None:
     from .views import llama_swap_version
     o = h.out
-    local = head_sha(h.build_dir) if os.path.isdir(os.path.join(h.build_dir, ".git")) else ""
+    # The commit the installed binaries came from: after a failed or refused
+    # build the clone already sits at the newer commit.
+    local = llama_installed_sha(h) if os.path.isdir(os.path.join(h.build_dir, ".git")) else ""
     _rc, out = capture(["git", "ls-remote", h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp"),
                        "refs/heads/master"])
     remote = out.split("\t", 1)[0].strip() if out else ""
@@ -763,10 +861,8 @@ def update_rollback(h: Halo) -> None:
             raise o.die("could not fetch %s. Network issue?" % target)
     if git("-C", h.build_dir, "reset", "--hard", target) != 0:
         raise o.die("could not check out %s" % target)
+    # It records `current` as the target, so rolling back again returns.
     build_llama_cpp(h, current)
-    if current:
-        with open(lkg_file, "w") as fh:
-            fh.write(current + "\n")
     write_swap_config(h)
     o.ok("now at %s; 'halo update --rollback' again returns to %s" % (target[:12], current[:12]))
     if is_active(h):

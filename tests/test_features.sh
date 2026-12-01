@@ -1182,9 +1182,12 @@ echo bad >"$src/f" && git -C "$src" commit -qam C
 upd update >/dev/null; rc=$?
 expect "a failed build fails the update" "$rc" "1"
 expect "binaries still from B" "$("$sb/data/halo/bin/llama-server")" "$shaB"
-expect "B, which built, is the target" "$(cat "$sb/data/halo/last-known-good.sha")" "$shaB"
-upd update --rollback --yes >/dev/null; rc=$?
-expect "rollback to the installed commit is refused" "$rc" "1"
+# Only a build that installs moves the target: it stays on A, so the way
+# back from the installed B is not lost.
+expect "A stays the target" "$(cat "$sb/data/halo/last-known-good.sha")" "$shaA"
+out=$(upd update --check --json)
+expect "check reports B, which is installed, not the clone's C" "$(jq -r '.llama_cpp.local' <<<"$out")" "$shaB"
+expect "and still offers the rollback" "$(jq -r '.llama_cpp.can_rollback' <<<"$out")" "true"
 
 echo "llama.cpp builds with its release number"
 # A shallow clone counts as build 1, and llama.cpp then fetches the wrong web

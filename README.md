@@ -124,7 +124,7 @@ U=~/.local/share/halo/uninstall.sh
 
 bash $U                # asks before each group
 bash $U --dry-run      # show what it would do, change nothing
-bash $U --keep-models  # keep the weights, remove everything else
+bash $U --keep-models  # keep the weights and your LoRAs, remove everything else
 ```
 
 It deletes only under `$HOME`, only after you confirm, and never calls sudo.
@@ -133,7 +133,9 @@ deleted (their backups restore the old versions), and it tells you if Claude
 Code still has halo as an MCP server. If it finds system files left by a
 pre-release build — which did write to `/etc` before that behaviour was
 removed — it reports them with the exact revert commands and leaves them
-alone. Answering nothing, or hitting EOF, counts as "no".
+alone. A data or models directory that is a symlink (moved to another disk)
+loses only the link unless you also say yes to removing what it points to.
+Answering nothing, or hitting EOF, counts as "no".
 
 System-level tuning is optional and printed, never applied:
 
@@ -206,23 +208,30 @@ A fresh `halo setup` installs the llama.cpp, stable-diffusion.cpp and
 whisper.cpp commits, the llama-swap release and the huggingface_hub version
 (for the `--with-hf` venv) named in `upstream.lock.json`: a combination tested
 on this hardware. Re-running setup on an existing install moves llama.cpp to
-the newest commit, as `update` does, and a repository you point halo at with
-`HALO_*_REPO` is followed as it is, not pinned. `halo update`
+the newest commit, as `update` does (a clone nothing was installed from yet
+goes to the tested commit, as a fresh one does), and a repository you point
+halo at with `HALO_*_REPO` is followed as it is, not pinned. `halo update`
 moves to the newest llama.cpp and llama-swap, rebuilds whisper.cpp and
 stable-diffusion.cpp from their newest commits when they are installed, and
 moves the `--with-hf` venv to the tested huggingface_hub. It checks llama.cpp
 and llama-swap before they replace anything that works:
 
 - the new llama-server must accept every flag your router config uses;
+- the new binaries must be self-contained: llama.cpp is built static
+  (`-DBUILD_SHARED_LIBS=OFF`, as whisper.cpp is), and a binary that would load
+  libraries from its build tree is not installed (checked with `readelf`
+  when it is installed), so no later build can change the running server;
 - the llama-swap download must match the sha256 GitHub publishes for it
   (when the release has one);
 - the new llama-swap must accept your router config (`-validate`, when that
   llama-swap supports it).
 
-If a check fails, the installed binaries stay and halo says why; a
+If a check fails, the installed binaries stay and halo says why, and the
+rollback target moves only when a new build installs; a
 whisper.cpp or stable-diffusion.cpp that does not build keeps its installed
 binary without failing the update. `halo update
---check` shows what is available for every installed part against the tested pins, `halo update
+--check` shows what is available for every installed part (the commit its
+binaries were built from) against the tested pins, `halo update
 --rollback` returns to the llama.cpp commit you had before, and `halo doctor`
 checks the installed binaries against your config at any time. What is
 installed is recorded in `~/.local/share/halo/upstream.installed.json`.
@@ -1173,6 +1182,7 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_catalog.py` | the catalog schema |
 | `test_docs.py` | the documentation against the code: every command, setting and default, export target, speculative decoding mode and help topic appears in the help, the README and the app; usage errors exit 2; the version agrees everywhere |
 | `test_install.sh` | install, upgrade (catalog backups) and uninstall in a throwaway `HOME` |
+| `test_build_safety.sh` | build, update and install safety with stub builds: static, self-contained llama.cpp binaries, the rollback target, `update --check` against the installed build, the tested pin on setup, the launcher's isolation, staged installs and uninstall's symlink handling |
 | `test_resolve.py` | quant parsing and choice in `halo-resolve` |
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
 | `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs) |

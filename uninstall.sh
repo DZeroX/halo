@@ -16,7 +16,7 @@
 # merged into other programs is listed, not removed.
 #
 #   bash uninstall.sh              # ask before each group
-#   bash uninstall.sh --keep-models   # keep downloaded weights
+#   bash uninstall.sh --keep-models   # keep downloaded weights and LoRAs
 #   bash uninstall.sh --dry-run    # show what would happen, change nothing
 #
 set -euo pipefail
@@ -28,8 +28,11 @@ DATA_DIR_EARLY="${XDG_DATA_HOME:-$HOME/.local/share}/halo"
 # Bash reads scripts incrementally, so run from a copy in /tmp instead.
 if [ "${HALO_UNINSTALL_RELOCATED:-0}" != "1" ]; then
   self="$(readlink -f "$0")"
+  # $self is resolved, so compare it with the resolved data dir as well (it
+  # may be a symlink to another disk).
+  data_real="$(readlink -f "$DATA_DIR_EARLY" 2>/dev/null || printf '%s' "$DATA_DIR_EARLY")"
   case "$self" in
-    "$DATA_DIR_EARLY"/*)
+    "$DATA_DIR_EARLY"/*|"$data_real"/*)
       relocated="$(mktemp /tmp/halo-uninstall.XXXXXX)"
       cp "$self" "$relocated"
       chmod +x "$relocated"
@@ -43,6 +46,7 @@ if [ "${HALO_UNINSTALL_RELOCATED:-0}" = "1" ]; then
 fi
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/halo"
 MODEL_DIR="$DATA_DIR/models"
+LORA_DIR="$DATA_DIR/loras"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 SERVICE="halo-swap.service"
 LAUNCHER="$HOME/.local/bin/halo"
@@ -70,10 +74,10 @@ ok()   { printf '  %s[ ok ]%s %s\n' "$GREEN" "$RESET" "$*"; }
 warn() { printf '  %s[warn]%s %s\n' "$YELLOW" "$RESET" "$*"; }
 note() { printf '  %s%s%s\n' "$DIM" "$*" "$RESET"; }
 
-# Human-readable size of a path, or "-" if absent.
+# Human-readable size of a path, or "-" if absent (of its target, for a link).
 size_of() {
   [ -e "$1" ] || { printf '%s' "-"; return 0; }
-  du -sh "$1" 2>/dev/null | cut -f1
+  du -sh -L "$1" 2>/dev/null | cut -f1
 }
 
 confirm() {
@@ -104,6 +108,31 @@ remove_path() {
   if ! safe_target "$path"; then
     warn "refusing to remove an unexpected path: $path"
     return 1
+  fi
+  # A symlink (a data or models directory moved to another disk): rm takes
+  # the link only. Say so, and ask separately about what it points to.
+  if [ -L "$path" ]; then
+    local target
+    target="$(readlink -f "$path" 2>/dev/null || true)"
+    if [ "$DRY_RUN" -eq 1 ]; then
+      note "would remove the link $path"
+    else
+      rm -f -- "$path"
+      ok "removed the link $path"
+    fi
+    [ -n "$target" ] && [ -e "$target" ] || return 0
+    if ! safe_target "$target"; then
+      note "its target $target was left (not a path halo would remove)"
+      return 0
+    fi
+    printf '  its target: %s  (%s)\n' "$target" "$(size_of "$target")"
+    if confirm; then
+      rm -rf -- "$target"
+      ok "removed $target"
+    else
+      note "its target $target was left"
+    fi
+    return 0
   fi
   if [ "$DRY_RUN" -eq 1 ]; then
     note "would remove $path"
@@ -184,16 +213,28 @@ fi
 # delete a parent directory that still contains them.
 MODELS_PRESENT=0
 
-say "Downloaded models"
-if [ -d "$MODEL_DIR" ] && [ -n "$(ls -A "$MODEL_DIR" 2>/dev/null)" ]; then
-  MODELS_PRESENT=1
-  printf '  %s  (%s)\n' "$MODEL_DIR" "$(size_of "$MODEL_DIR")"
+say "Downloaded models and LoRAs"
+# Your LoRAs (loras/<slot>/) count as models: kept with --keep-models.
+for weights in "$MODEL_DIR" "$LORA_DIR"; do
+  if [ -d "$weights" ] && [ -n "$(ls -A "$weights/" 2>/dev/null)" ]; then
+    MODELS_PRESENT=1
+  fi
+done
+if [ "$MODELS_PRESENT" -eq 1 ]; then
+  for weights in "$MODEL_DIR" "$LORA_DIR"; do
+    [ -d "$weights" ] && [ -n "$(ls -A "$weights/" 2>/dev/null)" ] && printf '  %s  (%s)\n' "$weights" "$(size_of "$weights")"
+  done
   if [ "$KEEP_MODELS" -eq 1 ]; then
     note "keeping (--keep-models)"
   else
     note "These are large and slow to re-download."
     if confirm; then
-      remove_path "$MODEL_DIR" && MODELS_PRESENT=0
+      MODELS_PRESENT=0
+      for weights in "$MODEL_DIR" "$LORA_DIR"; do
+        if [ -e "$weights" ] || [ -L "$weights" ]; then
+          remove_path "$weights" || MODELS_PRESENT=1
+        fi
+      done
     fi
   fi
 else
@@ -209,10 +250,13 @@ if [ -d "$DATA_DIR" ]; then
     # $DATA_DIR contains $MODEL_DIR. Removing it here would delete models the
     # user just chose to keep, which is exactly the opposite of their answer.
     printf '  %s\n' "$DATA_DIR"
-    note "Skipped: it still contains the models you kept."
-    note "Removing everything except the models instead:"
+    note "Skipped: it still contains the models or LoRAs you kept."
+    note "Removing everything except them instead:"
+    # Everything halo puts here but the models and LoRAs (and install.sh's
+    # staging copies, should an install have been interrupted).
+    SUBS="llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache busy __pycache__ src.new src.old gui.new gui.old"
     subs_found=0
-    for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache busy; do
+    for sub in $SUBS; do
       if [ -e "$DATA_DIR/$sub" ]; then
         printf '    %s  (%s)\n' "$DATA_DIR/$sub" "$(size_of "$DATA_DIR/$sub")"
         subs_found=1
@@ -220,7 +264,7 @@ if [ -d "$DATA_DIR" ]; then
     done
     [ "$subs_found" -eq 1 ] || note "nothing left to remove here"
     if [ "$subs_found" -eq 1 ] && confirm; then
-      for sub in llama.cpp whisper.cpp stable-diffusion.cpp bin venv last-known-good.sha llama.cpp.installed upstream.lock.json upstream.installed.json halo libexec src halo-resolve halo-metrics halo-mcp gui models.json uninstall.sh tests telemetry.sqlite telemetry.sqlite-wal telemetry.sqlite-shm bench.jsonl chats cache busy; do
+      for sub in $SUBS; do
         [ -e "$DATA_DIR/$sub" ] && { remove_path "$DATA_DIR/$sub" || true; }
       done
     fi

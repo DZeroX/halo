@@ -8,5 +8,11 @@ self=$(readlink -f "${BASH_SOURCE[0]}")
 py=/usr/bin/python3
 [ -x "$py" ] || py=$(command -v python3) || { echo "error: python3 is required" >&2; exit 1; }
 export HALO_SELF="$self"
-exec "$py" -s -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from halo.cli import main; sys.exit(main(sys.argv[1:]))' \
-  "${self%/*}/src" "$@"
+# -I: isolated, so a module in the current directory (a json.py, say) or in
+# PYTHONPATH or the user site can never shadow halo's or the standard
+# library's. It also ignores PYTHONDONTWRITEBYTECODE, which is honoured here.
+exec "$py" -I -c 'import os, sys
+sys.dont_write_bytecode = bool(os.environ.get("PYTHONDONTWRITEBYTECODE"))
+sys.path.insert(0, sys.argv.pop(1))
+from halo.cli import main
+sys.exit(main(sys.argv[1:]))' "${self%/*}/src" "$@"
