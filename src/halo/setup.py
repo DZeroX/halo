@@ -835,82 +835,81 @@ def fetch_newest(d: str) -> bool:
 
 
 _URL = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<rest>[^\s'\"]*)")
-_SCP_USER = re.compile(r"^(?P<user>\S+)@(?P<rest>[^@/:\s]+:.*)$")
+_SCHEME_START = re.compile(r"^(?P<pre>\s*)(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<rest>.*)$", re.S)
+_SCP = re.compile(r"^(?P<user>[^@\s]+)@(?P<rest>[^@/:\s]+:[^@\s]*)$")
+
+
+def _hide_tail(after: str) -> str:
+    cut = min([after.index(c) for c in "?#" if c in after] or [len(after)])
+    return after if cut == len(after) else after[:cut + 1] + "***"   # a query or fragment may hold a token
 
 
 def _hide_url(scheme: str, rest: str) -> str:
-    # Clear only in the usual shape: one @, in the part before the first /
-    # (user[:secret]@host). Any other @ (a secret holding / ? # or @, an @ in
-    # the path) makes it unclear where a secret ends, so all of it is hidden
-    # rather than guessed at.
+    # Shown only in the plain shapes: no @ at all, or exactly one, before the
+    # first / (user[:secret]@host), with no space or comma in the address.
+    # Anything else (a secret holding / ? # or @, an @ in the path, a second
+    # address glued on) hides the whole address rather than guess where a
+    # secret ends.
     first = rest.split("/", 1)[0]
-    path = rest[len(first):]
-    # A plain git@ login keeps the address even with an @ in its path, unless
-    # the path could hold another login or URL (user:secret@, ://).
-    plain_login = (first.count("@") == 1 and first.startswith("git@") and "://" not in path
-                   and not re.search(r":[^/\s]*@", path))
-    if not plain_login and (rest.count("@") > 1 or ("@" in rest and "@" not in first)):
-        return scheme + "***"
-    user, after = "", rest
-    if "@" in first:
-        user, after = rest[:first.index("@")], rest[first.index("@") + 1:]
-    if user and user != "git":                 # only a plain git@ login stays
-        user = "***"
-    cut = min([after.index(c) for c in "?#" if c in after] or [len(after)])
-    if cut < len(after):                       # a query or fragment may hold a token
-        after = after[:cut + 1] + "***"
-    return scheme + (user + "@" if user else "") + after
+    if "@" not in rest:
+        return scheme + _hide_tail(rest)
+    if rest.count("@") == 1 and "@" in first and not re.search(r"[\s,]", rest):
+        user, after = rest.split("@", 1)
+        return scheme + ("git" if user == "git" else "***") + "@" + _hide_tail(after)
+    return scheme + "***"
 
 
 def redact(text: str) -> str:
-    """text for messages, with what may be a secret in any URL in it left out.
-    In the usual shape (one @ before the first /) the user part is hidden
-    (a password, or a token written as the user name) and the host stays;
-    with any other @ the whole address becomes scheme://***, as where a
-    secret ends cannot be told. A query or fragment is hidden after its ? or
-    #. A plain git@ login stays, so the URL still works, and keeps the
-    address even when its path holds an @ (unless the path could hold
-    another login or URL)."""
+    """text for messages, with what may be a secret in any URL in it left out:
+    in the plain shape (one @, before the first /) the user part is hidden
+    (a password, or a token written as the user name; a git login stays) and
+    the host stays; with any other @ the whole address becomes scheme://***,
+    as where a secret ends cannot be told. A query or fragment is hidden
+    after its ? or #."""
     return _URL.sub(lambda m: _hide_url(m.group("scheme"), m.group("rest")), text)
 
 
-_SCHEME_START = re.compile(r"^(?P<pre>\s*)(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<rest>.*)$", re.S)
-
-
 def safe_url(url: str) -> str:
-    """url for messages (see redact); scp-like user@host:path too. Never
-    hides less than redact would."""
+    """The configured url for messages, by the same rules as redact (and
+    never hiding less): a URL as a whole string, quotes and spaces too; the
+    scp form user@host:path (git's rule: no / before the first colon)."""
     m = _SCHEME_START.match(url)
-    if m:                                      # a URL, as git tells: the whole string, quotes and spaces too
+    if m:
         return m.group("pre") + _hide_url(m.group("scheme"), m.group("rest"))
-    m = _SCP_USER.match(url)
-    # git's rule: scp-like only with no / before the first colon (else a path)
+    m = _SCP.match(url)
     if m and "/" not in url.split(":", 1)[0]:
         return url if m.group("user") == "git" else "***@" + m.group("rest")
+    if "@" in url and "/" not in url.split(":", 1)[0] and ":" in url:
+        return "***"                            # scp-like but not plain: hide it all
     return redact(url)
 
 
 def url_secrets(url: str) -> list[str]:
-    """What in url may be a secret, as it may appear in other tools' text
-    (ssh prints its own user@host): the user part and its pieces, but not a
-    plain git login."""
-    m = _SCHEME_START.match(url)
+    """What in url may be a secret, as other tools may print it (ssh prints
+    user@host itself, url-decoded): everything before its last @, and the
+    part after its first : (the password), also decoded. A git login, and
+    pieces under three characters, are not secrets."""
+    body = url.strip()
+    m = _SCHEME_START.match(body)
     if m:
-        rest = m.group("rest")
-        user = rest[:rest.rindex("@")] if "@" in rest else ""
+        body = m.group("rest")
     else:
-        s = _SCP_USER.match(url)
-        user = s.group("user") if s and "/" not in url.split(":", 1)[0] else ""
-    found = [p for p in [user, *user.split(":")] if p and p != "git"]
-    return sorted(set(found), key=len, reverse=True)
+        i = body.find("://")
+        if i >= 0:
+            body = body[i + 3:]
+    user = body[:body.rindex("@")] if "@" in body else ""
+    pieces = set()
+    for u in {user, urllib.parse.unquote(user)}:
+        # user:secret hides the secret (and the pair); a lone user part may be
+        # a token written as the user name, so it is hidden whole.
+        pieces |= {u, u.split(":", 1)[1]} if ":" in u else {u}
+    return sorted((p for p in pieces if len(p) >= 3 and p != "git"), key=len, reverse=True)
 
 
-def scrub(text: str, secrets: list[str]) -> str:
-    """text with each secret replaced by ***, matched only as a whole (never
-    inside a longer word)."""
-    for sec in secrets:
-        text = re.sub(r"(?<![\w.-])%s(?![\w.-])" % re.escape(sec), "***", text)
-    return text
+def scrub_lines(lines: list[str], secrets: list[str]) -> list[str]:
+    """lines without any that holds one of the secrets: dropped whole, so no
+    rule about where a secret ends can let part of it through."""
+    return [ln for ln in lines if not any(sec in ln for sec in secrets)]
 
 
 def ls_remote_head(url: str) -> tuple[int, str, str]:
@@ -943,10 +942,12 @@ def remote_head(url: str) -> tuple[str, str]:
     if rc != 0:
         generic = ("fatal: Could not read from remote repository.", "Please make sure you have the correct access",
                    "and the repository exists.")
-        # The URL as shown; any secret elsewhere in git's or ssh's text (ssh
-        # prints its own user@host) too.
-        err = scrub(redact(err.replace(url, shown)), url_secrets(url))
-        lines = [ln.strip() for ln in err.splitlines() if ln.strip()]
+        # The URL as shown; a line that still holds a secret from it (ssh
+        # prints its own user@host, decoded) is left out whole.
+        raw = [ln.strip() for ln in redact(err.replace(url, shown)).splitlines() if ln.strip()]
+        lines = scrub_lines(raw, url_secrets(url))
+        if raw and not lines:
+            lines = ["git's message named the login, so it is not shown"]
         cause = [ln for ln in lines if not ln.startswith(generic)
                  and not ln.lower().startswith(("warning:", "hint:"))]
         cause = [ln for ln in cause if not ln.startswith("ssh_askpass:")]

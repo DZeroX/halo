@@ -786,13 +786,13 @@ try:
                             ("https://bob:pa#ss/w@host/r", "https://***"),
                             ("https://github.com/o/r@v1/x", "https://***"),
                             ("https://host/r.git#tok", "https://host/r.git#***"),
-                            ("ssh://git@h:2222/o/r@x.git", "ssh://git@h:2222/o/r@x.git"),
+                            ("ssh://git@h:2222/o/r@x.git", "ssh://***"),
                             ("https://bob:it's@host/r", "https://***@host/r"),
-                            ("https://bob:pa ss@host/r", "https://***@host/r"),
+                            ("https://bob:pa ss@host/r", "https://***"),
                             ("https://github.com/o/r", "https://github.com/o/r"),
                             ("/srv/a@h:b", "/srv/a@h:b"),
                             ("bob:pa/ss@host:o/r.git", "***@host:o/r.git"),
-                            ("git@h:o/r@x.git", "git@h:o/r@x.git")):
+                            ("git@h:o/r@x.git", "***")):
                 assert _setup.safe_url(u) == want, (u, _setup.safe_url(u), want)
             # git's own text, with the user part already dropped by git, still loses the query.
             assert "XYZ" not in _setup.redact("fatal: unable to access 'https://h/r.git?access_token=XYZ/': x")
@@ -806,16 +806,29 @@ try:
             assert "Permission denied" in why, why
             _setup.ls_remote_head = lambda url: (128, "", "bob:TOK@host: Permission denied (publickey).\n")
             why = _setup.remote_head("bob:TOK@host:o/r.git")[1]
-            assert "TOK" not in why and "Permission denied" in why, why
-            _setup.ls_remote_head = lambda url: (128, "", "data@x u:tok@h: Permission denied (publickey).\n")
-            why = _setup.remote_head("ssh://u:tok@h/r")[1]
-            assert "tok" not in why and "data@x" in why, why
+            assert "TOK" not in why and "not shown" in why, why
+            _setup.ls_remote_head = lambda url: (128, "", "u:tokx@h: Permission denied (publickey).\n")
+            why = _setup.remote_head("ssh://u:tokx@h/r")[1]
+            assert "tokx" not in why, why
+            _setup.ls_remote_head = lambda url: (128, "", "u:tokx@h: Permission denied (publickey).\n")
+            why = _setup.remote_head("ssh://u%3Atokx@h/r")[1]
+            assert "tokx" not in why, why
+            _setup.ls_remote_head = lambda url: (128, "", "Please login as the user tokx.\nssh: Could not resolve hostname h\n")
+            why = _setup.remote_head("ssh://ssh:tokx@h/r")[1]
+            assert "tokx" not in why and "Could not resolve hostname" in why, why
+            _setup.ls_remote_head = lambda url: (128, "", "fatal: '//u:tokx@h/x' does not appear to be a git repository\n")
+            why = _setup.remote_head("my_scheme://u:tokx@h/x")[1]
+            assert "tokx" not in why, why
             for u, want in ((" https://u:tok@h/x", " https://***@h/x"),
-                            ("my_scheme://u:tok@h/x", "my_scheme://***@h/x"),
                             ("https://git@a/x,https://u:tok@b/y", "https://***"),
-                            ("u:tok@host:a://b", "***@host:a://b")):
+                            ("u:tok@host:a://b", "***@host:a://b"),
+                            ("git@h:o/r,https://u:tok@b/y", "***"),
+                            ("bob@h:o/r,https://u:tok@b/y", "***"),
+                            ("https://git@h/x tok@other", "https://***"),
+                            ("ssh://git@h/@scope/r", "ssh://***")):
                 got = _setup.safe_url(u)
-                assert "tok" not in got, (u, got)
+                assert got == want and "tok" not in got, (u, got, want)
+            assert "tok" not in _setup.safe_url("my_scheme://u:tok@h/x")
             assert "SECRET" not in _setup.clone_failure(sec, "x")
             _setup.ls_remote_head = real_cap2
             # A URL that looks like an option is never taken as one (local, no network).
