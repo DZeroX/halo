@@ -41,9 +41,10 @@ def run(argv: list[str], **kw) -> int:
 
 
 def git_env() -> dict[str, str]:
-    """The environment for halo's git calls: without the variables that
-    point git at another repository or another config (a git hook, a
-    worktree shell), so `git -C dir` reads dir's own repository."""
+    """The environment for halo's git calls: without the variables that point
+    git at another repository (a git hook, a worktree shell), so `git -C dir`
+    reads dir's own. Config passed in (GIT_CONFIG_*) stays; git() pins the
+    work tree so it cannot relocate a fetch or reset."""
     # Only what relocates the repository: config passed this way (a proxy, a
     # mirror) is the user's and stays, for every git call alike.
     drop = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
@@ -51,8 +52,13 @@ def git_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in drop}
 
 
-def is_clone(d: str) -> bool:
-    """Whether d is the top of its own git repository. git is stopped from
+CLONE_ERRORS: dict[str, str] = {}      # folder -> why git could not say (for messages)
+
+
+def is_clone(d: str) -> bool | None:
+    """Whether d is the top of its own git repository: True, False, or None
+    when git cannot say (not installed, a folder owned by another user, a
+    stalled mount; the reason goes to CLONE_ERRORS). git is stopped from
     looking above d, so an empty or broken d/.git inside another repository
     (dotfiles kept in git) is never taken for a clone: fetch and reset --hard
     must never reach that other repository."""
@@ -62,19 +68,40 @@ def is_clone(d: str) -> bool:
     env["GIT_CEILING_DIRECTORIES"] = os.path.dirname(os.path.abspath(d))
     try:
         r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env)
-    except OSError:
-        return False
+                           capture_output=True, text=True, env=env, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        CLONE_ERRORS[d] = str(e)
+        return None
+    if r.returncode != 0:
+        if "not a git repository" in r.stderr:
+            return False
+        CLONE_ERRORS[d] = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "git failed"
+        return None
     try:
-        return r.returncode == 0 and os.path.samefile(r.stdout.strip(), d)
+        return os.path.samefile(r.stdout.strip(), d)
     except OSError:
         return False
 
 
 def not_a_clone(d: str) -> bool:
-    """d exists with content but is not a clone of its own: never fetch,
-    reset or clone into it."""
-    return os.path.isdir(d) and bool(os.listdir(d)) and not is_clone(d)
+    """d exists with content but is definitely not a clone of its own:
+    never fetch, reset or clone into it."""
+    try:
+        full = os.path.isdir(d) and bool(os.listdir(d))
+    except OSError:
+        full = True                      # unreadable: certainly not usable as one
+    return full and is_clone(d) is False
+
+
+def clone_check(d: str, die) -> bool:
+    """For setup and update: True to update the clone in d, False to clone
+    afresh; die(msg) when d is something else or git cannot say."""
+    state = is_clone(d)
+    if state is None:
+        raise die("git cannot read %s: %s" % (d, CLONE_ERRORS.get(d, "unknown error")))
+    if not_a_clone(d):
+        raise die("%s is not a git clone of its own; move it away, then try again" % d)
+    return bool(state)
 
 
 def capture(argv: list[str]) -> tuple[int, str]:
@@ -87,6 +114,11 @@ def capture(argv: list[str]) -> tuple[int, str]:
 
 
 def git(*args: str) -> int:
+    """git with git_env, and for `-C dir` calls an explicit --work-tree, so
+    no passed-in config (core.worktree, core.bare) moves where fetch and
+    reset --hard write."""
+    if len(args) >= 2 and args[0] == "-C":
+        args = ("-C", args[1], "--work-tree", args[1], *args[2:])
     return run(["git", *args], env=git_env())
 
 
@@ -210,15 +242,14 @@ def _read_installed_file(h: Halo) -> str:
 
 
 def llama_installed_sha(h: Halo) -> str:
-    """The installed commit: llama.cpp.installed, halo's record, and only
-    then the clone's HEAD (for an install from before either was kept)."""
-    have_server = os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
-    sha = recorded_llama_commit(h) if have_server else ""
-    if not sha:
-        sha = ""
-        if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and is_clone(h.build_dir):
-            rc, out = capture(["git", "-C", h.build_dir, "rev-parse", "HEAD"])
-            sha = out.strip() if rc == 0 else ""
+    """The installed commit, one rule everywhere (update --check, rollback,
+    version, the pin status): installed_llama_commit, and only for an
+    install from before either record was kept, the clone's HEAD (with
+    llama-server installed)."""
+    sha = installed_llama_commit(h)
+    if not sha and os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and is_clone(h.build_dir) is True:
+        rc, out = capture(["git", "-C", h.build_dir, "rev-parse", "HEAD"])
+        sha = out.strip() if rc == 0 else ""
     return sha
 
 
@@ -403,9 +434,7 @@ def setup_llama_cpp(h: Halo, update: bool = False) -> None:
         os.makedirs(d, exist_ok=True)
     previous = ""
     repo = h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp")
-    if not_a_clone(h.build_dir):
-        raise o.die("%s is not a git clone of its own; move it away, then run halo setup again" % h.build_dir)
-    if is_clone(h.build_dir):
+    if clone_check(h.build_dir, o.die):
         previous = llama_installed_sha(h)
         if git("-C", h.build_dir, "fetch", "--depth", "1", "origin", "master") != 0:
             raise o.die("could not fetch llama.cpp source. Network issue?")
@@ -522,9 +551,7 @@ def build_aux(h: Halo, name: str, repo_var: str, default_repo: str, target: str,
     d = os.path.join(h.data_dir, name)
     os.makedirs(h.data_dir, exist_ok=True)
     os.makedirs(h.bin_dir, exist_ok=True)
-    if not_a_clone(d):
-        raise BuildFailed("%s is not a git clone of its own; move it away and try again" % d)
-    if is_clone(d):
+    if clone_check(d, BuildFailed):
         if git("-C", d, "fetch", "--depth", "1", "origin", "master") != 0:
             raise BuildFailed("could not fetch %s. Network issue?" % name)
         if git("-C", d, "reset", "--hard", "origin/master") != 0:
@@ -662,7 +689,8 @@ AUX_BUILDS = (("whisper.cpp", "whisper-server"), ("stable-diffusion.cpp", "sd-se
 
 
 def aux_installed(h: Halo, name: str, target: str) -> bool:
-    return is_clone(os.path.join(h.data_dir, name)) and os.access(os.path.join(h.bin_dir, target), os.X_OK)
+    # Unknown (git cannot say) counts as installed: update then reports git's error instead of skipping it.
+    return is_clone(os.path.join(h.data_dir, name)) is not False and os.access(os.path.join(h.bin_dir, target), os.X_OK)
 
 
 def hf_venv_python(h: Halo) -> str:
@@ -759,7 +787,7 @@ def same_repo(a: str, b: str) -> bool:
 def clone_origin(d: str) -> str:
     """The origin a clone was configured with (insteadOf rewrites aside), or
     '' when d is not a clone; never a parent repository's."""
-    if not is_clone(d):
+    if is_clone(d) is not True:
         return ""
     rc, out = capture(["git", "-C", d, "config", "--get", "remote.origin.url"])
     return out.strip() if rc == 0 else ""
@@ -771,13 +799,18 @@ def same_commit(a: str, b: str) -> bool:
     return bool(a) and bool(b) and (a.startswith(b) or b.startswith(a))
 
 
-def recorded_llama_commit(h: Halo) -> str:
-    """The llama.cpp commit halo installed: llama.cpp.installed, else its
-    record in upstream.installed.json; never the clone's HEAD (a failed
-    build leaves that ahead). '' when neither holds a valid one."""
-    for sha in (_read_installed_file(h), _recorded(h, "llama.cpp")):
-        if re.fullmatch(r"[0-9a-f]{7,40}", sha):
-            return sha
+def installed_llama_commit(h: Halo) -> str:
+    """The llama.cpp commit halo installed, never the clone's HEAD (a failed
+    build leaves that ahead): llama.cpp.installed, which only an install
+    writes; else halo's record in upstream.installed.json, trusted only with
+    llama-server installed. '' when neither gives a valid one."""
+    sha = _read_installed_file(h)
+    if sha:
+        return sha
+    if os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK):
+        rec = _recorded(h, "llama.cpp")
+        if re.fullmatch(r"[0-9a-f]{7,40}", rec):
+            return rec
     return ""
 
 
@@ -795,7 +828,7 @@ def llama_pin_status(h: Halo) -> dict:
     pin_sha = (p.get("commit") or "").lower()
     applies = (bool(pin_sha) and os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
                and same_repo(p.get("repo") or "", clone_origin(h.build_dir)))
-    have = recorded_llama_commit(h)
+    have = installed_llama_commit(h)
     return {"pin": pin_sha if applies else "", "installed": have, "applies": applies,
             "differs": applies and bool(have) and not same_commit(have, pin_sha)}
 
@@ -844,7 +877,7 @@ def update_check(h: Halo) -> None:
     o = h.out
     # The commit the installed binaries came from: after a failed or refused
     # build the clone already sits at the newer commit.
-    local = llama_installed_sha(h) if is_clone(h.build_dir) else ""
+    local = llama_installed_sha(h)
     _rc, out = capture(["git", "ls-remote", h.var("HALO_LLAMA_CPP_REPO", "https://github.com/ggml-org/llama.cpp"),
                        "refs/heads/master"])
     remote = out.split("\t", 1)[0].strip() if out else ""
@@ -961,7 +994,7 @@ def update_rollback(h: Halo) -> None:
     lkg_file = os.path.join(h.data_dir, "last-known-good.sha")
     if not os.path.isfile(lkg_file):
         raise o.die("no previous build recorded; nothing to roll back to")
-    if not is_clone(h.build_dir):
+    if is_clone(h.build_dir) is not True:
         raise o.die("llama.cpp is not built yet. Run: halo setup")
     with open(lkg_file) as fh:
         target = fh.readline().rstrip("\n")

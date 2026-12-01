@@ -523,6 +523,48 @@ try:
     finally:
         os.environ.pop("GIT_DIR")
     _sh.rmtree(os.path.join(parent, ".git"))
+    # llama.cpp.installed counts without llama-server (rollback needs it);
+    # halo's record does not.
+    os.unlink(os.path.join(h.bin_dir, "llama-server"))
+    installed(sha=other)
+    assert _setup.llama_installed_sha(h) == other, "llama.cpp.installed without llama-server"
+    installed(record=other)
+    assert _setup.llama_installed_sha(h) == "", "the record alone, without llama-server"
+    # Setup and the aux builds refuse a folder that is not a clone of its own.
+    from halo.output import HaloExit
+    _sh.rmtree(h.build_dir)
+    os.makedirs(os.path.join(h.build_dir, ".git"))
+    open(os.path.join(h.build_dir, "keep.txt"), "w").write("mine")
+    try:
+        _setup.setup_llama_cpp(context.Halo({}))
+        raise SystemExit("setup used a folder that is not a clone")
+    except HaloExit:
+        pass
+    aux = os.path.join(h.data_dir, "whisper.cpp")
+    os.makedirs(os.path.join(aux, ".git"), exist_ok=True)
+    try:
+        _setup.build_aux(context.Halo({}), "whisper.cpp", "HALO_WHISPER_REPO", "https://example.org/w", "whisper-server",
+                         [], False)
+        raise SystemExit("an aux build used a folder that is not a clone")
+    except _setup.BuildFailed:
+        pass
+    assert open(os.path.join(h.build_dir, "keep.txt")).read() == "mine", "nothing touched"
+    # git that cannot answer (a folder owned by another user): unknown, and setup says why.
+    gstub = os.path.join(sb, "pincheck", "gitstub")
+    os.makedirs(gstub, exist_ok=True)
+    open(gstub + "/git", "w").write("#!/bin/sh\necho 'fatal: detected dubious ownership in repository' >&2\nexit 128\n")
+    os.chmod(gstub + "/git", 0o755)
+    old_path = os.environ["PATH"]
+    os.environ["PATH"] = gstub + ":" + old_path
+    try:
+        assert _setup.is_clone(h.build_dir) is None and not _setup.not_a_clone(h.build_dir), "unknown, not foreign"
+        try:
+            _setup.clone_check(h.build_dir, _setup.BuildFailed)
+            raise SystemExit("clone_check accepted an unreadable clone")
+        except _setup.BuildFailed as e:
+            assert "dubious ownership" in str(e), e
+    finally:
+        os.environ["PATH"] = old_path
 finally:
     import shutil
     shutil.rmtree(sb + "/pincheck", ignore_errors=True)

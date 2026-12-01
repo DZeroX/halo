@@ -227,10 +227,10 @@ def llama_swap_version(h: Halo) -> str:
 
 def version_json(h: Halo) -> dict[str, Any]:
     sha = ""
-    from .setup import git_env, is_clone
-    if is_clone(h.build_dir):
-        r = _run(["git", "-C", h.build_dir, "rev-parse", "--short", "HEAD"], env=git_env())
-        sha = r.stdout.strip() if r and r.returncode == 0 else ""
+    # The installed commit (as update --check reports it), not the clone's
+    # HEAD, which a failed build leaves ahead.
+    from .setup import llama_installed_sha
+    sha = llama_installed_sha(h)[:7]
     lkg = ""
     try:
         with open(os.path.join(h.data_dir, "last-known-good.sha"), "rb") as fh:
