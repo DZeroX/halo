@@ -249,7 +249,14 @@ check "  and is gone from the file" bash -c "! grep -q '^HALO_KEY_d=' '$sb/cfg/h
 printf 'HALO_KEY_odd=sk-\xe9x\n' >>"$sb/cfg/halo/apikeys.env"
 run apikey new extra >/dev/null
 check "a rewrite keeps every byte of other lines" grep -qa "$(printf 'HALO_KEY_odd=sk-\xe9x')" "$sb/cfg/halo/apikeys.env"
-check "  and such a key is not passed on changed" bash -c "! grep -q 'sk-.x' '$keys'"
+check "  and such a key is not passed on, raw or changed" bash -c "! LC_ALL=C grep -qa 'sk-.x' '$keys'"
+# A hand-written key halo cannot use is left alone, never replaced.
+printf 'HALO_KEY_key9=my key\nHALO_KEY_bs=sk-a\\b\r\n' >>"$sb/cfg/halo/apikeys.env"
+run apikey new key9 >/dev/null 2>&1; rc=$?
+check "'apikey new' refuses a name a hand-written line holds" bash -c "[ $rc -ne 0 ] && grep -q '^HALO_KEY_key9=my key' '$sb/cfg/halo/apikeys.env'"
+check "  a key with characters systemd would rewrite is not used" bash -c "! grep -q 'sk-a' '$keys'"
+run apikey revoke extra --yes >/dev/null
+check "  a revoke keeps other lines' CRLF endings" bash -c "LC_ALL=C grep -qa \$'^HALO_KEY_bs=sk-a\\\\\\\\b\\r\$' '$sb/cfg/halo/apikeys.env'"
 cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null
 # One empty key among others: left out of the config, which llama-swap would refuse.
@@ -306,6 +313,23 @@ except gen.GenError:
     pass
 if len(glob.glob(out + "*")) != before:
     sys.exit("a bad batch left files behind")
+# A write that fails partway removes what the save already wrote.
+real_create, calls = gen._create, []
+def flaky(path, data):
+    calls.append(path)
+    if len(calls) == 3:
+        raise OSError(28, "No space left on device")
+    return real_create(path, data)
+gen._create = flaky
+before = len(glob.glob(out + "*"))
+try:
+    gen.save(h, "paint", dict(body, seed=7), {"result": {"images": [{"b64_json": "UE5H"}, {"b64_json": "UE5H"}]}}, out)
+    sys.exit("a failed write was not reported")
+except OSError:
+    pass
+gen._create = real_create
+if len(glob.glob(out + "*")) != before:
+    sys.exit("a failed batch left files behind")
 # Wrapped base64 (line breaks) is still the same image.
 if not gen.save(h, "paint", body, {"result": {"images": [{"b64_json": "UE\n5H\n"}]}}, out):
     sys.exit("wrapped base64 refused")

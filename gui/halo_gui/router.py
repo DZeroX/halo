@@ -35,19 +35,24 @@ def api_key():
     key = None
     seen = {}
     try:
-        with open(path, encoding="utf-8", errors="surrogateescape") as fh:
-            for line in fh:
-                # As halo's slots.apikey_items reads them: the raw line, the
-                # last line for a name wins, one pair of quotes dropped,
-                # empty or non-ASCII values are no key.
-                m = re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=(.*)$", line.rstrip("\r\n"))
-                if not m:
-                    continue
-                v = m.group(2).strip()
-                if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
-                    v = v[1:-1]
-                seen[m.group(1)] = v
-        key = next((v for v in seen.values() if v and re.fullmatch(r"[\x21-\x7e]+", v)), None)
+        with open(path, "rb") as fh:
+            raw = fh.read()
+        # As halo's slots.apikey_items reads them: lines split on \n only,
+        # a line that is not UTF-8 skipped, the last line for a name wins,
+        # one pair of quotes dropped, and only KEY_VALUE characters count.
+        for bline in raw.split(b"\n"):
+            try:
+                line = bline.decode("utf-8").rstrip("\r")
+            except UnicodeDecodeError:
+                continue
+            m = re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=(.*)$", line)
+            if not m:
+                continue
+            v = m.group(2).strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
+                v = v[1:-1]
+            seen[m.group(1)] = v
+        key = next((v for v in seen.values() if re.fullmatch(r"[A-Za-z0-9._~+/=-]+", v)), None)
     except OSError:
         pass
     _key_cache = (stamp, key)

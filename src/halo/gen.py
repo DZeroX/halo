@@ -563,7 +563,23 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
                if server_fmt and not (isinstance(server_fmt, str) and server_fmt in EXT) else {}),
             "seconds": _elapsed(job),
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-    paths = []
+    paths: list[str] = []
+    try:
+        _write_all(h, kind, body, out, ext, meta, datas, paths)
+    except BaseException:
+        # Never half a batch: what this save wrote goes again.
+        for p in paths:
+            for f in (p, _sidecar(p)):
+                try:
+                    os.unlink(f)
+                except OSError:
+                    pass
+        raise
+    return paths
+
+
+def _write_all(h: Halo, kind: str, body: dict[str, Any], out: str, ext: str, meta: dict[str, Any],
+               datas: list[bytes], paths: list[str]) -> None:
     for i, (data, want) in enumerate(zip(datas, planned_paths(h, kind, body, out, len(datas), ext), strict=True)):
         p = want
         while True:
@@ -586,7 +602,6 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
                 raise
             break
         paths.append(p)
-    return paths
 
 
 def error_text(st: dict[str, Any]) -> str:

@@ -71,14 +71,17 @@ def apikey_new(h: Halo, name: str) -> None:
     o = h.out
     o.stream = True
     names = S.apikey_names(h)
+    # Every line, usable or not: a hand-written key is never replaced; only
+    # an empty HALO_KEY_x= line (no key) may be.
+    filled = {n for n, raw in S.apikey_raw(h) if raw.strip()}
     if not name:
         n = len(names) + 1
-        while "key%d" % n in names:
+        while "key%d" % n in filled or "key%d" % n in names:
             n += 1
         name = "key%d" % n
     if not re.fullmatch(r"[A-Za-z0-9_]{1,32}", name):
         raise o.usage("key names are letters, digits and _ (up to 32)")
-    if name in names:
+    if name in names or name in filled:
         raise o.usage("a key named '%s' already exists" % name)
     key = add_api_key(h, name)
     o.ok("created key '%s'" % name)
@@ -107,7 +110,8 @@ def apikey_revoke(h: Halo, name: str) -> None:
     if not confirm(h, question):
         o.note("kept")
         return
-    kept = [ln for ln in S.read_apikeys(h).splitlines(keepends=True) if not ln.startswith("HALO_KEY_%s=" % name)]
+    from .swapconfig import _lines
+    kept = [ln for ln in _lines(S.read_apikeys(h)) if not ln.startswith("HALO_KEY_%s=" % name)]
     if kept and not kept[-1].endswith("\n"):
         kept[-1] += "\n"
     S.write_apikeys(h, "".join(kept))

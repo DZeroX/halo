@@ -25,6 +25,12 @@ def new_key() -> str:
     return "sk-" + base64.b64encode(os.urandom(36)).decode().translate(str.maketrans("", "", "/+=\n"))
 
 
+def _lines(text: str) -> list[str]:
+    """Lines with their endings, split on \\n only (as systemd reads them)."""
+    parts = text.split("\n")
+    return [p + "\n" for p in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+
+
 def add_api_key(h: Halo, name: str) -> str:
     """Append a new key to apikeys.env (mode 600) and return it."""
     key = new_key()
@@ -32,7 +38,7 @@ def add_api_key(h: Halo, name: str) -> str:
     text = S.read_apikeys(h)
     # A same-named line (an empty HALO_KEY_x=, which counts as no key) is
     # replaced, never left beside the new one.
-    text = "".join(ln for ln in text.splitlines(keepends=True) if not ln.startswith("HALO_KEY_%s=" % name))
+    text = "".join(ln for ln in _lines(text) if not ln.startswith("HALO_KEY_%s=" % name))
     if text and not text.endswith("\n"):
         text += "\n"
     S.write_apikeys(h, text + "HALO_KEY_%s=%s\n" % (name, key))
