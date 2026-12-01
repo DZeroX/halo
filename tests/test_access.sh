@@ -807,6 +807,15 @@ try:
             _setup.ls_remote_head = lambda url: (128, "", "bob:TOK@host: Permission denied (publickey).\n")
             why = _setup.remote_head("bob:TOK@host:o/r.git")[1]
             assert "TOK" not in why and "Permission denied" in why, why
+            _setup.ls_remote_head = lambda url: (128, "", "data@x u:tok@h: Permission denied (publickey).\n")
+            why = _setup.remote_head("ssh://u:tok@h/r")[1]
+            assert "tok" not in why and "data@x" in why, why
+            for u, want in ((" https://u:tok@h/x", " https://***@h/x"),
+                            ("my_scheme://u:tok@h/x", "my_scheme://***@h/x"),
+                            ("https://git@a/x,https://u:tok@b/y", "https://***"),
+                            ("u:tok@host:a://b", "***@host:a://b")):
+                got = _setup.safe_url(u)
+                assert "tok" not in got, (u, got)
             assert "SECRET" not in _setup.clone_failure(sec, "x")
             _setup.ls_remote_head = real_cap2
             # A URL that looks like an option is never taken as one (local, no network).
