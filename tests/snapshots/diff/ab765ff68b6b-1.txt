@@ -25,4 +25,4 @@ Anything changed is backed up beside it first (<file>.halo-backup-<date>).
 Examples
   halo export opencode              # see it, and where it goes
   halo export opencode --write      # put it there
-  halo export fish --write          # OPENAI_* variables in every new fish shell
+  halo export fish --write          # HALO_BASE_URL, HALO_API_KEY in every new fish shell

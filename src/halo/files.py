@@ -21,6 +21,10 @@ def atomic_write(path: str, text: str, prefix: str | None = None, mode: int | No
     try:
         with os.fdopen(fd, "w") as fh:
             fh.write(text)
+            # On disk before the rename, so a crash cannot leave an empty file
+            # where the old one was.
+            fh.flush()
+            os.fsync(fh.fileno())
         if mode is not None:
             os.chmod(tmp, mode)
         os.replace(tmp, path)
@@ -30,6 +34,22 @@ def atomic_write(path: str, text: str, prefix: str | None = None, mode: int | No
         except OSError:
             pass
         raise
+    try:
+        dfd = os.open(d, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dfd)
+    except OSError:
+        pass
+    finally:
+        os.close(dfd)
+
+
+def assignment_re(key: str) -> re.Pattern[str]:
+    """A line that sets key, in any form the parser reads (envfile.ASSIGN):
+    KEY=..., export KEY=..., indented or not. A commented-out line does not."""
+    return re.compile(r"^\s*(?:export\s+)?%s=" % re.escape(key))
 
 
 def ensure_user_catalog(h: Halo) -> None:
@@ -70,7 +90,7 @@ def set_config_var(h: Halo, key: str, value: str) -> None:
             fh.write(CONFIG_HEADER)
     with open(h.config_file) as fh:
         lines = fh.read().splitlines(keepends=True)
-    pat = re.compile(r"^[ \t\n\r\f\v]*#?[ \t\n\r\f\v]*%s=" % re.escape(key))
+    pat = assignment_re(key)
     kept = [ln for ln in lines if not pat.match(ln)]
     if kept and not kept[-1].endswith("\n"):
         kept[-1] += "\n"
@@ -83,7 +103,7 @@ def unset_config_var(h: Halo, key: str) -> None:
         return
     with open(h.config_file) as fh:
         lines = fh.read().splitlines(keepends=True)
-    pat = re.compile(r"^[ \t\n\r\f\v]*%s=" % re.escape(key))
+    pat = assignment_re(key)
     kept = [ln for ln in lines if not pat.match(ln)]
     if kept and not kept[-1].endswith("\n"):
         kept[-1] += "\n"

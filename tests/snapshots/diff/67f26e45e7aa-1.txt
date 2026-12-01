@@ -2,6 +2,7 @@ $ halo apikey show nosuch
 rc=1
 error: no key named 'nosuch'
 --- files
+cfg/fish/conf.d/halo.fish 4706f974a3ecb6ca
 cfg/halo/.halo.lock e3b0c44298fc1c14
 cfg/halo/apikeys.env 2492b1e5da636a79
 cfg/halo/llama-swap.yaml 5e6c56dac97c885e
@@ -13,7 +14,6 @@ cfg/systemd/user/halo-swap.service 494cf95dc444efc2
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
 data/halo/models/embed/e.gguf e3b0c44298fc1c14
 home/.aider.conf.yml a5eb6f45afb130d1
-home/.config/fish/conf.d/halo.fish 9afdb5235b1628a4
 home/.config/opencode/opencode.json d41b8371fd182a88
 home/.config/opencode/opencode.json.halo-backup-TS d41b8371fd182a88
 home/.pi/agent/mcp.json 650e12964f3492b5

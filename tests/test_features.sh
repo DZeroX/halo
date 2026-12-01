@@ -658,7 +658,8 @@ out=$(run export aider --json | jq -r .content)
 check "aider points at the endpoint" grep -q "openai-api-base: http://127.0.0.1:18999/v1" <<<"$out"
 run apikey new test >/dev/null
 out=$(run export env --json)
-check "export carries the key" jqe '.content | test("OPENAI_API_KEY=sk-")' "$out"
+check "export carries the key" jqe '.content | test("HALO_API_KEY=sk-")' "$out"
+check "and sets no OPENAI_* for every program" jqe '.content | test("OPENAI_") | not' "$out"
 check "and warns about it" jqe '.hint | test("API key")' "$out"
 run export nope >/dev/null; rc=$?
 expect "unknown target exits 2" "$rc" "2"
@@ -751,13 +752,14 @@ expect "an existing aider config is never rewritten" "$rc" "2"
 expect "and is untouched" "$(cat "$H/.aider.conf.yml")" "model: mine"
 check "apply is not offered for it" jqe '.apply == null' "$(run export aider --json)"
 run export fish --write --yes >/dev/null
-check "fish conf.d file" grep -q "set -gx OPENAI_BASE_URL http://127.0.0.1:18999/v1" "$H/.config/fish/conf.d/halo.fish"
+# Under $XDG_CONFIG_HOME, where install.sh and uninstall.sh look for it.
+check "fish conf.d file" grep -q "set -gx HALO_BASE_URL http://127.0.0.1:18999/v1" "$sb/cfg/fish/conf.d/halo.fish"
 run apikey new test >/dev/null
 run export fish --write --yes >/dev/null
-check "rewritten with the key" grep -q "set -gx OPENAI_API_KEY sk-" "$H/.config/fish/conf.d/halo.fish"
-expect "a file with a key is private" "$(stat -c %a "$H/.config/fish/conf.d/halo.fish")" "600"
+check "rewritten with the key" grep -q "set -gx HALO_API_KEY sk-" "$sb/cfg/fish/conf.d/halo.fish"
+expect "a file with a key is private" "$(stat -c %a "$sb/cfg/fish/conf.d/halo.fish")" "600"
 run export env --write --yes >/dev/null
-check "env file in halo's config" grep -q "^export OPENAI_API_KEY=sk-" "$sb/cfg/halo/client.env"
+check "env file in halo's config" grep -q "^export HALO_API_KEY=sk-" "$sb/cfg/halo/client.env"
 mkdir -p "$sb/claudebin"
 printf '#!/bin/sh\necho "$@" >"%s/claude-args"\n' "$sb" >"$sb/claudebin/claude"
 chmod +x "$sb/claudebin/claude"

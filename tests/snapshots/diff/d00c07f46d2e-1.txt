@@ -3,7 +3,8 @@ rc=0
 ==> Looking for weights no longer in use
   SIZE         coder/old-Q4.gguf
   SIZE         fast/stale.gguf
-  SIZE         orphan
+  SIZE         orphan/x.gguf
+  and the folders this leaves empty: fast/ orphan/
 
   [ ok ] freed SIZE
 --- files

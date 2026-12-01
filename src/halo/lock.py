@@ -67,6 +67,10 @@ class Lock:
         self.fd = fd
         self.owner = True
         os.environ["HALO_LOCK_HELD"] = "1"
+        # Settings were read before the lock: another command may have changed
+        # slots.conf, config.env or the catalog while this one waited
+        # (HALO_LOCK_WAIT). Read them again so saving cannot undo its changes.
+        h.reload_vars()
 
     def release(self) -> None:
         if self.fd is None:

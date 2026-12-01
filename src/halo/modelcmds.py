@@ -44,8 +44,12 @@ def save_slots(h: Halo) -> None:
     for s in h.slots:
         if S.slot_spec(h, s) != "auto":
             lines.append('SPEC_%s="%s"\n' % (s, S.slot_spec(h, s)))
-    with open(h.slots_file, "w") as fh:
-        fh.write("".join(lines))
+    try:
+        mode = os.stat(h.slots_file).st_mode & 0o7777
+    except OSError:
+        mode = 0o644
+    # A crash or a full disk mid-write must not leave slots.conf half written.
+    files.atomic_write(h.slots_file, "".join(lines), prefix=".slots.", mode=mode)
 
 
 def set_slot(h: Halo, slot: str, value: str) -> None:

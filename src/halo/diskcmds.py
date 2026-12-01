@@ -11,7 +11,7 @@ import sys
 import threading
 from collections.abc import Iterator
 
-from . import jsonfmt
+from . import envfile, jsonfmt
 from . import slots as S
 from .context import Halo
 from .modelcmds import apply_slot_choice, confirm, save_slots
@@ -176,11 +176,20 @@ def models_rm(h: Halo, args: list[str]) -> None:
     if not confirm(h, "Delete %s (%s)%s?" % (d, S.human_gib(size), (", also used by" + sh) if sharers else "")):
         o.note("kept")
         return
+    errors: list[str] = []
     if os.path.islink(d):
-        os.unlink(d)  # rm -rf removes a link, not what it points to
+        try:
+            os.unlink(d)  # rm -rf removes a link, not what it points to
+        except OSError as e:
+            errors.append("%s: %s" % (d, e.strerror or e))
     else:
-        shutil.rmtree(d, ignore_errors=True)
+        def failed(_fn, path, exc):
+            errors.append("%s: %s" % (path, getattr(exc, "strerror", None) or exc))
+        shutil.rmtree(d, onexc=failed)
     h.invalidate()
+    if errors or os.path.lexists(d):
+        write_swap_config(h)
+        raise o.die("could not remove all of %s%s" % (d, (" (%s)" % errors[0]) if errors else ""))
     o.ok("removed weights for %s" % slot)
     if sharers:
         o.warn("also used by:%s - they are unavailable until the next pull" % sh)
@@ -198,6 +207,146 @@ def resolved_keep_list(h: Halo, mid: str, with_parts: bool) -> list[str]:
             if f not in (None, False):
                 out.append(jsonfmt.text(f))
     return out
+
+
+def _entry_files(e: dict) -> list[str]:
+    """Every file a resolved entry names: weights, parts and the MTP head."""
+    out = [f for f in (e.get("files") or []) if isinstance(f, str) and f] if isinstance(e.get("files"), list) else []
+    for p in e.get("parts") or [] if isinstance(e.get("parts"), list) else []:
+        f = p.get("file") if isinstance(p, dict) else None
+        if isinstance(f, str) and f:
+            out.append(f)
+    if isinstance(e.get("mtp_file"), str) and e["mtp_file"]:
+        out.append(e["mtp_file"])
+    return out
+
+
+def _json_file(path: str):
+    try:
+        with open(path) as fh:
+            return jsonfmt.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def protected_profiles(h: Halo) -> list[str]:
+    """The saved profiles whose weights clean keeps: every profile you saved
+    or imported, and whatever HALO_PROFILE_ON_AC/_ON_BATTERY name (autosaves
+    taken before a load are kept only when one of those names them)."""
+    pdir = os.path.join(h.config_dir, "profiles")
+    try:
+        names = sorted(e.name for e in os.scandir(pdir) if e.is_dir() and not e.name.startswith("."))
+    except OSError:
+        return []
+    named = {h.var("HALO_PROFILE_ON_AC"), h.var("HALO_PROFILE_ON_BATTERY")}
+    return [n for n in names if not n.startswith("autosave-") or n in named]
+
+
+def profile_keeps(h: Halo) -> tuple[dict[str, set[str]], dict[str, list[str]], set[str]]:
+    """What saved profiles need on disk, from each profile's slots.conf,
+    models.user.json and resolved.json: file names (and relative paths) ->
+    the profiles needing them; slot directories -> profiles that select a
+    model there without a resolved file list (so nothing in them can be told
+    apart); and the slot names profiles define."""
+    from .context import merge_catalog
+    names: dict[str, set[str]] = {}
+    unknown: dict[str, list[str]] = {}
+    slot_names: set[str] = set()
+    base = _json_file(h.catalog_file)
+    if not isinstance(base, dict):
+        base = {}
+    cur_res = h.resolved if isinstance(h.resolved, dict) else {}
+    for prof in protected_profiles(h):
+        pd = os.path.join(h.config_dir, "profiles", prof)
+        user = _json_file(os.path.join(pd, "models.user.json"))
+        try:
+            cat = merge_catalog(base, user) if isinstance(user, dict) else base
+        except (AttributeError, TypeError):
+            cat = base
+        slots = cat.get("slots") if isinstance(cat.get("slots"), dict) else {}
+        models = {m.get("id"): m for m in cat.get("models") or [] if isinstance(m, dict)}
+        conf = dict(envfile.read(os.path.join(pd, "slots.conf")))
+        order = list(slots) + [k[5:] for k in conf if k.startswith("SLOT_") and k[5:] not in slots]
+        slot_names.update(order)
+        res = _json_file(os.path.join(pd, "resolved.json"))
+        res = res if isinstance(res, dict) else {}
+        owner: dict[str, str] = {}
+        wanted: list[tuple[str, str]] = []
+        for slot in order:
+            d = slots.get(slot) if isinstance(slots.get(slot), dict) else {}
+            sel = conf.get("SLOT_" + slot) or (d.get("default") if isinstance(d.get("default"), str) else "")
+            if S.is_none(sel):
+                continue
+            owner.setdefault(sel, slot)
+            wanted.append((sel, owner[sel]))
+            spec = conf.get("SPEC_" + slot, "")
+            drafter = spec[len("draft:"):] if spec.startswith("draft:") else ""
+            m = models.get(sel) or {}
+            if not drafter and isinstance(m.get("drafter"), str) and m["drafter"] in models:
+                drafter = m["drafter"]
+            if drafter:
+                wanted.append((drafter, ""))
+        for mid, slot in wanted:
+            e = res.get(mid) if isinstance(res.get(mid), dict) else cur_res.get(mid)
+            fl = _entry_files(e) if isinstance(e, dict) else []
+            if not fl:
+                if slot:
+                    unknown.setdefault(slot, [])
+                    if prof not in unknown[slot]:
+                        unknown[slot].append(prof)
+                continue
+            for f in fl:
+                names.setdefault(f, set()).add(prof)
+                names.setdefault(os.path.basename(f), set()).add(prof)
+    return names, unknown, slot_names
+
+
+def _walk_all(top: str) -> Iterator[str]:
+    """Every file and symlink under top (links are not followed)."""
+    try:
+        entries = list(os.scandir(top))
+    except OSError:
+        return
+    for e in entries:
+        try:
+            if e.is_dir(follow_symlinks=False):
+                yield from _walk_all(e.path)
+            else:
+                yield e.path
+        except OSError:
+            continue
+
+
+def _emptied_dirs(h: Halo, doomed: list[str]) -> list[str]:
+    """The folders that removing `doomed` leaves empty (only parents of what
+    is removed, never the models folder itself), deepest first."""
+    gone = set(doomed)
+    memo: dict[str, bool] = {}
+
+    def empties(d: str) -> bool:
+        if d in memo:
+            return memo[d]
+        ok = True
+        try:
+            for e in os.scandir(d):
+                if e.path in gone:
+                    continue
+                if e.is_dir(follow_symlinks=False) and empties(e.path):
+                    continue
+                ok = False
+                break
+        except OSError:
+            ok = False
+        memo[d] = ok
+        return ok
+
+    cands: set[str] = set()
+    for f in doomed:
+        p = os.path.dirname(f)
+        while p.startswith(h.model_dir + "/"):
+            cands.add(p)
+            p = os.path.dirname(p)
+    return sorted((c for c in cands if c not in gone and empties(c)), key=lambda c: (-c.count("/"), c))
 
 
 def models_clean(h: Halo, args: list[str]) -> None:
@@ -232,6 +381,25 @@ def models_clean(h: Halo, args: list[str]) -> None:
         mid = S.slot_draft(h, slot)
         if mid:
             keep_in.setdefault(S.owner_slot(h, slot), []).extend(resolved_keep_list(h, mid, False))
+    # Saved profiles: their weights stay, wherever they are, unless the
+    # current setup already serves that model (any copy serves a profile).
+    prof_names, prof_unknown, _prof_slots = profile_keeps(h)
+    served_names: set[str] = set()
+    for sel in served_in:
+        for f in resolved_keep_list(h, sel, True):
+            served_names.update((f, os.path.basename(f)))
+    kept_for: list[tuple[str, list[str]]] = []
+    left: list[str] = []
+
+    def rel(f: str) -> str:
+        return f[len(h.model_dir) + 1:] if f.startswith(h.model_dir + "/") else f
+
+    def for_profiles(f: str, base: str) -> list[str] | None:
+        for k in (base, os.path.basename(f)):
+            if k in prof_names and k not in served_names:
+                return sorted(prof_names[k])
+        return None
+
     for slot in h.slots:
         d = os.path.join(h.model_dir, slot)
         if not os.path.isdir(d):
@@ -243,6 +411,21 @@ def models_clean(h: Halo, args: list[str]) -> None:
             if not doc:
                 o.note("%s: no resolved file list, skipping (run 'halo models refresh')" % slot)
             continue
+        if S.slot_model_path(h, slot) is None:
+            # resolved.json names files that are not (all) here yet, after a
+            # refresh or a profile load: what is here may be what the router
+            # serves right now.
+            skipped.append(slot)
+            if not doc:
+                o.note("%s: %s's resolved files are not all downloaded; keeping what is there "
+                       "(run 'halo models pull %s' first)" % (slot, sel, slot))
+            continue
+        if slot in prof_unknown:
+            skipped.append(slot)
+            if not doc:
+                o.note("%s: profile %s selects a model here with no resolved file list; skipping"
+                       % (slot, ", ".join(prof_unknown[slot])))
+            continue
         keep = list(keep_in.get(slot, []))
         if not served_in.get(sel) or served_in[sel] == slot:
             keep += own
@@ -252,31 +435,73 @@ def models_clean(h: Halo, args: list[str]) -> None:
                 continue
             base = f[len(d) + 1:] if f.startswith(d + "/") else f
             if base not in keep_set and os.path.basename(f) not in keep_set:
-                doomed.append(f)
+                profs = for_profiles(f, base)
+                if profs:
+                    kept_for.append((f, profs))
+                else:
+                    doomed.append(f)
+    # Folders of slots that no longer exist: their weights go, unless a
+    # profile uses them; halo's download records go with them; anything
+    # else in there is yours, and is left alone.
     for d in subdirs(h.model_dir):
-        if S.valid_slot(h, os.path.basename(d)):
+        name = os.path.basename(d)
+        if S.valid_slot(h, name):
             continue
-        doomed.append(d)
+        if name in prof_unknown:
+            skipped.append(name)
+            if not doc:
+                o.note("%s: profile %s selects a model here with no resolved file list; skipping"
+                       % (name, ", ".join(prof_unknown[name])))
+            continue
+        meta = os.path.join(d, ".cache")
+        if os.path.isdir(meta) and not os.path.islink(meta):
+            doomed.append(meta)
+        for f in _walk_all(d):
+            if f.startswith(meta + "/"):
+                continue
+            if f.endswith(".gguf"):
+                base = f[len(d) + 1:]
+                profs = for_profiles(f, base)
+                if profs:
+                    kept_for.append((f, profs))
+                else:
+                    doomed.append(f)
+            else:
+                left.append(f)
+    empty = _emptied_dirs(h, doomed)
 
-    def rel(f: str) -> str:
-        return f[len(h.model_dir) + 1:] if f.startswith(h.model_dir + "/") else f
+    def report_kept() -> None:
+        for f, profs in kept_for:
+            o.note("kept for profile %s: %s" % (", ".join(profs), rel(f)))
+        for f in left:
+            o.note("left alone (not model weights): %s" % rel(f))
 
     if doc:
         rows = [{"bytes": du_b(f), "path": rel(f)} for f in doomed]
         o.line(jsonfmt.pretty({"model_dir": h.model_dir, "doomed": rows, "freed": sum(r["bytes"] for r in rows),
-                               "skipped": [s for s in skipped if s]}))
+                               "skipped": [s for s in skipped if s],
+                               "empty_dirs": [rel(d) + "/" for d in empty],
+                               "kept_for_profiles": [{"path": rel(f), "profiles": p} for f, p in kept_for],
+                               "left": [rel(f) for f in left]}))
         return
+    report_kept()
     if not doomed:
         o.ok("nothing to clean")
         return
     freed = 0
+    sizes: dict[str, int] = {}
     for f in doomed:
-        size = du_b(f)
+        size = sizes[f] = du_b(f)
         freed += size
         if h.json:
             o.event("doomed", {"path": rel(f), "bytes": size})
         else:
             o.line("  %-10s %s" % (S.human_gib(size), rel(f)))
+    if empty:
+        if h.json:
+            o.event("empty_dirs", {"paths": [rel(d) + "/" for d in empty]})
+        else:
+            o.note("and the folders this leaves empty: %s" % " ".join(rel(d) + "/" for d in empty))
     o.blank()
     if dry or not h.yes:
         o.note("Would free %s" % S.human_gib(freed))
@@ -286,23 +511,33 @@ def models_clean(h: Halo, args: list[str]) -> None:
     if not confirm(h, "Remove these?"):
         o.note("kept")
         return
+    failed: list[str] = []
     for f in doomed:
-        if f.startswith(h.model_dir + "/"):
-            if os.path.isdir(f) and not os.path.islink(f):
-                shutil.rmtree(f, ignore_errors=True)
-            else:
-                try:
-                    os.unlink(f)
-                except OSError:
-                    pass
-        else:
+        if not f.startswith(h.model_dir + "/"):
             o.warn("refusing to remove %s" % f)
-    # Quant subdirectories emptied above would otherwise linger.
-    subprocess.run(["find", h.model_dir, "-mindepth", "1", "-type", "d", "-empty", "-delete"],
-                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            continue
+        try:
+            if os.path.isdir(f) and not os.path.islink(f):
+                shutil.rmtree(f)
+            else:
+                os.unlink(f)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            failed.append(f)
+            freed -= sizes.get(f, 0)
+            o.warn("could not remove %s: %s" % (rel(f), e.strerror or e))
+    # Only the folders emptied above, as listed; nothing else is touched.
+    for d in empty:
+        try:
+            os.rmdir(d)
+        except OSError:
+            pass
     h.invalidate()
-    o.ok("freed %s" % S.human_gib(freed))
+    o.ok("freed %s" % S.human_gib(max(0, freed)))
     write_swap_config(h)
+    if failed:
+        raise o.die("could not remove %d of %d path(s)" % (len(failed), len(doomed)))
 
 
 # -- models pull -----------------------------------------------------------------------
@@ -311,15 +546,41 @@ class Pull:
     def __init__(self) -> None:
         self.failed = 0
         self.pending_kib = 0
+        self.reserved_kib: dict[str, int] = {}
 
 
-def check_disk_space(h: Halo, mid: str, st: Pull) -> bool:
+def bytes_present(h: Halo, mid: str, target: str) -> int:
+    """What of a model is already in target: its finished files and hf's
+    partial downloads (which resume)."""
+    have = 0
+    names = S.resolved_files(h, mid) + [f for _r, _p, f in S.resolved_parts(h, mid) if f]
+    for f in dict.fromkeys(names):
+        p = os.path.join(target, f)
+        try:
+            if os.path.isfile(p):
+                have += os.path.getsize(p)
+        except OSError:
+            pass
+    cache = os.path.join(target, ".cache", "huggingface", "download")
+    if os.path.isdir(cache):
+        for x in find_iter(cache):
+            if x.endswith(".incomplete"):
+                try:
+                    have += os.lstat(x).st_size
+                except OSError:
+                    pass
+    return have
+
+
+def check_disk_space(h: Halo, mid: str, st: Pull, target: str = "") -> bool:
     o = h.out
     need_t = S.resolved_get(h, mid, "bytes") or "0"
     try:
         need = int(need_t)
     except ValueError:
         return True
+    if target:
+        need -= bytes_present(h, mid, target)
     if need <= 0:
         return True
     row = df_row(h.model_dir, "-Pk")
@@ -340,6 +601,7 @@ def check_disk_space(h: Halo, mid: str, st: Pull) -> bool:
         o.note("Free space, or pick a smaller quant: HALO_QUANT_BUDGET_GIB=20 halo models refresh")
         return False
     st.pending_kib += need_kib
+    st.reserved_kib[mid] = need_kib
     return True
 
 
@@ -462,7 +724,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.bad("%s: no files resolved for %s; try 'halo models refresh %s'" % (slot, sel, slot))
             st.failed += 1
             continue
-        if not check_disk_space(h, sel, st):
+        if not check_disk_space(h, sel, st, os.path.join(h.model_dir, owner)):
             st.failed += 1
             continue
         o.say("Downloading %s = %s  (%s, %d file(s))" % (slot, sel, S.resolved_get(h, sel, "quant") or "?", len(includes)))
@@ -505,8 +767,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.bad("%s: download exited with code %d" % (slot, rc))
             o.note("Re-run 'halo models pull %s' to resume." % slot)
             st.failed += 1
-            if total > 0:
-                st.pending_kib = max(0, st.pending_kib - total // 1024)
+            st.pending_kib = max(0, st.pending_kib - st.reserved_kib.pop(sel, 0))
         if S.slot_model_path(h, slot) is not None:
             o.ok("%s ready" % slot)
         else:
@@ -529,7 +790,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.ok("%s: draft %s already downloaded" % (slot, mid))
             continue
         inc = S.resolved_files(h, mid)
-        if not check_disk_space(h, mid, st):
+        if not check_disk_space(h, mid, st, dd):
             st.failed += 1
             continue
         o.say("Downloading draft %s for %s" % (mid, slot))

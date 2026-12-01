@@ -96,11 +96,36 @@ class Halo:
         self.env_keys = {k for k in env if k.startswith("HALO_")}
         self.vars = self._load_vars(env)
         self.gtt_gib = self._detect_gtt()
-        # Defaults that depend on the files (and the machine), set after reading them.
-        if not self.vars.get("HALO_MEMORY_MAX"):
-            self.vars["HALO_MEMORY_MAX"] = "%dG" % (self.gtt_gib + 4)
-        if not self.vars.get("HALO_CTX_SIZES"):
-            self.vars["HALO_CTX_SIZES"] = "32768 65536 131072 262144"
+        self._finish_vars(self.vars)
+        # What the files said, to tell this command's own changes apart from
+        # changes another halo made while this one waited for the lock.
+        self._vars_loaded = dict(self.vars)
+
+    def _finish_vars(self, v: dict[str, str]) -> None:
+        """Defaults that depend on the files (and the machine), set after reading them."""
+        if not v.get("HALO_MEMORY_MAX"):
+            v["HALO_MEMORY_MAX"] = "%dG" % (self.gtt_gib + 4)
+        if not v.get("HALO_CTX_SIZES"):
+            v["HALO_CTX_SIZES"] = "32768 65536 131072 262144"
+
+    def reload_vars(self) -> None:
+        """Read slots.conf and config.env again (after taking the lock): what
+        another command wrote meanwhile is kept, and only the settings this
+        command already changed in memory stay as this command set them. The
+        catalog and resolved.json are read again too."""
+        fresh = self._load_vars(self.environ)
+        self._finish_vars(fresh)
+        merged = dict(fresh)
+        old = self._vars_loaded
+        for k in set(old) | set(self.vars):
+            if self.vars.get(k) != old.get(k) or (k in self.vars) != (k in old):
+                if k in self.vars:
+                    merged[k] = self.vars[k]
+                else:
+                    merged.pop(k, None)
+        self.vars = merged
+        self._vars_loaded = fresh
+        self.invalidate()
 
     def invalidate(self) -> None:
         """Forget what was read from the catalog, resolved.json and the disk,
