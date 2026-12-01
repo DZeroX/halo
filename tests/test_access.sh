@@ -769,14 +769,26 @@ try:
                                                  "fatal: Could not read from remote repository.\n" % url)
             sha, why = _setup.remote_head(sec)
             assert sha == "" and "SECRET" not in why and "Could not resolve host" in why, why
-            assert _setup.safe_url(sec) == "https://bob:***@example.invalid/r.git"
+            assert _setup.safe_url(sec) == "https://***@example.invalid/r.git"
             assert _setup.safe_url("ssh://git@github.com/o/r.git") == "ssh://git@github.com/o/r.git", "a login stays"
+            assert _setup.safe_url("git@github.com:o/r.git") == "git@github.com:o/r.git"
             assert _setup.safe_url("https://h/r.git?access_token=XYZ") == "https://h/r.git?***"
-            assert _setup.safe_url("bob:TOK@host:o/r.git") == "bob:***@host:o/r.git"
+            assert _setup.safe_url("bob:TOK@host:o/r.git") == "***@host:o/r.git"
+            assert _setup.safe_url("https://ghp_TOKEN@github.com/o/r") == "https://***@github.com/o/r", "token as user"
+            assert "pa/ss" not in _setup.safe_url("https://bob:pa/ss@host/r.git"), _setup.safe_url("https://bob:pa/ss@host/r.git")
+            # git's own text, with the user part already dropped by git, still loses the query.
+            assert "XYZ" not in _setup.redact("fatal: unable to access 'https://h/r.git?access_token=XYZ/': x")
+            # ssh's reason wins over a warning and git's generic trailer.
+            _setup.ls_remote_head = lambda url: (128, "", "Warning: Permanently added 'h' (ED25519)\n"
+                                                 "git@h: Permission denied (publickey).\n"
+                                                 "fatal: Could not read from remote repository.\n\n"
+                                                 "Please make sure you have the correct access rights\n"
+                                                 "and the repository exists.\n")
+            why = _setup.remote_head("git@h:o/r.git")[1]
+            assert "Permission denied" in why, why
             assert "SECRET" not in _setup.clone_failure(sec, "x")
             _setup.ls_remote_head = real_cap2
             # A URL that looks like an option is never taken as one (local, no network).
-            # A URL that looks like an option is never taken as one.
             assert _setup.remote_head("--upload-pack=touch " + os.path.join(sb, "pwned"))[0] == ""
             assert not os.path.exists(os.path.join(sb, "pwned"))
         finally:

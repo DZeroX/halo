@@ -834,30 +834,42 @@ def fetch_newest(d: str) -> bool:
     return git("-C", d, "fetch", "--depth", "1", "origin", "HEAD") == 0
 
 
+# A URL's user part (scheme://user[:secret]@, up to the last @ before the
+# path, so a secret with / or ? in it is covered) and its query string.
+_URL_USER = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<user>[^\s'\"]*)@(?=[^\s'\"@/]+)")
+_URL_QUERY = re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"?]*)\?[^\s'\"]*")
+_SCP_USER = re.compile(r"^(?P<user>[^@/:\s]+(?::[^@/\s]*)?)@(?P<rest>[^/:\s]+:.*)$")
+
+
+def redact(text: str) -> str:
+    """text for messages, with what may be a secret in any URL in it left out:
+    the user part (a password or a token, also one written as the user name)
+    and the query string. Only a plain git@ login stays, so the URL works."""
+    def user(m):
+        return m.group(0) if m.group("user") == "git" else m.group("scheme") + "***@"
+    text = _URL_QUERY.sub(lambda m: m.group("head") + "?***", text)
+    return _URL_USER.sub(user, text)
+
+
 def safe_url(url: str) -> str:
-    """url for messages, with secrets left out: a password or token after the
-    user name (user:secret@, also in user:secret@host:path) and the query
-    string. A plain login (git@host) stays, so the URL still works."""
-    try:
-        p = urllib.parse.urlsplit(url)
-    except ValueError:
-        p = None
-    if p is not None and p.scheme and p.netloc:
-        netloc = p.netloc
-        if "@" in netloc:
-            user, host = netloc.rsplit("@", 1)
-            netloc = "%s@%s" % (user.split(":", 1)[0] + (":***" if ":" in user else ""), host)
-        return urllib.parse.urlunsplit(p._replace(netloc=netloc, query="***" if p.query else ""))
-    m = re.match(r"([^@/:]+):[^@/]*@(.*)$", url)          # scp-like user:secret@host:path
-    return "%s:***@%s" % (m.group(1), m.group(2)) if m else url
+    """url for messages (see redact); scp-like user@host:path too."""
+    m = _SCP_USER.match(url)
+    if m and "://" not in url:
+        return url if m.group("user") == "git" else "***@" + m.group("rest")
+    return redact(url)
 
 
 def ls_remote_head(url: str) -> tuple[int, str, str]:
     """git ls-remote url HEAD: (exit code, output, error output)."""
-    # Never a password prompt: halo asks only to explain or compare.
-    env = dict(git_env(), GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    # Never a prompt: halo asks only to explain or compare. No terminal
+    # prompt, no credential manager dialog, no askpass helper, and ssh in
+    # batch mode (no passphrase or host-key question).
+    env = {k: v for k, v in git_env().items() if k not in ("GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE")}
+    env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
+               GIT_SSH_COMMAND=(env.get("GIT_SSH_COMMAND") or "ssh") + " -o BatchMode=yes")
     try:
-        r = subprocess.run(["git", "ls-remote", "--", url, "HEAD"], stdin=subprocess.DEVNULL, capture_output=True,
+        r = subprocess.run(["git", "-c", "core.askPass=", "ls-remote", "--", url, "HEAD"], stdin=subprocess.DEVNULL,
+                           capture_output=True,
                            text=True, errors="replace", env=env, timeout=60)
         return r.returncode, r.stdout, r.stderr
     except subprocess.TimeoutExpired:
@@ -872,11 +884,17 @@ def remote_head(url: str) -> tuple[str, str]:
     shown = safe_url(url)
     rc, out, err = ls_remote_head(url)
     if rc != 0:
-        generic = ("fatal: Could not read from remote repository.", "Please make sure you have the correct access")
-        lines = [ln.strip() for ln in err.replace(url, shown).splitlines()
-                 if ln.strip() and not ln.strip().startswith(generic)]
-        # The first fatal line is the cause; later ones are git's generic trailer.
-        said = ([ln for ln in lines if ln.startswith("fatal:")] or lines or ["no answer"])[0]
+        generic = ("fatal: Could not read from remote repository.", "Please make sure you have the correct access",
+                   "and the repository exists.")
+        lines = [ln.strip() for ln in redact(err.replace(url, shown)).splitlines() if ln.strip()]
+        cause = [ln for ln in lines if not ln.startswith(generic)
+                 and not ln.lower().startswith(("warning:", "hint:"))]
+        # The first fatal line is the cause; without one, the last other line
+        # (ssh's 'Permission denied', say); git's generic trailer last of all.
+        fatal = [ln for ln in cause if ln.startswith("fatal:")]
+        said = fatal[0] if fatal else (cause[-1] if cause else (lines[0] if lines else "no answer"))
+        if "terminal prompts disabled" in said or "BatchMode" in said:
+            said = "it asks for credentials, and this check does not prompt for them"
         return "", "git could not read %s (%s)" % (shown, said)
     for line in out.splitlines():
         sha, _, ref = line.partition("\t")
@@ -906,8 +924,8 @@ def fetch_failure(d: str, what: str) -> str:
 
 def clone_failure(url: str, what: str) -> str:
     why = remote_head(url)[1]
-    return "could not clone %s: %s" % (what, why or "%s answers, so the clone failed here (see git's output above)"
-                                       % safe_url(url))
+    return "could not clone %s: %s" % (what, why or "%s answers, so the clone failed on this machine (git's own "
+                                       "message says why)" % safe_url(url))
 
 
 def aux_only_flag(name: str) -> str:
@@ -1128,6 +1146,7 @@ def update_check(h: Halo) -> None:
     # The commit the installed binaries came from: after a failed or refused
     # build the clone already sits at the newer commit.
     local = installed_report_sha(h)
+    built = os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK)
     # What halo update fetches from: the clone's own origin; the setting only
     # when there is no clone to update (update clones afresh from it).
     llama_problem = remote_why = ""
@@ -1226,6 +1245,7 @@ def update_check(h: Halo) -> None:
             return v or None
         report = {
             "llama_cpp": {"local": n(local), "remote": n(remote), "update": bool(local and remote and local != remote),
+                          "built": built,
                           "problem": n(llama_problem or (remote_why if local else "")),
                           "last_known_good": n(lkg), "can_rollback": bool(lkg and lkg != local), "tested": n(pin_cpp),
                           "tested_applies": pin_status["applies"]},
@@ -1242,8 +1262,10 @@ def update_check(h: Halo) -> None:
         o.line(jsonfmt.pretty(report))
         return
     o.say("llama.cpp")
-    if not local:
+    if not built:
         o.warn("not built yet: halo setup" + ("; first: %s" % llama_problem if llama_problem else ""))
+    elif not local and not llama_problem:
+        o.warn("installed, but halo has no record of the commit it was built from")
     elif llama_problem or not remote:
         o.warn(llama_problem or remote_why)
     elif local == remote:
