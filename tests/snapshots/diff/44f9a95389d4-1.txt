@@ -2,6 +2,7 @@ $ halo --yes apikey revoke two
 rc=0
   [ ok ] revoked 'two'
   [warn] created the API key 'local': that was the last key, and the router always requires one. halo, the app and the guard use it by themselves; clients you set up by hand need it too: halo apikey show local, or halo export <client> --write
+  [warn] could not reload systemd user units; run: systemctl --user daemon-reload
   Takes effect when the router starts.
 --- files
 cfg/fish/conf.d/halo.fish e98aff4234796d26

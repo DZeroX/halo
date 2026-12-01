@@ -20,6 +20,7 @@ import time
 from typing import Any
 
 from . import jsonfmt
+from . import slots as S
 from .context import Halo
 
 
@@ -132,16 +133,18 @@ def missing_server_flags(h: Halo, binary: str) -> list[str] | None:
 def swap_validates(binary: str, config: str) -> tuple[bool, str]:
     """Whether a llama-swap accepts the config (llama-swap -validate)."""
     env = dict(os.environ)
-    # The API key macros are filled from apikeys.env at service start.
-    # The keys the router starts with: router.env, next to the config.
+    # The keys the router starts with: router.env, next to the config; a
+    # config halo wrote before router.env existed took them from apikeys.env.
+    cfg_dir = os.path.dirname(config)
     try:
-        with open(os.path.join(os.path.dirname(config), "router.env"), encoding="utf-8", errors="replace") as fh:
+        with open(os.path.join(cfg_dir, "router.env"), encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 k, sep, v = line.rstrip("\n").partition("=")
                 if sep and k.startswith("HALO_KEY_"):
                     env[k] = v
     except OSError:
-        pass
+        for name, value in S.apikey_items(None, os.path.join(cfg_dir, "apikeys.env")):
+            env["HALO_KEY_" + name] = value
     try:
         r = subprocess.run([binary, "-validate", "-config", config], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, env=env, timeout=60)

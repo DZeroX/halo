@@ -1,6 +1,7 @@
 $ halo --yes expose lan
 rc=0
   [ ok ] router will listen on 0.0.0.0:1
+  [warn] could not reload systemd user units; run: systemctl --user daemon-reload
   Takes effect when the router starts.
   If a firewall is active, you may need to open the port yourself, e.g.:
     sudo ufw allow 1/tcp      or      sudo firewall-cmd --add-port=1/tcp

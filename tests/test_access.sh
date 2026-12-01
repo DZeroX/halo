@@ -280,12 +280,13 @@ check "  revoking one CR-ended key keeps the next" bash -c "! grep -qxF sk-cr1 '
 cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
 # A key starting with '#' would be a comment in the servers' key file.
 printf 'HALO_KEY_hash=#s3cret\n' >>"$sb/cfg/halo/apikeys.env"
-run _regen >/dev/null
+out=$(run _regen 2>&1)
 check "a key starting with # is not used" bash -c "! grep -qF '#s3cret' '$keys' && ! grep -qF '#s3cret' '$sb/cfg/halo/router.env'"
+check "  and halo says which line it ignores" grep -q "HALO_KEY_hash not used" <<<"$out"
 cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
 # Before halo writes upstream.keys, the app and the guard read apikeys.env by the same rules.
 fb="$sb/fallback"; mkdir -p "$fb/halo"
-printf 'HALO_KEY_a=sk-old\nHALO_KEY_a="sk-new"\n' >"$fb/halo/apikeys.env"
+printf 'HALO_KEY_a=sk-old\nHALO_KEY_a="sk-new"\nHALO_KEY_a=sk-\xff\n' >"$fb/halo/apikeys.env"
 check "the app's fallback: the last line per name, one pair of quotes" env XDG_CONFIG_HOME="$fb" python3 - "$repo" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1] + "/gui")

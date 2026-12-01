@@ -2,6 +2,7 @@ $ halo --json apikey new
 rc=0
 {"ev":"ok","msg":"created key 'key2'"}
 {"ev":"key","name":"key2","key":"sk-KEY"}
+{"ev":"warn","msg":"could not reload systemd user units; run: systemctl --user daemon-reload"}
 {"ev":"note","msg":"Takes effect when the router starts."}
 {"ev":"done","rc":0}
 --- files

@@ -169,12 +169,14 @@ stage "$SHARED"
 snap start-no-config start
 ready
 snap start start
+check "start writes the unit this halo makes" grep -q "EnvironmentFile=-$sb/cfg/halo/router.env" "$sb/cfg/systemd/user/halo-swap.service"
 snap start-already start
 SNAP_FILTER="sed /^==>.Memory/q" snap status-text status
 # The memory figures are this machine's, read live.
 SNAP_FILTER="sed -E s/\"(total|available|swap_total|swap_used)\":.[0-9]+/\"\1\":N/" snap status-json --json status
 snap stop stop
 snap stop-not-running stop
+rm -f "$sb/cfg/systemd/user/halo-swap.service"    # start wrote it; this case has none
 snap enable-no-unit enable
 snap restart restart
 check "restart wrote the unit" test -f "$sb/cfg/systemd/user/halo-swap.service"

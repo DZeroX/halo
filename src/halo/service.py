@@ -76,8 +76,8 @@ def setup_service(h: Halo, quiet: bool = False) -> None:
     with open(os.path.join(h.unit_dir, h.service), "w") as fh:
         fh.write(router_unit(h))
     if systemctl("daemon-reload") != 0:
-        if not quiet:
-            o.warn("could not reload systemd user units; run: systemctl --user daemon-reload")
+        # Always said: the unit just written does not apply until it is reloaded.
+        o.warn("could not reload systemd user units; run: systemctl --user daemon-reload")
     if not quiet:
         o.ok("installed %s" % h.service)
 
@@ -108,6 +108,11 @@ def cmd_start(h: Halo, args: list[str]) -> None:
     import shutil
     if shutil.which("ss") and port_in_use(h.var("HALO_PORT")):
         raise o.die("port %s is already in use. Stop the other process or change HALO_PORT." % h.var("HALO_PORT"))
+    if not os.path.isfile(h.router_env_file):
+        # A config halo wrote before router.env existed: write it now, so the
+        # unit below has the keys to load.
+        write_swap_config(h)
+    setup_service(h, quiet=True)      # the unit as this halo writes it
     clear_start_limit(h)
     if systemctl("start", h.service, quiet=False) != 0:
         raise o.die("failed to start. Check: halo logs")

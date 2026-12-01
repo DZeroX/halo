@@ -91,6 +91,10 @@ def write_upstream_keys(h: Halo) -> None:
     Authorization header, so requests through it still pass."""
     items = S.apikey_items(h)
     keys = [v for _n, v in items]
+    ignored = sorted(S.apikey_filled(h) - {n for n, _v in items})
+    if ignored:
+        notice(h, "apikeys.env: %s not used: a key must be printable ASCII without spaces, quotes or a "
+                  "backslash, and not start with '#'" % ", ".join("HALO_KEY_" + n for n in ignored))
     if not keys:
         # An empty file would let llama-server run with no key at all (and
         # stop sd-server from starting): refuse instead.
@@ -106,7 +110,9 @@ def write_swap_config(h: Halo) -> None:
     created = ensure_api_key(h)
     if created:
         notice(h, created_key_note(created))
-    # Render first: if it fails, the key files and the config stay a pair.
+    # Render before the key files: if it fails, router.env, upstream.keys and
+    # the config stay a pair (a key ensure_api_key just made waits for the
+    # next write).
     text = render(h)
     write_upstream_keys(h)
     for sub in ("output", "dgl", "models"):

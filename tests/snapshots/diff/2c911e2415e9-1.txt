@@ -1,6 +1,7 @@
 $ halo --json expose local
 rc=0
 {"ev":"ok","msg":"router will listen on 127.0.0.1:1"}
+{"ev":"warn","msg":"could not reload systemd user units; run: systemctl --user daemon-reload"}
 {"ev":"note","msg":"Takes effect when the router starts."}
 {"ev":"done","rc":0}
 --- files

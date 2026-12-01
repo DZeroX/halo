@@ -272,7 +272,7 @@ def first_key(text, env_file):
     seen = {}
     for line in lines:
         m = re.match(r"^[ \t]*HALO_KEY_([A-Za-z0-9_]*)[ \t]*=(.*)$", line)
-        if m:
+        if m and "\ufffd" not in line:   # a line that is not UTF-8 is skipped, as halo does
             v = m.group(2).strip(" \t")
             if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
                 v = v[1:-1]

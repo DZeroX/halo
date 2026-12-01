@@ -43,7 +43,7 @@ def cmd_apikey(h: Halo, args: list[str]) -> None:
             o.line(jsonfmt.pretty({"file": h.apikeys_file, "keys": names, "required": bool(names)}))
             return
         if not names:
-            o.note("no API keys yet: halo creates one ('local') the next time it writes the router config "
+            o.note("no API keys yet: halo creates one the next time it writes the router config "
                    "(halo restart), or make one now: halo apikey new")
         else:
             for n in names:

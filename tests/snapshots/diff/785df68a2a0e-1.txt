@@ -1,6 +1,7 @@
 $ halo --yes apikey revoke one
 rc=0
   [ ok ] revoked 'one'
+  [warn] could not reload systemd user units; run: systemctl --user daemon-reload
   Takes effect when the router starts.
 --- files
 cfg/fish/conf.d/halo.fish e98aff4234796d26

@@ -5,6 +5,7 @@ rc=0
     sk-KEY
 
   Shown once here; 'halo apikey show my_key' prints it again.
+  [warn] could not reload systemd user units; run: systemctl --user daemon-reload
   Takes effect when the router starts.
 --- files
 cfg/fish/conf.d/halo.fish e98aff4234796d26

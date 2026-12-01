@@ -3,7 +3,7 @@ rc=0
 --- stdout
 {
   "service": {
-    "installed": false,
+    "installed": true,
     "active": true,
     "enabled": false,
     "failed": false,
