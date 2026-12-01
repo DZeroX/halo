@@ -12,9 +12,10 @@ cfg/halo/llama-swap.yaml d7496302bce803ee
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 943ca65f15153742
 cfg/halo/resolved.json 6c9551b4ee27994a
+cfg/halo/router.env 05e09703abfe6cfc
 cfg/halo/slots.conf 95e39509905bcef2
 cfg/halo/upstream.keys 43378d7a4c351496
-cfg/systemd/user/halo-swap.service 494cf95dc444efc2
+cfg/systemd/user/halo-swap.service 1efccd9dfe1ac429
 data/halo/models/coder/q.gguf e3b0c44298fc1c14
 data/halo/models/embed/e.gguf e3b0c44298fc1c14
 home/.aider.conf.yml 1b2652ef2ec7d79f

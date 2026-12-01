@@ -258,17 +258,23 @@ def open_db(path):
 
 
 def api_key():
-    """The first key in halo's apikeys.env, as halo itself sends it
-    (slots.apikey_first): the router requires one whenever keys exist."""
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    try:
-        with open(os.path.join(base, "halo", "apikeys.env"), encoding="utf-8") as fh:
-            for line in fh.read().splitlines():
-                m = re.match(r"^HALO_KEY_[A-Za-z0-9_]*=(.*)$", line)
-                if m:
-                    return m.group(1) or None
-    except OSError:
-        pass
+    """The key halo sends: the first line of upstream.keys, written by halo
+    from apikeys.env with its one reader (slots.apikey_items). Before halo
+    has written it, apikeys.env's first plain key."""
+    base = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "halo")
+    for name in ("upstream.keys", "apikeys.env"):
+        try:
+            with open(os.path.join(base, name), "rb") as fh:
+                text = fh.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        for line in re.split(r"\r\n|\r|\n", text):
+            if name == "apikeys.env":
+                m = re.match(r"^[ \t]*HALO_KEY_[A-Za-z0-9_]*[ \t]*=(.*)$", line)
+                line = m.group(1).strip(" \t").strip("'\"") if m else ""
+            if re.fullmatch(r"[!#-&(-\[\]-~]+", line):
+                return line
+        return None
     return None
 
 

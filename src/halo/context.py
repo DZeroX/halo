@@ -80,6 +80,9 @@ class Halo:
         self.apikeys_file = os.path.join(self.config_dir, "apikeys.env")
         # The same keys, one per line, for the model servers' --api-key-file.
         self.upstream_keys_file = os.path.join(self.config_dir, "upstream.keys")
+        # The keys halo read from apikeys.env, as plain NAME=value lines for
+        # the service's EnvironmentFile: systemd never parses the hand-edited file.
+        self.router_env_file = os.path.join(self.config_dir, "router.env")
         self.lock_file = os.path.join(self.config_dir, ".halo.lock")
         self.resolver = os.path.join(self.home_dir, "halo-resolve")
         self.metrics = os.path.join(self.home_dir, "halo-metrics")

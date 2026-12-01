@@ -108,7 +108,7 @@ packages, does not write to `/etc`, and does not rebuild your initramfs.
 | Written | |
 |---|---|
 | `~/.local/share/halo/` | the program (`halo` and its Python package in `src/`, `halo-resolve`, `halo-metrics`, `halo-mcp`, `upstream.lock.json`, `models.json`, `uninstall.sh`) and the desktop app, and the tests (`tests/`); what `setup`/`update` installed (`upstream.installed.json`); cached GGUF header facts (`cache/`); llama.cpp, whisper.cpp and stable-diffusion.cpp sources and binaries; llama-swap; models; the optional Hugging Face venv; benchmark history (`bench.jsonl`), recorded telemetry (`telemetry.sqlite`) and saved chats (`chats/`, private); your LoRAs (`loras/<slot>/`); a marker per running image or video job (`busy/`) that tells the guard not to unload that model; and sd-server's own folders (`sd-server/`: its scripts, previews and model catalog) |
-| `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600, and the same keys for the model servers in `upstream.keys`, mode 600), and `client.env` from `halo export env` |
+| `~/.config/halo/` | catalog, slot choices, settings (`config.env`), your catalog additions and per-model flags (`models.user.json`), resolved quants, the generated router config, profiles, API keys (`apikeys.env`, mode 600; halo writes the keys it reads there to `router.env` for the router and `upstream.keys` for the model servers, both mode 600), and `client.env` from `halo export env` |
 | `~/.config/systemd/user/halo-swap.service` | the router, a **user** unit, not a system one |
 | `~/.config/systemd/user/halo-monitor.service` | only after `halo monitor enable`: the telemetry recorder and guard |
 | `~/.local/share/applications/halo.desktop`, `~/.local/share/icons/.../halo.svg` | only after `halo gui --install-desktop` |
@@ -710,8 +710,12 @@ program or web page that can reach the port could load models here. When
 there is no key, halo creates one named `local` as it writes the router
 config (setup, update, restart, expose, any model change) and says so;
 revoking the last key replaces it with a new `local` one. Keys are
-kept in `~/.config/halo/apikeys.env` (mode 600) and reach llama-swap as
-environment variables, so `llama-swap.yaml` never contains them. The model
+kept in `~/.config/halo/apikeys.env` (mode 600). halo reads that file one
+way only and writes what it found to `router.env`, which the service loads
+into llama-swap's environment, and `upstream.keys`; `llama-swap.yaml` never
+contains them. A value must be printable ASCII without spaces, quotes or a
+backslash (halo's own keys always are); halo leaves any other line in the
+file but does not use it. The model
 servers behind the router (llama-server, sd-server) each listen on their own
 loopback port and require the same keys, from `~/.config/halo/upstream.keys`
 (mode 600, rewritten with every key change): a web page or another program

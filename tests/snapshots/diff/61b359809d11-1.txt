@@ -11,6 +11,7 @@ cfg/halo/config.env 34ea88c8416327fb
 cfg/halo/llama-swap.yaml 645a776929d92e3a
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/resolved.json 03825ff1d992d7fd
+cfg/halo/router.env 66163caf347e6092
 cfg/halo/slots.conf 95e39509905bcef2
 cfg/halo/upstream.keys cedba503c267af72
 data/halo/models/coder/q.gguf e3b0c44298fc1c14

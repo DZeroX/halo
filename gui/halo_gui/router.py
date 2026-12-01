@@ -20,39 +20,37 @@ _key_cache = (None, None)
 
 
 def api_key():
-    """The first key from halo's apikeys.env, when the router requires one.
-    Read again only when the file changes: every request asks."""
+    """The key halo sends: the first line of upstream.keys, which halo writes
+    from apikeys.env with its one reader (slots.apikey_items), so the app
+    never parses the hand-edited file itself. Before halo has written it
+    (an install that has not regenerated its config yet), apikeys.env's
+    first plain key. Read again only when the file changes."""
     global _key_cache
-    path = os.path.join(paths.config_dir(), "apikeys.env")
-    try:
-        st = os.stat(path)
-        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
-    except OSError:
+    cfg = paths.config_dir()
+    for name in ("upstream.keys", "apikeys.env"):
+        path = os.path.join(cfg, name)
+        try:
+            st = os.stat(path)
+            break
+        except OSError:
+            continue
+    else:
         _key_cache = (None, None)
         return None
+    stamp = (path, st.st_mtime_ns, st.st_size, st.st_ino)
     if _key_cache[0] == stamp:
         return _key_cache[1]
     key = None
-    seen = {}
     try:
         with open(path, "rb") as fh:
-            raw = fh.read()
-        # As halo's slots.apikey_items reads them: lines split on \n only,
-        # a line that is not UTF-8 skipped, the last line for a name wins,
-        # one pair of quotes dropped, and only KEY_VALUE characters count.
-        for bline in raw.split(b"\n"):
-            try:
-                line = bline.decode("utf-8").rstrip("\r")
-            except UnicodeDecodeError:
-                continue
-            m = re.match(r"^HALO_KEY_([A-Za-z0-9_]*)=(.*)$", line)
-            if not m:
-                continue
-            v = m.group(2).strip()
-            if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
-                v = v[1:-1]
-            seen[m.group(1)] = v
-        key = next((v for v in seen.values() if re.fullmatch(r"[A-Za-z0-9._~+/=-]+", v)), None)
+            text = fh.read().decode("utf-8", "replace")
+        for line in re.split(r"\r\n|\r|\n", text):
+            if path.endswith("apikeys.env"):
+                m = re.match(r"^[ \t]*HALO_KEY_[A-Za-z0-9_]*[ \t]*=(.*)$", line)
+                line = m.group(1).strip(" \t").strip("'\"") if m else ""
+            if re.fullmatch(r"[!#-&(-\[\]-~]+", line):
+                key = line
+                break
     except OSError:
         pass
     _key_cache = (stamp, key)

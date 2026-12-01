@@ -1233,7 +1233,12 @@ class GenTab(QWidget):
             s = st.get("status")
             if s == "completed":
                 self.timer.stop()
-                h, _gen = self.halo()
+                try:
+                    h, _gen = self.halo()
+                except Exception:
+                    h = None
+                if h is None:
+                    return self.finish("error: halo could not be loaded to save the result")
                 try:
                     files = gen.save(h, self.job_slot, self.body, st)
                 except (gen.GenError, OSError) as e:

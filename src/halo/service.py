@@ -46,8 +46,9 @@ StartLimitBurst=3
 [Service]
 Type=simple
 Environment=AMD_VULKAN_ICD=RADV
-# API keys (halo apikey) for the ${{env.HALO_KEY_*}} macros in the router config.
-EnvironmentFile=-{h.apikeys_file}
+# API keys (halo apikey) for the ${{env.HALO_KEY_*}} macros in the router config,
+# as halo read them from apikeys.env (router.env is written with the config).
+EnvironmentFile=-{h.router_env_file}
 ExecStart="{h.bin_dir}/llama-swap" --config "{h.swap_config}" --listen {listen}:{h.var("HALO_PORT")}
 Restart=on-failure
 RestartSec=5

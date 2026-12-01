@@ -10,14 +10,15 @@ request, so anything that can reach it could make this machine load models.
 With no key, halo creates one named 'local' when it writes the router config;
 revoking the last key replaces it with a new 'local' one.
 
-Keys are stored in ~/.config/halo/apikeys.env (mode 600) and reach llama-swap
-as environment variables, so the router config never contains them. The model
-servers behind it require the same keys, from ~/.config/halo/upstream.keys
-(mode 600), so their own ports refuse requests without one. Clients send
-'Authorization: Bearer <key>' (spelled exactly so) or 'x-api-key: <key>'.
-halo's own requests, the GUI, the guard and 'halo export' use the first key
-automatically. Key and access changes restart a running router so they apply at
-once.
+Keys are stored in ~/.config/halo/apikeys.env (mode 600). halo reads that file
+one way only and writes the keys it found to router.env, which the service
+loads into llama-swap's environment, and upstream.keys, which the model servers
+behind it require, so their own ports refuse requests without a key (both mode
+600; the router config never contains a key). A key is printable ASCII without
+spaces, quotes or a backslash. Clients send 'Authorization: Bearer <key>'
+(spelled exactly so) or 'x-api-key: <key>'. halo's own requests, the GUI, the
+guard and 'halo export' use the first key automatically. Key and access changes
+restart a running router so they apply at once.
 
 Examples
   halo apikey new phone

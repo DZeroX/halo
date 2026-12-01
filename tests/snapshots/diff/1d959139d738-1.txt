@@ -17,5 +17,6 @@ cfg/halo/llama-swap.yaml 79a36a449a05a6ea
 cfg/halo/models.json c70d8602e07e3198
 cfg/halo/models.user.json 04f6b5f669ae3cae
 cfg/halo/resolved.json af650716a195eb10
+cfg/halo/router.env 66163caf347e6092
 cfg/halo/slots.conf 9d2b157d2ec657d1
 cfg/halo/upstream.keys cedba503c267af72

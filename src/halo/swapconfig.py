@@ -26,9 +26,16 @@ def new_key() -> str:
 
 
 def _lines(text: str) -> list[str]:
-    """Lines with their endings, split on \\n only (as systemd reads them)."""
-    parts = text.split("\n")
-    return [p + "\n" for p in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+    """Lines with their own endings kept (any of \\r\\n, \\r, \\n)."""
+    parts = re.split(r"(\r\n|\r|\n)", text)
+    out = [parts[i] + parts[i + 1] for i in range(0, len(parts) - 1, 2)]
+    return out + ([parts[-1]] if parts[-1] else [])
+
+
+def _without(text: str, name: str) -> str:
+    """text without the key lines for name."""
+    return "".join(ln for ln in _lines(text) if not (re.match(S.KEY_LINE, ln.rstrip("\r\n"))
+                                                       and re.match(S.KEY_LINE, ln.rstrip("\r\n")).group(1) == name))
 
 
 def add_api_key(h: Halo, name: str) -> str:
@@ -38,7 +45,7 @@ def add_api_key(h: Halo, name: str) -> str:
     text = S.read_apikeys(h)
     # A same-named line (an empty HALO_KEY_x=, which counts as no key) is
     # replaced, never left beside the new one.
-    text = "".join(ln for ln in _lines(text) if not ln.startswith("HALO_KEY_%s=" % name))
+    text = _without(text, name)
     if text and not text.endswith("\n"):
         text += "\n"
     S.write_apikeys(h, text + "HALO_KEY_%s=%s\n" % (name, key))
@@ -52,8 +59,13 @@ def ensure_api_key(h: Halo) -> str:
     'local'; return its name, or '' when a key was already there."""
     if S.apikey_names(h):
         return ""
-    add_api_key(h, LOCAL_KEY)
-    return LOCAL_KEY
+    # Never over a hand-written line, even one halo cannot use.
+    filled = S.apikey_filled(h)
+    name, n = LOCAL_KEY, 2
+    while name in filled:
+        name, n = "%s%d" % (LOCAL_KEY, n), n + 1
+    add_api_key(h, name)
+    return name
 
 
 def created_key_note(name: str, why: str = "the router now requires a key, also on this machine") -> str:
@@ -77,12 +89,16 @@ def write_upstream_keys(h: Halo) -> None:
     keys there, a web page or another local program that finds that port
     gets 401 instead of a model, and the router forwards the client's own
     Authorization header, so requests through it still pass."""
-    keys = S.apikey_values(h)
+    items = S.apikey_items(h)
+    keys = [v for _n, v in items]
     if not keys:
         # An empty file would let llama-server run with no key at all (and
         # stop sd-server from starting): refuse instead.
         raise h.out.die("no usable API key in %s (an empty value?). Make one: halo apikey new" % h.apikeys_file)
     files.atomic_write(h.upstream_keys_file, "".join(k + "\n" for k in keys), prefix=".upstream.", mode=0o600)
+    # The router's copy, plain NAME=value lines systemd reads one way only.
+    files.atomic_write(h.router_env_file, "".join("HALO_KEY_%s=%s\n" % kv for kv in items),
+                       prefix=".router.", mode=0o600)
 
 
 def write_swap_config(h: Halo) -> None:

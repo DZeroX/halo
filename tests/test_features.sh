@@ -620,7 +620,7 @@ check "key generated" bash -c "[[ '$key' =~ ^sk-[A-Za-z0-9]{40,}$ ]]"
 expect "key file is private" "$(stat -c %a "$sb/cfg/halo/apikeys.env")" "600"
 check "router config uses an env macro" has '${env.HALO_KEY_test}'
 check "the key itself is not in the router config" bash -c "! grep -qF '$key' '$sb/cfg/halo/llama-swap.yaml'"
-check "unit loads the key file" grep -q "EnvironmentFile=-$sb/cfg/halo/apikeys.env" "$sb/cfg/systemd/user/halo-swap.service"
+check "unit loads the keys halo read" grep -q "EnvironmentFile=-$sb/cfg/halo/router.env" "$sb/cfg/systemd/user/halo-swap.service"
 check "api key config validates" validate
 golden apikeys
 expect "show prints it" "$(run apikey show test)" "$key"

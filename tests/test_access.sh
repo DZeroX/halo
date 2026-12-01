@@ -225,15 +225,23 @@ printf 'HALO_KEY_q="sk-quoted"\n' >>"$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null
 check "a quoted key reaches the servers without its quotes" grep -qx 'sk-quoted' "$keys"
 expect "  'apikey show' prints it the same way" "$(run apikey show q)" "sk-quoted"
-check "  and so does the desktop app" env XDG_CONFIG_HOME="$sb/cfg" python3 - "$repo" <<'PY'
-import os, sys
+first=$(head -1 "$keys")
+expect "  the router gets the keys halo read, from router.env" \
+  "$(sed -n 's/^HALO_KEY_[A-Za-z0-9_]*=//p' "$sb/cfg/halo/router.env" | sort)" "$(sort "$keys")"
+expect "  which only you can read" "$(stat -c %a "$sb/cfg/halo/router.env")" "600"
+check "  the desktop app sends the first of them" env XDG_CONFIG_HOME="$sb/cfg" python3 - "$repo" "$first" <<'PY'
+import sys
 sys.path.insert(0, sys.argv[1] + "/gui")
-lines = open(os.path.join(os.environ["XDG_CONFIG_HOME"], "halo", "apikeys.env")).read().splitlines()
-open(os.environ["XDG_CONFIG_HOME"] + "/halo/apikeys.env", "w").write('HALO_KEY_q="sk-quoted"\n')
 from halo_gui import router
-ok = router.api_key() == "sk-quoted"
-open(os.environ["XDG_CONFIG_HOME"] + "/halo/apikeys.env", "w").write("\n".join(lines) + "\n")
-sys.exit(0 if ok else 1)
+sys.exit(0 if router.api_key() == sys.argv[2] else 1)
+PY
+check "  and so does the guard" env XDG_CONFIG_HOME="$sb/cfg" python3 - "$repo" "$first" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("hm", sys.argv[1] + "/halo-metrics")
+spec = importlib.util.spec_from_loader("hm", loader)
+hm = importlib.util.module_from_spec(spec)
+loader.exec_module(hm)
+sys.exit(0 if hm.api_key() == sys.argv[2] else 1)
 PY
 # As systemd reads them: the last line for a name wins.
 cp "$sb/cfg/halo/apikeys.env" "$sb/apikeys.save2"
@@ -249,14 +257,32 @@ check "  and is gone from the file" bash -c "! grep -q '^HALO_KEY_d=' '$sb/cfg/h
 printf 'HALO_KEY_odd=sk-\xe9x\n' >>"$sb/cfg/halo/apikeys.env"
 run apikey new extra >/dev/null
 check "a rewrite keeps every byte of other lines" grep -qa "$(printf 'HALO_KEY_odd=sk-\xe9x')" "$sb/cfg/halo/apikeys.env"
-check "  and such a key is not passed on, raw or changed" bash -c "! LC_ALL=C grep -qa 'sk-.x' '$keys'"
+check "  and such a key is not passed on, raw or changed" bash -c "! LC_ALL=C grep -qax 'sk-.x' '$keys' && ! LC_ALL=C grep -qax 'sk-...x' '$keys'"
 # A hand-written key halo cannot use is left alone, never replaced.
 printf 'HALO_KEY_key9=my key\nHALO_KEY_bs=sk-a\\b\r\n' >>"$sb/cfg/halo/apikeys.env"
 run apikey new key9 >/dev/null 2>&1; rc=$?
 check "'apikey new' refuses a name a hand-written line holds" bash -c "[ $rc -ne 0 ] && grep -q '^HALO_KEY_key9=my key' '$sb/cfg/halo/apikeys.env'"
-check "  a key with characters systemd would rewrite is not used" bash -c "! grep -q 'sk-a' '$keys'"
+run _regen >/dev/null
+check "  a key with a backslash or a space is not used" bash -c "! grep -qxF 'sk-a\\b' '$keys' && ! grep -qxF 'my key' '$keys'"
 run apikey revoke extra --yes >/dev/null
 check "  a revoke keeps other lines' CRLF endings" bash -c "LC_ALL=C grep -qa \$'^HALO_KEY_bs=sk-a\\\\\\\\b\\r\$' '$sb/cfg/halo/apikeys.env'"
+cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
+# Any line ending ends a line; spaces around = are allowed.
+printf 'HALO_KEY_cr1=sk-cr1\rHALO_KEY_cr2=sk-cr2\r  HALO_KEY_sp = sk-sp\n' >>"$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
+check "keys on CR-ended lines are all found" bash -c "grep -qxF sk-cr1 '$keys' && grep -qxF sk-cr2 '$keys'"
+check "  and one written with spaces around =" grep -qxF sk-sp "$keys"
+run apikey new sp >/dev/null 2>&1; rc=$?
+check "  its name is taken for 'apikey new'" test "$rc" -ne 0
+run apikey revoke cr1 --yes >/dev/null
+check "  revoking one CR-ended key keeps the next" bash -c "! grep -qxF sk-cr1 '$keys' && grep -qxF sk-cr2 '$keys'"
+cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
+# A hand-written 'local' halo cannot use is never replaced by a new one.
+printf 'HALO_KEY_local=my secret\n' >"$sb/cfg/halo/apikeys.env"
+run _regen >/dev/null
+check "a hand-written local key stays" grep -q '^HALO_KEY_local=my secret$' "$sb/cfg/halo/apikeys.env"
+check "  and the new key gets another name" grep -q '^HALO_KEY_local2=sk-' "$sb/cfg/halo/apikeys.env"
 cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
 run _regen >/dev/null
 # One empty key among others: left out of the config, which llama-swap would refuse.
