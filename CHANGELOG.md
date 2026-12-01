@@ -137,7 +137,9 @@ mode 600); the router forwards your client's key, so nothing through it
 changes. halo is the only reader of `apikeys.env`: the router loads the keys
 halo found there from `router.env`, and the app and the guard use
 `upstream.keys`, so a hand-edited line can never mean one key to the router
-and another to halo. sd-server keeps its scripts, previews and model catalog under
+and another to halo. `halo start` now writes the config, the key files and the
+service unit from your settings first, as `halo restart` always did, so the
+three always fit; it stops on a setting that is not valid. sd-server keeps its scripts, previews and model catalog under
 `~/.local/share/halo/sd-server` instead of `$HOME`, without its media
 viewer. Chat models declare their context in the router config, which
 llama-swap used to read from the server. The MCP image and video tools save

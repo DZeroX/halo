@@ -766,7 +766,7 @@ def apikey_unused(h: Halo) -> list[tuple[str, str]]:
             continue
         v = unquote_key(v)
         if not v:
-            out.append((name, "its last valid line is empty"))
+            out.append((name, "the line that counts (the last UTF-8 one) is empty"))
         elif not re.fullmatch(KEY_VALUE, v):
             out.append((name, "a key must be printable ASCII without spaces, quotes or a backslash, "
                               "and not start with '#'"))

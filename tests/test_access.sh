@@ -286,7 +286,7 @@ check "  and halo says which line it ignores" grep -q "HALO_KEY_hash not used" <
 check "  and why" grep -q "HALO_KEY_hash not used: .*not start with '#'" <<<"$out"
 printf 'HALO_KEY_hash=sk-fine\nHALO_KEY_hash=\n' >>"$sb/cfg/halo/apikeys.env"
 out=$(run _regen 2>&1)
-check "a key whose last line is empty is named for that reason" grep -q "HALO_KEY_hash not used: its last valid line is empty" <<<"$out"
+check "a key whose last line is empty is named for that reason" grep -q "HALO_KEY_hash not used: the line that counts (the last UTF-8 one) is empty" <<<"$out"
 cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
 # Before halo writes upstream.keys, the app and the guard read apikeys.env by the same rules.
 fb="$sb/fallback"; mkdir -p "$fb/halo"

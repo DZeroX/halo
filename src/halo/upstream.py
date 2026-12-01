@@ -20,7 +20,6 @@ import time
 from typing import Any
 
 from . import jsonfmt
-from . import slots as S
 from .context import Halo
 
 
@@ -133,25 +132,13 @@ def missing_server_flags(h: Halo, binary: str) -> list[str] | None:
 def swap_validates(binary: str, config: str) -> tuple[bool, str]:
     """Whether a llama-swap accepts the config (llama-swap -validate)."""
     env = dict(os.environ)
-    # The keys the router starts with: router.env, next to the config; a
-    # config halo wrote before router.env existed took them from apikeys.env.
-    cfg_dir = os.path.dirname(config)
-    try:
-        with open(os.path.join(cfg_dir, "router.env"), encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                k, sep, v = line.rstrip("\n").partition("=")
-                if sep and k.startswith("HALO_KEY_"):
-                    env[k] = v
-    except OSError:
-        for name, value in S.apikey_items(None, os.path.join(cfg_dir, "apikeys.env")):
-            env["HALO_KEY_" + name] = value
-    # -validate only needs each key variable set; one the config names that
-    # neither file gives (an older config, keys removed by hand) gets a
-    # stand-in, so the check is about the config, not the key files.
+    # -validate checks the config, not the keys: it only needs each key
+    # variable set, so every one the config names gets a stand-in (whether
+    # the service will have them is config_keys_missing's question).
     try:
         with open(config, encoding="utf-8", errors="replace") as fh:
             for var in re.findall(r"\$\{env\.(HALO_KEY_[A-Za-z0-9_]*)\}", fh.read()):
-                env.setdefault(var, "validate")
+                env[var] = "validate"
     except OSError:
         pass
     try:
@@ -171,13 +158,23 @@ def supports_validate(binary: str) -> bool:
     return b"-validate" in r.stdout
 
 
+def unit_loads_router_env(h: Halo) -> bool:
+    """Whether the installed unit file loads router.env (an uncommented
+    EnvironmentFile line), as the unit this halo writes does."""
+    try:
+        with open(os.path.join(h.unit_dir, h.service), encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return False
+    return re.search(r"(?m)^EnvironmentFile=-?%s$" % re.escape(h.router_env_file), text) is not None
+
+
 def config_keys_missing(h: Halo) -> list[str]:
     """Key variables the config names that router.env does not give, when
     the installed unit loads router.env: the service could not start."""
+    if not unit_loads_router_env(h):
+        return []                 # no unit, or an older one that loads apikeys.env itself
     try:
-        with open(os.path.join(h.unit_dir, h.service), encoding="utf-8", errors="replace") as fh:
-            if ("EnvironmentFile=-" + h.router_env_file) not in fh.read():
-                return []         # an older unit loads apikeys.env itself
         with open(h.swap_config, encoding="utf-8", errors="replace") as fh:
             text = fh.read()
     except OSError:
@@ -208,6 +205,9 @@ def compatibility_report(h: Halo) -> None:
             o.note("A model using them will not load. Roll back with: halo update --rollback")
         else:
             o.ok("llama-server accepts every flag the router config uses")
+    if os.path.isfile(os.path.join(h.unit_dir, h.service)) and not unit_loads_router_env(h):
+        o.warn("the service unit is from an older halo and loads apikeys.env itself")
+        o.note("halo restart (or halo start) writes the current one")
     missing_keys = config_keys_missing(h)
     if missing_keys:
         o.bad("the router config needs %s, which router.env does not have" % ", ".join(missing_keys))
