@@ -382,17 +382,21 @@ try:
     assert st is None, "no systemd: nothing to say"
     show = "FragmentPath=%s\\nNeedDaemonReload=%s\\nDropInPaths=%s\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
     h, st = state(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
-    assert st is None, "a path that cannot be compared: nothing to say"
+    assert st == {"unknown": True}, "a path that cannot be compared"
+    assert "could not ask" not in report(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
     h, st = state(show % (other, "no", "", h.router_env_file))
     assert st == {"other": other} and not upstream.unit_loads_router_env(h), st
     out = report(show % (other, "no", "", h.router_env_file))
     assert "systemd runs %s from %s" % (h.service, other) in out, out
     h, st = state(show % (unit, "no", "", os.path.normpath(h.router_env_file)))
     assert st["loads"] and upstream.unit_loads_router_env(h), "halo's unit, paths compared normalised"
-    for show_reload in (show % (unit, "yes", "", h.router_env_file), show % ("", "no", "", "")):
-        h, st = state(show_reload)
-        assert st == {"reload": True} and not upstream.unit_loads_router_env(h), st
+    h, st = state(show % (unit, "yes", "", h.router_env_file))
+    assert st == {"reload": True} and not upstream.unit_loads_router_env(h), st
     assert "daemon-reload" in report(show % (unit, "yes", "", h.router_env_file))
+    h, st = state(show % ("", "no", "", ""))
+    assert st == {"unseen": True}, "systemd finds no unit of that name: not a reload"
+    out = report(show % ("", "no", "", ""))
+    assert "finds no" in out and "daemon-reload" not in out, out
     h, st = state(show % (unit, "no", unit + ".d/my x.conf", h.apikeys_file))
     assert st["dropins"] and not upstream.unit_loads_router_env(h), st
     # halo's own unit with a drop-in overriding it: a restart will not help.
@@ -409,6 +413,9 @@ finally:
     for f in (link, unit, other):
         if os.path.lexists(f):
             os.unlink(f)
+    for d in (os.path.dirname(other), h.unit_dir):
+        if os.path.isdir(d) and not os.listdir(d):
+            os.rmdir(d)
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
 check "doctor's check names a key variable router.env lacks" python3 - "$repo" "$sb" <<'PY'
