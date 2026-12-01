@@ -108,6 +108,43 @@ problems, each with a check in `test_gui_smoke.py`:
     forward.
   - Two launches at once no longer start two copies.
 
+**Safety sweep of the CLI.** A review of everything outside the desktop app
+found 53 problems; all are fixed, each with a test (four new suites:
+`test_build_safety.sh`, `test_data_safety.sh`, `test_access.sh`,
+`test_guard_resolve.py`).
+- **The router always requires an API key**, on this machine too: without
+  one, any web page could drive it. halo creates a `local` key when there is
+  none. halo, the app and the guard use it by themselves; clients set up by
+  hand need `halo export <client> --write` again.
+- **Extra server flags are an allowlist** of tuning flags. `--host`,
+  `--tools`, `--log-file` and the like, from an override or an imported
+  profile, never reach a server, and halo's own address is always last.
+- **llama.cpp builds static binaries** (`BUILD_SHARED_LIBS=OFF`), so a failed
+  or refused build no longer changes the running server. The rollback target
+  moves only when a build installs, and `update --check` reports the
+  installed build. Run `halo update` once to get them.
+- **`models clean`** keeps weights that saved profiles use, and a slot's
+  current weights until its new ones are downloaded. Image and video saves
+  never overwrite a file. `profile import` validates before replacing
+  anything.
+- **Profiles never carry `HALO_LISTEN`**: only `halo expose` changes who can
+  reach the router.
+- **`halo export env`/`fish`** set `HALO_BASE_URL`/`HALO_API_KEY`/`HALO_MODEL`,
+  no longer `OPENAI_*`.
+- **The thermal guard** keeps working when the telemetry database fails. It
+  unloads even while busy once the GPU stays hot (120 s, or 5 °C over the
+  limit), and says when its limit is malformed or the temperature unreadable.
+- **Also:**
+  - The `halo` launcher no longer imports Python files from the current
+    directory.
+  - Hub text is cleaned before it reaches the terminal.
+  - Incomplete split uploads are rejected, and an unknown KV cache no longer
+    counts as zero for the boot preload.
+  - Benchmarks take the lock.
+  - Writes to `slots.conf` and client configs are atomic and go through
+    symlinks.
+  - The MCP server takes only image files from your home folder.
+
 **Upstream.** stable-diffusion.cpp b3319c0 (FLUX.3, LTX-2.5, MiniMax-H3 and
 HyperFlow support).
 
