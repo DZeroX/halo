@@ -108,11 +108,11 @@ def cmd_start(h: Halo, args: list[str]) -> None:
     import shutil
     if shutil.which("ss") and port_in_use(h.var("HALO_PORT")):
         raise o.die("port %s is already in use. Stop the other process or change HALO_PORT." % h.var("HALO_PORT"))
-    if not os.path.isfile(h.router_env_file):
-        # A config halo wrote before router.env existed: write it now, so the
-        # unit below has the keys to load.
-        write_swap_config(h)
-    setup_service(h, quiet=True)      # the unit as this halo writes it
+    if os.path.isfile(h.router_env_file):
+        setup_service(h, quiet=True)  # the unit as this halo writes it
+    # Without router.env the config and the unit both come from an older
+    # halo and still fit each other: start them as they are; the next
+    # restart, update or config change rewrites the pair.
     clear_start_limit(h)
     if systemctl("start", h.service, quiet=False) != 0:
         raise o.die("failed to start. Check: halo logs")

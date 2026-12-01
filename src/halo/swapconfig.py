@@ -91,10 +91,8 @@ def write_upstream_keys(h: Halo) -> None:
     Authorization header, so requests through it still pass."""
     items = S.apikey_items(h)
     keys = [v for _n, v in items]
-    ignored = sorted(S.apikey_filled(h) - {n for n, _v in items})
-    if ignored:
-        notice(h, "apikeys.env: %s not used: a key must be printable ASCII without spaces, quotes or a "
-                  "backslash, and not start with '#'" % ", ".join("HALO_KEY_" + n for n in ignored))
+    for name, why in S.apikey_unused(h):
+        notice(h, "apikeys.env: HALO_KEY_%s not used: %s" % (name, why))
     if not keys:
         # An empty file would let llama-server run with no key at all (and
         # stop sd-server from starting): refuse instead.

@@ -742,6 +742,37 @@ def apikey_items(h: Halo | None, path: str | None = None) -> list[tuple[str, str
     return [(n, v) for n, v in seen.items() if re.fullmatch(KEY_VALUE, v)]
 
 
+def apikey_unused(h: Halo) -> list[tuple[str, str]]:
+    """(name, why) for every name with a non-empty line that gives no key,
+    judged by the line that wins, as apikey_items does."""
+    last: dict[str, str] = {}
+    filled: set[str] = set()
+    for name, raw in apikey_raw(h):
+        if unquote_key(raw):
+            filled.add(name)
+        try:
+            raw.encode("utf-8")
+        except UnicodeEncodeError:
+            last.setdefault(name, "")   # a non-UTF-8 line never wins
+            if not last[name]:
+                last[name] = "\x00not-utf8"
+            continue
+        last[name] = raw
+    out = []
+    for name in sorted(filled):
+        v = last.get(name, "")
+        if v == "\x00not-utf8":
+            out.append((name, "its line is not UTF-8"))
+            continue
+        v = unquote_key(v)
+        if not v:
+            out.append((name, "its last line is empty"))
+        elif not re.fullmatch(KEY_VALUE, v):
+            out.append((name, "a key must be printable ASCII without spaces, quotes or a backslash, "
+                              "and not start with '#'"))
+    return out
+
+
 def apikey_filled(h: Halo) -> set[str]:
     """Names with a non-empty line, usable or not: a key halo must not replace."""
     return {n for n, raw in apikey_raw(h) if unquote_key(raw)}

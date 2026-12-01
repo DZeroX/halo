@@ -145,6 +145,15 @@ def swap_validates(binary: str, config: str) -> tuple[bool, str]:
     except OSError:
         for name, value in S.apikey_items(None, os.path.join(cfg_dir, "apikeys.env")):
             env["HALO_KEY_" + name] = value
+    # -validate only needs each key variable set; one the config names that
+    # neither file gives (an older config, keys removed by hand) gets a
+    # stand-in, so the check is about the config, not the key files.
+    try:
+        with open(config, encoding="utf-8", errors="replace") as fh:
+            for var in re.findall(r"\$\{env\.(HALO_KEY_[A-Za-z0-9_]*)\}", fh.read()):
+                env.setdefault(var, "validate")
+    except OSError:
+        pass
     try:
         r = subprocess.run([binary, "-validate", "-config", config], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, env=env, timeout=60)

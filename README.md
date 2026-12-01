@@ -715,8 +715,8 @@ kept in `~/.config/halo/apikeys.env` (mode 600). halo reads that file one
 way only and writes what it found to `router.env`, which the service loads
 into llama-swap's environment, and `upstream.keys`; `llama-swap.yaml` never
 contains them. A value must be printable ASCII without spaces, quotes or a
-backslash (halo's own keys always are); halo leaves any other line in the
-file but does not use it. The model
+backslash, and not start with `#` (halo's own keys always are); halo leaves
+any other line in the file, does not use it, and says so. The model
 servers behind the router (llama-server, sd-server) each listen on their own
 loopback port and require the same keys, from `~/.config/halo/upstream.keys`
 (mode 600, rewritten with every key change): a web page or another program

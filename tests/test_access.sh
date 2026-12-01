@@ -283,15 +283,28 @@ printf 'HALO_KEY_hash=#s3cret\n' >>"$sb/cfg/halo/apikeys.env"
 out=$(run _regen 2>&1)
 check "a key starting with # is not used" bash -c "! grep -qF '#s3cret' '$keys' && ! grep -qF '#s3cret' '$sb/cfg/halo/router.env'"
 check "  and halo says which line it ignores" grep -q "HALO_KEY_hash not used" <<<"$out"
+check "  and why" grep -q "HALO_KEY_hash not used: .*not start with '#'" <<<"$out"
+printf 'HALO_KEY_hash=sk-fine\nHALO_KEY_hash=\n' >>"$sb/cfg/halo/apikeys.env"
+out=$(run _regen 2>&1)
+check "a key whose last line is empty is named for that reason" grep -q "HALO_KEY_hash not used: its last line is empty" <<<"$out"
 cp "$sb/apikeys.save2" "$sb/cfg/halo/apikeys.env"
 # Before halo writes upstream.keys, the app and the guard read apikeys.env by the same rules.
 fb="$sb/fallback"; mkdir -p "$fb/halo"
-printf 'HALO_KEY_a=sk-old\nHALO_KEY_a="sk-new"\nHALO_KEY_a=sk-\xff\n' >"$fb/halo/apikeys.env"
+printf 'HALO_KEY_a=sk-old\nHALO_KEY_a="sk-new"\nHALO_KEY_a=sk-\xff\nHALO_KEY_b=sk-b\nHALO_KEY_b=sk-\xef\xbf\xbd\n' >"$fb/halo/apikeys.env"
 check "the app's fallback: the last line per name, one pair of quotes" env XDG_CONFIG_HOME="$fb" python3 - "$repo" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1] + "/gui")
 from halo_gui import router
+# a: the non-UTF-8 last line is skipped; b: a valid U+FFFD line wins and gives no key.
 sys.exit(0 if router.api_key() == "sk-new" else 1)
+PY
+fb2="$sb/fallback2"; mkdir -p "$fb2/halo"
+printf 'HALO_KEY_b=sk-b\nHALO_KEY_b=sk-\xef\xbf\xbd\n' >"$fb2/halo/apikeys.env"
+check "  a valid line holding U+FFFD wins and gives no key, as for halo" env XDG_CONFIG_HOME="$fb2" python3 - "$repo" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/gui")
+from halo_gui import router
+sys.exit(0 if router.api_key() is None else 1)
 PY
 check "  and the guard's" env XDG_CONFIG_HOME="$fb" python3 - "$repo" <<'PY'
 import importlib.machinery, importlib.util, sys

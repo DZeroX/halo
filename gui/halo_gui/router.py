@@ -24,6 +24,14 @@ _key_cache = (None, None)
 KEY_VALUE = r"[!$-&(-\[\]-~][!#-&(-\[\]-~]*"
 
 
+def _utf8(line):
+    try:
+        line.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def first_key(text, env_file):
     """The first usable key: upstream.keys holds one per line; apikeys.env
     is NAME=value lines, the last line for a name winning, one pair of
@@ -34,7 +42,7 @@ def first_key(text, env_file):
     seen = {}
     for line in lines:
         m = re.match(r"^[ \t]*HALO_KEY_([A-Za-z0-9_]*)[ \t]*=(.*)$", line)
-        if m and "\ufffd" not in line:   # a line that is not UTF-8 is skipped, as halo does
+        if m and _utf8(line):   # a line that is not UTF-8 is skipped, as halo does
             v = m.group(2).strip(" \t")
             if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"":
                 v = v[1:-1]
@@ -66,7 +74,7 @@ def api_key():
     key = None
     try:
         with open(path, "rb") as fh:
-            text = fh.read().decode("utf-8", "replace")
+            text = fh.read().decode("utf-8", "surrogateescape")
         key = first_key(text, path.endswith("apikeys.env"))
     except OSError:
         pass
