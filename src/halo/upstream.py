@@ -184,7 +184,7 @@ def unit_state(h: Halo) -> dict | None:
     unit file, or systemd cannot be asked. {"other": path}: systemd runs a
     different, existing unit file. {"unseen": True}: systemd finds no unit
     file of that name (it does not look where halo writes it).
-    {"unknown": True}: an answer halo cannot compare with its unit file.
+    {"unknown": path}: systemd names a file halo cannot compare with its own.
     {"reload": True}: it holds an older copy; nothing else is judged until a
     daemon-reload. Otherwise {"reload": False, "loads": the key files it
     loads, "dropins": whether drop-ins change the unit}."""
@@ -203,14 +203,14 @@ def unit_state(h: Halo) -> dict | None:
             r = None
         frag = re.search(r"(?m)^FragmentPath=(.*)$", r.stdout) if r is not None and r.returncode == 0 else None
         same = _same_file(frag.group(1), unit) if frag and frag.group(1) else None
-        if frag and "NeedDaemonReload=yes" in r.stdout:
+        if frag and re.search(r"(?m)^NeedDaemonReload=yes$", r.stdout):
             state = {"reload": True}          # an older copy: a reload first
         elif frag and not frag.group(1):
             state = {"unseen": True}          # systemd does not look where halo writes it
         elif frag and same is False:
             state = {"other": frag.group(1)}
         elif frag and same is None:
-            state = {"unknown": True}         # an answer that cannot be compared: say nothing
+            state = {"unknown": frag.group(1)}  # an answer halo cannot compare with its unit file
         elif frag:
             state = {
                 "loads": [os.path.normpath(m.group(1)) for m in re.finditer(
@@ -259,12 +259,13 @@ def compatibility_report(h: Halo) -> None:
     missing_keys = config_keys_missing(h)
     other = st.get("other") if st else None
     unseen = bool(st and st.get("unseen"))
+    unknown = st.get("unknown") if st else None
     reload = bool(st and st.get("reload"))
     unit_off = bool(st and "loads" in st and not reload
                     and os.path.normpath(h.router_env_file) not in st["loads"])
     unasked = st is None and os.path.isfile(os.path.join(h.unit_dir, h.service))
     if not (os.access(server, os.X_OK) or os.access(swap, os.X_OK) or unit_off or missing_keys or reload
-            or unasked or other or unseen):
+            or unasked or other or unseen or unknown):
         return
     o.say("Compatibility")
     # The unit and the key files first: they matter even without binaries.
@@ -276,7 +277,10 @@ def compatibility_report(h: Halo) -> None:
         o.note("Another copy takes precedence, or systemd uses another config directory; skipped the key-file check")
     if unseen:
         o.warn("systemd finds no %s; halo writes it to %s" % (h.service, h.unit_dir))
-        o.note("systemd probably uses another config directory (XDG_CONFIG_HOME); skipped the key-file check")
+        o.note("If the file is new: systemctl --user daemon-reload, then halo doctor again. Otherwise systemd "
+               "uses another config directory (XDG_CONFIG_HOME). Skipped the key-file check")
+    if unknown:
+        o.note("could not compare systemd's unit file %s with halo's; skipped the key-file check" % unknown)
     if reload:
         o.warn("systemd has not loaded the current %s" % h.service)
         o.note("Reload it: systemctl --user daemon-reload; run halo doctor again after it to check the key file")

@@ -382,8 +382,9 @@ try:
     assert st is None, "no systemd: nothing to say"
     show = "FragmentPath=%s\\nNeedDaemonReload=%s\\nDropInPaths=%s\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
     h, st = state(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
-    assert st == {"unknown": True}, "a path that cannot be compared"
-    assert "could not ask" not in report(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
+    assert st == {"unknown": "/nowhere/halo-swap.service"}, "a path that cannot be compared"
+    out = report(show % ("/nowhere/halo-swap.service", "no", "", h.router_env_file))
+    assert "could not compare" in out and "[warn]" not in out and "[fail]" not in out, out
     h, st = state(show % (other, "no", "", h.router_env_file))
     assert st == {"other": other} and not upstream.unit_loads_router_env(h), st
     out = report(show % (other, "no", "", h.router_env_file))
@@ -396,7 +397,7 @@ try:
     h, st = state(show % ("", "no", "", ""))
     assert st == {"unseen": True}, "systemd finds no unit of that name: not a reload"
     out = report(show % ("", "no", "", ""))
-    assert "finds no" in out and "daemon-reload" not in out, out
+    assert "finds no" in out and "another config directory" in out, out
     h, st = state(show % (unit, "no", unit + ".d/my x.conf", h.apikeys_file))
     assert st["dropins"] and not upstream.unit_loads_router_env(h), st
     # halo's own unit with a drop-in overriding it: a restart will not help.
@@ -413,9 +414,9 @@ finally:
     for f in (link, unit, other):
         if os.path.lexists(f):
             os.unlink(f)
-    for d in (os.path.dirname(other), h.unit_dir):
-        if os.path.isdir(d) and not os.listdir(d):
-            os.rmdir(d)
+    import shutil
+    shutil.rmtree(os.path.dirname(other), ignore_errors=True)
+    shutil.rmtree(sb + "/u", ignore_errors=True)      # this check's XDG_CONFIG_HOME tree
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
 check "doctor's check names a key variable router.env lacks" python3 - "$repo" "$sb" <<'PY'
