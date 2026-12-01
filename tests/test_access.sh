@@ -371,7 +371,7 @@ h, st = state()
 assert st is None, "no systemd: nothing to say"
 show = "FragmentPath=%s\\nNeedDaemonReload=%s\\nDropInPaths=%s\\nEnvironmentFiles=%s (ignore_errors=yes)\\n"
 h, st = state(show % ("/elsewhere/halo-swap.service", "no", "", h.router_env_file))
-assert st is None, "systemd describing another unit file: nothing to say"
+assert st == {"other": "/elsewhere/halo-swap.service"} and not upstream.unit_loads_router_env(h), st
 h, st = state(show % (unit, "no", "", os.path.normpath(h.router_env_file)))
 assert st["loads"] and upstream.unit_loads_router_env(h), "halo's unit, paths compared normalised"
 h, st = state(show % (unit, "yes", "", h.router_env_file))
@@ -383,11 +383,19 @@ from halo import service
 open(unit, "w").write(service.router_unit(h))
 h, st = state(show % (unit, "yes", "", h.apikeys_file))
 assert st["reload"] and upstream.unit_loads_router_env(h), "halo's own unit file loads router.env after the reload"
+h, st = state(show % (unit, "yes", unit + ".d/x.conf", h.apikeys_file))
+assert not upstream.unit_loads_router_env(h), "a reload pending with drop-ins: no key verdict"
 # systemd naming the unit through a symlinked folder: the same file, so its answer counts.
-os.symlink(h.unit_dir, sb + "/linked-units")
-h, st = state(show % (sb + "/linked-units/" + h.service, "no", "", h.router_env_file))
-assert st and upstream.unit_loads_router_env(h), "a symlinked spelling of the unit path"
-os.unlink(sb + "/linked-units")
+link = sb + "/linked-units"
+if os.path.islink(link):
+    os.unlink(link)
+os.symlink(h.unit_dir, link)
+try:
+    h, st = state(show % (link + "/" + h.service, "no", "", h.router_env_file))
+    assert st and upstream.unit_loads_router_env(h), "a symlinked spelling of the unit path"
+finally:
+    os.unlink(link)
+    os.unlink(unit)          # no unit left for later steps
 PY
 mv "$sb/cfg/halo/router.env" "$sb/router.env.save"
 check "doctor's check names a key variable router.env lacks" python3 - "$repo" "$sb" <<'PY'
