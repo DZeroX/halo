@@ -915,12 +915,19 @@ try:
             assert "((" not in why and "not shown" in why, why
             assert _setup.url_user("u:p@[::1]:repo") == "u:p"
             _setup.ls_remote_head = lambda url: (128, "", "dz@h: Permission denied (password).\n")
-            assert "never uses one written" in _setup.remote_head("ssh://dz:pw9@h/r")[1]
+            assert "never uses a password written" in _setup.remote_head("ssh://dz:pw9@h/r")[1]
             _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey,password).\n")
             assert "interactive login" in _setup.remote_head("ssh://bob:@h/r")[1], "an empty password is none"
-            _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey).\n"
-                                                 "warning: Connection timed out somewhere\n")
-            assert "refused the key" in _setup.remote_head("ssh://bob:x9@h/r")[1]
+            _setup.ls_remote_head = lambda url: (128, "", "warning: Connection timed out somewhere\nfatal: weird\n")
+            assert "timed out" not in _setup.remote_head("ssh://bob:x9@h/r")[1], "a warning does not decide"
+            _setup.ls_remote_head = lambda url: (128, "", "Connection closed by 1.2.3.4 port 22.\n"
+                                                 "git@forge: Permission denied (publickey).\n")
+            assert ".;" not in _setup.remote_head("ssh://git@forge/r")[1]
+            _setup.ls_remote_head = lambda url: (128, "", "fatal: unable to access foo...\n")
+            assert "foo..." in _setup.remote_head("ssh://git@forge/r")[1]
+            assert _setup.url_user("[dz:pw9@h]:r") == "dz:pw9"
+            _setup.ls_remote_head = lambda url: (128, "", "dz@h: Permission denied (keyboard-interactive).\n")
+            assert "interactive login" in _setup.remote_head("ssh://dz:pw9@h/r")[1]
             for t in ("bob:s3cr***@host: Permission denied (publickey).", "tok3n***@forge: x"):
                 got = _setup.redact_text(t)
                 assert "not shown" in got and "s3cr" not in got and "tok3n" not in got, (t, got)
@@ -980,7 +987,7 @@ try:
                                  ("ssh://u:tk9@h/r", "ssh: connect to host h port 22: No route to host\n", "could not be reached"),
                                  ("ssh://dz@h/r", "dz@h: Permission denied (publickey,password).\n", "refused the key"),
                                  ("ssh://dz:pw9@h/r", "dz@h: Permission denied (publickey,password).\n", "never uses a password"),
-                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (password).\n", "never uses one written"),
+                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (password).\n", "never uses a password written"),
                                  ("https://u:tk9@h/r", "Failed to connect to h port 443 after 75000 ms: Timeout was reached\n",
                                   "timed out")):
                 _setup.ls_remote_head = lambda url, err=err: (128, "", err)

@@ -935,6 +935,9 @@ def url_user(url: str) -> str:
     m = re.match(r"^(?P<user>[^\[/]*)@\[[^\]]*\]:", url)   # user@[host]:path, as git reads it
     if m:
         return m.group("user")
+    m = re.match(r"^\[(?P<inner>[^\]]*)\]:", url)            # [user@host]:path: git hands user@host to ssh
+    if m:
+        return m.group("inner").rsplit("@", 1)[0] if "@" in m.group("inner") else ""
     head = url.split(":", 1)[0]
     if ":" in url and "/" not in head and not url.startswith("["):   # scp form: [user@]host before the first colon
         return head.rsplit("@", 1)[0] if "@" in head else ""
@@ -981,14 +984,17 @@ def _is_git_login(before: str) -> bool:
 KEY_OR_PASSWORD = ("ssh refused the key, and the server also takes an interactive login (a password or a one-time "
                    "code), which this check cannot answer")
 URL_PASSWORD = "ssh refused the key; ssh never uses a password written in the repository address"
-URL_PASSWORD_ONLY = "the server wants a password, and ssh never uses one written in the repository address"
+URL_PASSWORD_ONLY = ("the server wants an interactive login (a password or a one-time code), and ssh never uses "
+                     "a password written in the repository address")
 
 
 def adjust_kind(kind: str, line: str, password: bool) -> str:
-    """When ssh refused the key of a server that also takes a password (or
-    keyboard-interactive, PAM's usual way): if the configured URL holds a
+    """When ssh refused the key of a server that also takes an interactive
+    login (password or keyboard-interactive): if the configured URL holds a
     password, say ssh does not use it; else name both, as halo does not
-    guess whether a login in git's text holds one."""
+    guess whether a login in git's text holds one. When the server takes
+    only an interactive login (credentials wanted) and the URL holds a
+    password, say ssh does not use that password either."""
     offers = re.search(r"Permission denied \([^)]*(password|keyboard-interactive)", line)
     if kind.startswith("ssh refused the key") and offers:
         return URL_PASSWORD if password else KEY_OR_PASSWORD
@@ -1083,13 +1089,23 @@ _GIT_TRAILER = ("fatal: Could not read from remote repository.", "Please make su
                 "and the repository exists.")
 
 
+def _noise(ln: str) -> bool:
+    """A line of git's text that never gives the reason: a warning, a hint,
+    an askpass note."""
+    return ln.startswith("ssh_askpass:") or ln.lower().startswith(("warning:", "hint:"))
+
+
+def _one_stop(text: str) -> str:
+    """text without one closing full stop (an ellipsis stays)."""
+    return text[:-1] if text.endswith(".") and not text.endswith("..") else text
+
+
 def reason_lines(lines: list[str]) -> list[int]:
     """Which of git's lines give the reason: the first fatal line; without
     one, ssh's own last two (its 'Permission denied', say); else the first
     that is not a warning, hint or askpass note; git's generic trailer last
     of all."""
-    def noise(ln):
-        return ln.startswith("ssh_askpass:") or ln.lower().startswith(("warning:", "hint:"))
+    noise = _noise
     cause = [i for i, ln in enumerate(lines) if not ln.startswith(_GIT_TRAILER) and not noise(ln)]
     fatal = [i for i in cause if lines[i].startswith("fatal:")]
     rest = [i for i, ln in enumerate(lines) if not noise(ln)]
@@ -1120,15 +1136,14 @@ def remote_head(url: str) -> tuple[str, str]:
             # Nothing in the reason lines: for a hidden URL any line may still
             # tell the kind (none is shown either way). The last that does,
             # nearest git's own error, decides, on its own line only.
-            for ln in reversed(raw):
-                if ln.startswith("ssh_askpass:") or ln.lower().startswith(("warning:", "hint:")):
-                    continue
+            quiet = [ln for ln in raw if not _noise(ln)]
+            for ln in reversed(quiet):
                 k = classify_git_failure(ln)
                 if not k.startswith("git failed"):
                     kind, at = k, ln
                     break
             else:
-                kind = classify_git_failure(err)
+                kind = classify_git_failure("\n".join(quiet))
         # Credentials wanted judged on the line the kind came from and on the
         # configured URL alone: a login in git's text is never parsed for one.
         kind = adjust_kind(kind, at, bool(re.search(r":.", url_user(url))))
@@ -1140,14 +1155,14 @@ def remote_head(url: str) -> tuple[str, str]:
         else:
             def bare(ln):                       # a hidden line's placeholder, without its own parentheses
                 return ln[1:-1] if ln.startswith("(a line naming a login") and ln.endswith(")") else ln
-            said = "; ".join(bare(redact_line(raw[i].replace(url, shown))) for i in source) or "git gave no reason"
-            said = said.rstrip(".")
+            said = "; ".join(_one_stop(bare(redact_line(raw[i].replace(url, shown)))) for i in source) \
+                or "git gave no reason"
             notes = {KEY_OR_PASSWORD: KEY_OR_PASSWORD.split(", and ", 1)[1],
                      URL_PASSWORD: "ssh never uses a password written in the repository address",
                      URL_PASSWORD_ONLY: URL_PASSWORD_ONLY}
             if kind in notes and kind not in said:
                 said += "; " + notes[kind]
-        said = said.rstrip(".")
+        said = _one_stop(said)
         if kind == "it asks for credentials":
             said = "it asks for credentials, and this check does not prompt for them"
         elif kind.startswith(("ssh refused the key", "ssh could not verify")):
