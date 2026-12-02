@@ -855,7 +855,7 @@ try:
             # An scp login git rewrote in (insteadOf) is hidden in git's text too.
             _setup.ls_remote_head = lambda url: (128, "", "bob:TK9@host: Permission denied (publickey).\n")
             why = _setup.remote_head("ssh://host/r")[1]
-            assert "TK9" not in why and "Permission denied" in why, why
+            assert "TK9" not in why and "not shown" in why, why
             for u, err, want in (("ssh://bob@h/r", "bob@h: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).\n",
                                   "refused the key"),
                                  ("https://u:tk9@h/r", "fatal: unable to access 'https://h/r/': Failed to connect to h "
@@ -870,6 +870,19 @@ try:
             _setup.ls_remote_head = lambda url: (124, "", "fatal: unable to access 'https://u:pw9@h/r/': x")
             assert "pw9" not in _setup.remote_head("https://u:pw9@h/r")[1]
             assert "p@ss" not in _setup.redact_text("bob:p@ss@host: Permission denied (publickey).")
+            for t in ("bob:p/ss9@host: Permission denied (publickey).", "bob:p'ss9@host: x", "bob:p ss9@host: x"):
+                assert "ss9" not in _setup.redact_text(t), t
+            assert "git@host: Permission denied" in _setup.redact_text("git@host: Permission denied (publickey).")
+            for u, err, want in (("https://u:tk9@127.0.0.1:1/x", "fatal: unable to access 'x': Failed to connect to "
+                                  "127.0.0.1:1 after 0 ms: Could not connect to server\n", "connection was refused"),
+                                 ("ssh://u:tk9@h/r", "ssh: connect to host h port 22: No route to host\n", "could not be reached"),
+                                 ("ssh://dz@h/r", "dz@h: Permission denied (publickey,password).\n", "refused the key"),
+                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (publickey,password).\n", "asks for credentials")):
+                _setup.ls_remote_head = lambda url, err=err: (128, "", err)
+                why = _setup.remote_head(u)[1]
+                assert want in why and "tk9" not in why and "pw9" not in why, (u, why)
+            _setup.ls_remote_head = lambda url: (127, "", "git could not run (No such file or directory)")
+            assert "No such file or directory" in _setup.remote_head("https://u:tk9@h/r")[1]
             # A local path: git's own reason, untouched.
             _setup.ls_remote_head = lambda url: (128, "", "fatal: '%s' does not appear to be a git repository\n" % url)
             why = _setup.remote_head("/home/me/src/llama@b4500")[1]
