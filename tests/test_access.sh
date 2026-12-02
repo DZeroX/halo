@@ -893,22 +893,34 @@ try:
                       "bob:pa/ss@host", "bob:(pw@host", "fatal:ssh://bob@host:22", "Error:git@forge", "ssh:hunter2@host",
                       "bob:pa=ss@host", "git:pw@forge", "ERROR:pw@host"):
                 got = _setup.redact_text(t + ": Permission denied (publickey,password).")
-                assert "also takes a password" in got and "ssh-agent" not in got, (t, got)
+                assert "also takes an interactive login" in got and "ssh-agent" not in got, (t, got)
                 for secret in ("hunter2", "pa/ss", "(pw", "pa=ss", ":pw@"):
                     assert secret not in got, (t, got)
             got = _setup.redact_text("bob@forge: Permission denied (publickey,keyboard-interactive).")
-            assert "also takes a password" in got, got
+            assert "also takes an interactive login" in got, got
             # A jump host's password offer does not speak for the target.
             _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Permission denied (publickey,password).\n"
                                                  "bob@forge: Permission denied (publickey).\nfatal: weird\n")
             why = _setup.remote_head("ssh://bob@forge/r")[1]
-            assert "also takes a password" not in why, why
+            assert "also takes an interactive login" not in why, why
             # An scp path holding @ and : is no login.
             assert _setup.url_user("forge:/srv/a@b:c") == ""
             # A shown URL still says the server takes a password; hints joined with ;.
             _setup.ls_remote_head = lambda url: (128, "", "git@forge: Permission denied (publickey,password).\n")
             why = _setup.remote_head("ssh://git@forge/r")[1]
-            assert "also takes a password" in why and "))" not in why, why
+            assert "also takes an interactive login" in why and "))" not in why, why
+            assert ".;" not in why, why
+            _setup.ls_remote_head = lambda url: (128, "", "bob@forge: Permission denied (publickey,password).\n")
+            why = _setup.remote_head("ssh://forge/r")[1]
+            assert "((" not in why and "not shown" in why, why
+            assert _setup.url_user("u:p@[::1]:repo") == "u:p"
+            _setup.ls_remote_head = lambda url: (128, "", "dz@h: Permission denied (password).\n")
+            assert "never uses one written" in _setup.remote_head("ssh://dz:pw9@h/r")[1]
+            _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey,password).\n")
+            assert "interactive login" in _setup.remote_head("ssh://bob:@h/r")[1], "an empty password is none"
+            _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey).\n"
+                                                 "warning: Connection timed out somewhere\n")
+            assert "refused the key" in _setup.remote_head("ssh://bob:x9@h/r")[1]
             for t in ("bob:s3cr***@host: Permission denied (publickey).", "tok3n***@forge: x"):
                 got = _setup.redact_text(t)
                 assert "not shown" in got and "s3cr" not in got and "tok3n" not in got, (t, got)
@@ -916,7 +928,7 @@ try:
             _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey,password).\n")
             assert "never uses a password written" in _setup.remote_head("ssh://bob:pw9@h/r")[1]
             why = _setup.remote_head("ssh://h/r")[1]
-            assert "also takes a password" in why and "ssh-agent" in why, why
+            assert "also takes an interactive login" in why and "ssh-agent" in why, why
             assert not _setup._is_git_login("ssh://evil/git") and _setup._is_git_login("ssh://git")
             # git's text that merely looks like halo's own is still git's.
             _setup.ls_remote_head = lambda url: (127, "", "no temporary file could be made (tk9)")
@@ -937,7 +949,7 @@ try:
             _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Permission denied (publickey,password).\n"
                                                  "ssh: connect to host forge port 22: Connection refused\n")
             assert "connection was refused" in _setup.remote_head("ssh://bob@forge/r")[1]
-            assert "also takes a password" in _setup.redact_text("bob:tk9@forge: Permission denied (publickey,password).")
+            assert "also takes an interactive login" in _setup.redact_text("bob:tk9@forge: Permission denied (publickey,password).")
             C = _setup.classify_git_failure
             assert "asks for credentials" not in C("dz@h: Permission denied (gssapi-with-mic,publickey,password).")
             assert "refused the key" in C("bob@h: Permission denied (gssapi-keyex,gssapi-with-mic,publickey).")
@@ -968,7 +980,7 @@ try:
                                  ("ssh://u:tk9@h/r", "ssh: connect to host h port 22: No route to host\n", "could not be reached"),
                                  ("ssh://dz@h/r", "dz@h: Permission denied (publickey,password).\n", "refused the key"),
                                  ("ssh://dz:pw9@h/r", "dz@h: Permission denied (publickey,password).\n", "never uses a password"),
-                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (password).\n", "asks for credentials"),
+                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (password).\n", "never uses one written"),
                                  ("https://u:tk9@h/r", "Failed to connect to h port 443 after 75000 ms: Timeout was reached\n",
                                   "timed out")):
                 _setup.ls_remote_head = lambda url, err=err: (128, "", err)
