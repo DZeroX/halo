@@ -869,37 +869,30 @@ try:
             for t in ("bob:pw9@bücher.example: Permission denied (publickey).", "bob:pw9@my~host: x",
                       "fatal: 'bob:pw9@my+host:repo' does not appear to be a git repository", "bob:pw9@: x"):
                 assert "pw9" not in _setup.redact_text(t), t
-            assert "refused the key" in _setup.redact_text("ssh:bob@h: Permission denied (publickey).")
-            assert "refused the key" in _setup.redact_text("ssh:bob@h: Permission denied (publickey,password).")
-            assert "asks for credentials" in _setup.redact_text("bob:pa/ss@host: Permission denied (publickey,password).")
-            assert "Permission denied" in _setup.redact_text("ssh:git@forge: Permission denied (publickey).")
-            assert "tok3n" not in _setup.redact_text("fatal: 'tok3n:git@host:repo' does not appear to be a git repository")
-            assert _setup._login_has_password("ssh://ssh:hunter2")
-            assert "/srv/git@mirror:repo" in _setup.redact_text("fatal: '/srv/git@mirror:repo' does not appear to be a git repository")
-            assert "x" in _setup.redact_text("<git@forge>: x") and "not shown" not in _setup.redact_text("<git@forge>: x")
-            for t in ("bob:x=git@host: Permission denied (publickey).", "bob:s3,git@host: x", "bob:s3[git@host: x",
-                      "bob:s3<git@host: x", "bob:pa/git@host: Permission denied (publickey)."):
-                assert "not shown" in _setup.redact_text(t), t
-            assert "asks for credentials" in _setup.redact_text("bob:pa=ss@host: Permission denied (publickey,password).")
-            for t in ("bob:x(git@host: Permission denied (publickey).", "bob:x'git@host: x"):
-                assert "not shown" in _setup.redact_text(t), t
-            for t in ("see <ssh://git@forge:22/r.git>: x", "url=git@forge:repo: x", "url='git@forge:repo': x",
-                      "remote:'git@h: x", "ssh:'git@h: x", "fatal: './git@mirror:repo' does not appear to be a git repository",
-                      "fatal: '~/git@mirror:repo' does not appear to be a git repository"):
+            # One strict rule: a login in git's text is shown only when it is
+            # exactly git (or scheme://git), wrapped or not; anything else
+            # hides the line, keeping its kind of failure.
+            for t in ("git@forge: Permission denied (publickey).", "<git@forge>: x", "'git@h:r' x", "`git@h:r` x",
+                      "see <ssh://git@forge:22/r.git>: x", "fatal: 'ssh://git@forge:2222/x/halo.git' not found"):
                 assert "not shown" not in _setup.redact_text(t), t
-            assert "asks for credentials" in _setup.redact_text("bob:pa(ss@host: Permission denied (publickey,password).")
-            for t in ("tok3n/git@host: x", "s3cr3t=git@host: x", "s3cr3t,git@host: x", "bob\xa0git@h: x",
-                      "fatal: 'repos/git@mirror:repo' does not appear to be a git repository"):
-                assert "not shown" in _setup.redact_text(t), t
-            for t in ("fatal:'bob@host: Permission denied (publickey,password).",
-                      "fatal:bob@host: Permission denied (publickey,password).",
-                      "url=ssh://bob@host: Permission denied (publickey,password)."):
+            for t in ("ssh:bob@h: Permission denied (publickey).", "tok3n:git@host:repo x", "deploy:git@forge: x",
+                      "bob:x=git@host: x", "bob:s3,git@host: x", "bob:s3[git@host: x", "bob:s3<git@host: x",
+                      "bob:pa/git@host: x", "bob:x(git@host: x", "bob:x'git@host: x", "tok3n/git@host: x",
+                      "s3cr3t=git@host: x", "s3cr3t,git@host: x", "bob\xa0git@h: x", "fatal:git@h: x", "Error:git@h: x",
+                      "ssh:/tok/git@h: x", "ssh:'//tok3n/git@h: x", "remote:git@h: x", "url=git@forge:repo: x",
+                      "fatal: '/srv/git@mirror:repo' does not appear to be a git repository"):
                 got = _setup.redact_text(t)
-                assert "credentials" not in got and ("refused the key" in got or "(publickey" in got), (t, got)
-            assert "deploy" not in _setup.redact_text("deploy:git@forge: Permission denied (publickey).")
-            assert not _setup._login_has_password("https://bob") and not _setup._login_has_password("'git+ssh://bob")
-            assert _setup._login_has_password("git:pw")   # remote:, fatal: and the like are git's prefixes
-            assert "asks for credentials" in _setup.redact_text("git:pw@forge: Permission denied (publickey,password).")
+                assert "not shown" in got, t
+                for secret in ("tok", "s3", "deploy", "bob", "pa/", "x="):
+                    assert secret not in got, (t, got)
+            assert "refused the key" in _setup.redact_text("bob@h: Permission denied (publickey).")
+            assert "refused the key" in _setup.redact_text("bob@h: Permission denied (publickey,password).")
+            for t in ("bob:pa/ss@host", "bob:pa=ss@host", "bob:pa(ss@host", "git:pw@forge", "remote:pw@h"):
+                got = _setup.redact_text(t + ": Permission denied (publickey,password).")
+                assert "asks for credentials" in got, (t, got)
+            assert _setup._login_has_password("ssh://ssh:hunter2") and not _setup._login_has_password("https://bob")
+            assert not _setup._login_has_password("'git+ssh://bob")
+            assert not _setup._is_git_login("ssh://evil/git") and _setup._is_git_login("ssh://git")
             # git's text that merely looks like halo's own is still git's.
             _setup.ls_remote_head = lambda url: (127, "", "no temporary file could be made (tk9)")
             assert "tk9" not in _setup.remote_head("https://u:tk9@h/r")[1]
