@@ -963,10 +963,23 @@ def _login(before: str) -> str:
     return re.split(r"[ \t\r\n\f\v]", before)[-1].lstrip(_WRAP)
 
 
+# Prefixes tools and config glue before a login. They decide only the
+# advice (credentials or key), never what is shown, so guessing is safe here.
+_ADVICE_PREFIX = re.compile(r"^(?:(?:url|pushurl|insteadof)=|(?:ssh|scp|sftp|remote|fatal|error|warning):)"
+                            r"[" + re.escape(_WRAP) + r"]*", re.IGNORECASE)
+
+
 def _login_has_password(before: str) -> bool:
     """Whether that login holds a password: a colon in it, past a scheme://
-    head."""
-    return ":" in _SCHEME_HEAD.sub("", _login(before), count=1)
+    head and any tool: or key= prefix before it (so ssh:bob@ or url=ssh://bob@
+    is no password; a user named remote is taken for git's remote: prefix)."""
+    login = _login(before)
+    while True:
+        m = _ADVICE_PREFIX.match(login)
+        if not m:
+            break
+        login = login[m.end():]
+    return ":" in _SCHEME_HEAD.sub("", login, count=1)
 
 
 def _is_git_login(before: str) -> bool:
@@ -997,7 +1010,8 @@ def redact_line(line: str) -> str:
     # (token:git@, /srv/git@, url=git@), and an e-mail address before a colon
     # too, as none can be told from ssh's user@host: for sure. Hiding a
     # harmless line costs only its wording; its kind of failure stays.
-    bad = [b for b in logins if not _is_git_login(b) and not b.endswith("***")]
+    bad = [b for b in logins if not _is_git_login(b) and not re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?\*\*\*",
+                                                                          _login(b))]
     if not bad:
         return line
     kind = adjust_kind(classify_git_failure(line), line, any(_login_has_password(b) for b in bad))

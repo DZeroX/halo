@@ -887,7 +887,14 @@ try:
                     assert secret not in got, (t, got)
             assert "refused the key" in _setup.redact_text("bob@h: Permission denied (publickey).")
             assert "refused the key" in _setup.redact_text("bob@h: Permission denied (publickey,password).")
-            for t in ("bob:pa/ss@host", "bob:pa=ss@host", "bob:pa(ss@host", "git:pw@forge", "remote:pw@h"):
+            for t in ("ssh:bob@h", "fatal:bob@host", "fatal:'bob@host", "url=ssh://bob@host", "remote:git@h",
+                      "Error:git@h", "ssh:git@forge"):
+                got = _setup.redact_text(t + ": Permission denied (publickey,password).")
+                assert "credentials" not in got and "refused the key" in got, (t, got)
+            for t in ("bob:s3cr***@host: Permission denied (publickey).", "tok3n***@forge: x"):
+                got = _setup.redact_text(t)
+                assert "not shown" in got and "s3cr" not in got and "tok3n" not in got, (t, got)
+            for t in ("bob:pa/ss@host", "bob:pa=ss@host", "bob:pa(ss@host", "git:pw@forge"):
                 got = _setup.redact_text(t + ": Permission denied (publickey,password).")
                 assert "asks for credentials" in got, (t, got)
             assert _setup._login_has_password("ssh://ssh:hunter2") and not _setup._login_has_password("https://bob")
