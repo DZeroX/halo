@@ -1,3 +1,0 @@
-$ halo plan --ctx x
-rc=2
-error: --ctx takes a token count

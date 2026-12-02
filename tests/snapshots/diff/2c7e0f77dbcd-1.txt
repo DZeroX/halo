@@ -1,4 +1,0 @@
-$ halo --json frobnicate
-rc=2
-error: unknown command: frobnicate  (try: halo help)
-{"ev":"error","msg":"unknown command: frobnicate  (try: halo help)","code":2}

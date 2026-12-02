@@ -1,3 +1,0 @@
-$ halo models quants nosuch
-rc=1
-error: not a known slot: 'nosuch'  (valid: coder fast reason)

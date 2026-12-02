@@ -1,3 +1,0 @@
-$ halo profile show nosuch
-rc=1
-error: no profile named 'nosuch'

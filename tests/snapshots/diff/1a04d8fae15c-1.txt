@@ -1,3 +1,0 @@
-$ halo profile
-rc=0
-  no profiles yet. Save the current setup with: halo profile save <name>

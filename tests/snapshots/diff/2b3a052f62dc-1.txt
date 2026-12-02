@@ -1,3 +1,0 @@
-$ halo models flags nosuch
-rc=2
-error: no model 'nosuch' in the catalog

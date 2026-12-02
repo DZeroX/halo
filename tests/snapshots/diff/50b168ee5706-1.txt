@@ -1,3 +1,0 @@
-$ halo models flags
-rc=2
-error: usage: halo models flags <model-id> [--set key=value ...] [--unset key ...]

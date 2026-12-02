@@ -1,8 +1,0 @@
-$ halo plan --ctx 32768
-rc=0
-  MODEL                  GROUP  CONTEXT   WEIGHTS   KV        TOTAL     
-  coder                  heavy  32K       1B        ?         1.5G      
-  qwen3.6-35b            fast   32K       1B        ?         1.5G      
-
-  [ ok ] worst case 3.0G of 112 GiB GTT; 109.0G to spare
-  One mode runs at a time: text (one heavy, one fast and the aux models), image or video.

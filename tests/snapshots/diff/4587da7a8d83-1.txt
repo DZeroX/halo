@@ -1,9 +1,0 @@
-$ halo --json version
-rc=0
-{
-  "version": "3.2",
-  "path": "REPO/halo",
-  "llama_cpp_sha": null,
-  "last_known_good": null,
-  "llama_swap_version": null
-}

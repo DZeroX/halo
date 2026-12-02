@@ -1,6 +1,0 @@
-$ halo update --check
-rc=0
-==> llama.cpp
-  [warn] not built yet: halo setup
-==> llama-swap
-  [warn] not installed: halo setup

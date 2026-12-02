@@ -1,3 +1,0 @@
-$ halo models info
-rc=2
-error: usage: halo models info <hf-repo>

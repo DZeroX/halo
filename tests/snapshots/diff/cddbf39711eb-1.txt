@@ -1,3 +1,0 @@
-$ halo state
-rc=2
-error: state is machine-readable only: halo state --json

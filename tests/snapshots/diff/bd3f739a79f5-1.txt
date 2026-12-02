@@ -1,3 +1,0 @@
-$ halo telemetry bogus
-rc=2
-error: usage: halo telemetry [--watch SECONDS]

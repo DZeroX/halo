@@ -1,3 +1,0 @@
-$ halo guard --once
-rc=0
-{"acted": []}

@@ -1,3 +1,0 @@
-$ halo version
-rc=0
-halo 3.2

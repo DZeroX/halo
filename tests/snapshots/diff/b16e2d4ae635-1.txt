@@ -1,2 +1,0 @@
-$ halo _regen
-rc=0

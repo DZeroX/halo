@@ -1,3 +1,0 @@
-$ halo models quants
-rc=2
-error: usage: halo models quants <slot|hf-repo>

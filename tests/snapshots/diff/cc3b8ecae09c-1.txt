@@ -1,5 +1,0 @@
-$ halo models flags qwen3.6-35b
-rc=0
-  qwen3.6-35b: no overrides; halo's defaults apply
-  KV cache: K q8_0, V q8_0
-  Keys: ctx ubatch cache_type_k cache_type_v parallel threads extra

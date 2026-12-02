@@ -1,3 +1,0 @@
-$ halo bench history nosuch
-rc=1
-(output depends on the machine)

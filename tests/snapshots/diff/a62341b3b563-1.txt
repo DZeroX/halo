@@ -1,3 +1,0 @@
-$ halo apikey
-rc=0
-  no API keys yet: halo creates one the next time it writes the router config (halo restart), or make one now: halo apikey new

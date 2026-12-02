@@ -1,3 +1,0 @@
-$ halo top x
-rc=2
-error: usage: halo top [seconds]

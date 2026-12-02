@@ -1,3 +1,0 @@
-$ halo expose
-rc=0
-  [ ok ] serving on 0.0.0.0:1; 1 API key(s) required

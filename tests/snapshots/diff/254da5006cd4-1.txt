@@ -1,3 +1,0 @@
-$ halo _regen
-rc=0
-  [warn] created the API key 'local': the router now requires a key, also on this machine. halo, the app and the guard use it by themselves; clients you set up by hand need it too: halo apikey show local, or halo export <client> --write

@@ -1,3 +1,0 @@
-$ halo ask coder
-rc=2
-error: no prompt given

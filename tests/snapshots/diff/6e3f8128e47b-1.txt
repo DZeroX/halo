@@ -1,3 +1,0 @@
-$ halo frobnicate
-rc=2
-error: unknown command: frobnicate  (try: halo help)

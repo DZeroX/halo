@@ -1,3 +1,0 @@
-$ halo --json bench history fast
-rc=0
-(output depends on the machine)

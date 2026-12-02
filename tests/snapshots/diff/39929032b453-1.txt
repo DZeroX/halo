@@ -1,3 +1,0 @@
-$ halo help doctor
-rc=0
-(output depends on the machine)

@@ -7,6 +7,12 @@ loads on its first request or with `halo load` (also in the app). The new
 `HALO_PRELOAD` setting brings back 3.1's boot preload of both chat models:
 `halo config --set HALO_PRELOAD=1`, or the app's Settings.
 
+**Leaner test run.** `tests/test_diff.sh` and its 561 recordings are gone:
+they compared the Python port with the bash implementation, which 3.0
+deleted, and they covered no feature the other suites miss (the inventory
+cites none). `run_all.sh` runs about a third faster, and an output change no
+longer means re-recording a hundred files.
+
 **Video.** A new slot kind, `video`, served by the same stable-diffusion.cpp
 server as images, with sound. `halo video "prompt"` saves a clip (AVI with
 sound, or WebM with `--no-audio`) to `~/Videos/halo`; `--image` animates a

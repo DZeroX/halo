@@ -1,3 +1,0 @@
-$ halo ask nosuch hi
-rc=1
-error: not a known slot: 'nosuch'  (valid: coder fast reason embed)

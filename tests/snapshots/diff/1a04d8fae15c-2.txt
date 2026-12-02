@@ -1,4 +1,0 @@
-$ halo profile
-rc=0
-  Two                      2025-11-18 10:00  second
-  one                      2025-11-18 07:13  first

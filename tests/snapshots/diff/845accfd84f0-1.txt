@@ -1,7 +1,0 @@
-$ halo models search nothingatall
-rc=0
-==> Searching Hugging Face for GGUF repos
-  Terms: nothingatall
-
-  [warn] nothing found
-  Try a shorter term, or the exact repo name.

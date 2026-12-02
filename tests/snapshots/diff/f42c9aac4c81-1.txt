@@ -1,3 +1,0 @@
-$ halo monitor bogus
-rc=2
-error: usage: halo monitor [enable|disable|status]

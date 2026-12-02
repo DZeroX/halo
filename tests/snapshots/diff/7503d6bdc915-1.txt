@@ -1,3 +1,0 @@
-$ halo top
-rc=1
-error: halo top needs a terminal; use: halo telemetry --json

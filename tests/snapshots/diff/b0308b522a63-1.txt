@@ -1,3 +1,0 @@
-$ halo plan bogus
-rc=2
-error: usage: halo plan [--ctx N]

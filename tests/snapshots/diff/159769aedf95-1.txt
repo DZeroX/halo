@@ -1,8 +1,0 @@
-$ halo models list
-rc=0
-SLOT     MODEL                QUANT        SIZE     STATUS       SPEED
-coder    qwen3-coder-next     UD-Q5_K_XL   1B       downloaded   ~47.1 t/s
-fast     qwen3.6-35b          UD-Q5_K_XL   1B       downloaded   ~79 t/s
-reason   (none)               -            -        -            -
-
-  Change a selection with: halo models select [slot]

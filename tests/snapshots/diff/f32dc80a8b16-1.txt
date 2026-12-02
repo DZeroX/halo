@@ -1,4 +1,0 @@
-$ halo --json models readme acme/Nope-GGUF
-rc=1
-error: no model card found
-{"ev":"error","msg":"no model card found","code":1}

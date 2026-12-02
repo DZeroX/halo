@@ -1,4 +1,0 @@
-$ halo models readme acme/Nope-GGUF
-rc=1
-error: no model card found
-error: could not fetch the model card for acme/Nope-GGUF

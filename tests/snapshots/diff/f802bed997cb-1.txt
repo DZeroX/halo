@@ -1,3 +1,0 @@
-$ halo ask coder hello there --system be brief --max-tokens 9
-rc=0
-pong

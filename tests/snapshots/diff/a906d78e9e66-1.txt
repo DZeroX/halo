@@ -1,8 +1,0 @@
-$ halo models
-rc=0
-SLOT     MODEL                QUANT        SIZE     STATUS       SPEED
-coder    qwen3.6-35b          -            ?        not pulled   ~79 t/s
-fast     qwen3.6-35b          -            ?        not pulled   ~79 t/s
-reason   qwen3.6-35b          -            ?        not pulled   ~79 t/s
-
-  Change a selection with: halo models select [slot]

@@ -1,4 +1,0 @@
-$ halo monitor
-rc=0
-  monitor not running (halo monitor enable)
-  history: SB/data/halo/telemetry.sqlite (12K)

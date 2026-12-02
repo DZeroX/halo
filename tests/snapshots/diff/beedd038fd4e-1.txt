@@ -1,3 +1,0 @@
-$ halo help tune
-rc=0
-(output depends on the machine)

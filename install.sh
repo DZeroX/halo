@@ -127,10 +127,6 @@ if [ -d "$here/tests" ]; then
     mkdir -p "$dest/tests/snapshots"
     install -m 0644 "$here"/tests/snapshots/*.txt "$dest/tests/snapshots/"
   fi
-  if compgen -G "$here/tests/snapshots/diff/*.txt" >/dev/null; then
-    mkdir -p "$dest/tests/snapshots/diff"
-    install -m 0644 "$here"/tests/snapshots/diff/*.txt "$dest/tests/snapshots/diff/"
-  fi
   if compgen -G "$here/tests/gui/*.py" >/dev/null; then
     mkdir -p "$dest/tests/gui"
     install -m 0644 "$here"/tests/gui/*.py "$dest/tests/gui/"

@@ -1,3 +1,0 @@
-$ halo models quants coder
-rc=1
-error: repository not found

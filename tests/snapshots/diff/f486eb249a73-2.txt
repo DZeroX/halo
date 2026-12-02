@@ -1,3 +1,0 @@
-$ halo models list
-rc=1
-error: SB/cfg/halo/models.json is missing .slots or .models

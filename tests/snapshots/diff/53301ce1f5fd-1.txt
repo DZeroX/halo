@@ -1,7 +1,0 @@
-$ halo plan
-rc=0
-  MODEL                  GROUP  CONTEXT   WEIGHTS   KV        TOTAL     
-  qwen3.6-35b            fast   128K      1B        ?         1.5G      
-
-  [ ok ] worst case 1.5G of 112 GiB GTT; 110.5G to spare
-  One mode runs at a time: text (one heavy, one fast and the aux models), image or video.
