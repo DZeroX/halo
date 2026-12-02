@@ -891,7 +891,7 @@ def safe_url(url: str) -> str:
 # forms no rule can recognize for sure.
 _GIT_FAILURES = (     # first match wins: the more specific kinds come first
     (r"Permission denied, please try again|terminal prompts disabled|could not read (Username|Password) for"
-     r"|Permission denied \((?![^)]*publickey)[^)]*password", "it asks for credentials"),
+     r"|Permission denied \((?![^)]*publickey)[^)]*(password|keyboard-interactive)", "it asks for credentials"),
     (r"Permission denied \([^)]*publickey", "ssh refused the key (Permission denied (publickey))"),
     (r"Host key verification failed", "ssh could not verify the host key"),
     (r"Authentication failed for|HTTP Basic: Access denied|The requested URL returned error: 40[13]",
@@ -933,9 +933,8 @@ def url_user(url: str) -> str:
         auth = re.split(r"[/?#]", m.group("rest"), maxsplit=1)[0]
         return auth.rsplit("@", 1)[0] if "@" in auth else ""
     head = url.split(":", 1)[0]
-    if ":" in url and "/" not in head:      # scp form: the user ends at the last @ before host:
-        m2 = re.match(r"^(?P<user>.*)@[^@/:\s]+:", url)
-        return m2.group("user") if m2 else ""
+    if ":" in url and "/" not in head:      # scp form (git's rule): [user@]host before the first colon
+        return head.rsplit("@", 1)[0] if "@" in head else ""
     return ""
 
 
@@ -977,15 +976,17 @@ def _is_git_login(before: str) -> bool:
 
 
 KEY_OR_PASSWORD = "ssh refused the key, and the server also takes a password, which this check cannot type in"
+URL_PASSWORD = "ssh refused the key; ssh never uses a password written in the repository address"
 
 
 def adjust_kind(kind: str, line: str, password: bool) -> str:
-    """When the server takes a password as well as a key: credentials wanted
-    if the configured URL holds a password (ssh cannot be given it here),
-    else both, as halo does not guess whether a login in git's text holds
-    one."""
-    if kind.startswith("ssh refused the key") and re.search(r"Permission denied \([^)]*password", line):
-        return "it asks for credentials" if password else KEY_OR_PASSWORD
+    """When ssh refused the key of a server that also takes a password (or
+    keyboard-interactive, PAM's usual way): if the configured URL holds a
+    password, say ssh does not use it; else name both, as halo does not
+    guess whether a login in git's text holds one."""
+    if kind.startswith("ssh refused the key") and re.search(
+            r"Permission denied \([^)]*(password|keyboard-interactive)", line):
+        return URL_PASSWORD if password else KEY_OR_PASSWORD
     return kind
 
 
@@ -1109,9 +1110,16 @@ def remote_head(url: str) -> tuple[str, str]:
                 kind, at = k, raw[i]
                 break
         if not kind and hidden:
-            # Nothing in the reason lines: for a hidden URL the whole text
-            # may still tell the kind (none of it is shown either way).
-            kind, at = classify_git_failure(err), err
+            # Nothing in the reason lines: for a hidden URL any line may still
+            # tell the kind (none is shown either way). The last that does,
+            # nearest git's own error, decides, on its own line only.
+            for ln in reversed(raw):
+                k = classify_git_failure(ln)
+                if not k.startswith("git failed"):
+                    kind, at = k, ln
+                    break
+            else:
+                kind = classify_git_failure(err)
         # Credentials wanted judged on the line the kind came from and on the
         # configured URL alone: a login in git's text is never parsed for one.
         kind = adjust_kind(kind, at, ":" in url_user(url))
@@ -1122,11 +1130,15 @@ def remote_head(url: str) -> tuple[str, str]:
             said = kind
         else:
             said = "; ".join(redact_line(raw[i].replace(url, shown)) for i in source) or "git gave no reason"
+            notes = {KEY_OR_PASSWORD: "the server also takes a password, which this check cannot type in",
+                     URL_PASSWORD: "ssh never uses a password written in the repository address"}
+            if kind in notes and kind not in said:
+                said += "; " + notes[kind]
         if kind == "it asks for credentials":
             said = "it asks for credentials, and this check does not prompt for them"
         elif kind.startswith(("ssh refused the key", "ssh could not verify")):
-            said += (" (this check cannot ask for a key passphrase or confirm a new host key: load the key into "
-                     "ssh-agent, or run halo update in a terminal to answer)")
+            said += ("; this check cannot ask for a key passphrase or confirm a new host key: load the key into "
+                     "ssh-agent, or run halo update in a terminal to answer")
         return "", "git could not read %s (%s)" % (shown, said)
     for line in out.splitlines():
         sha, _, ref = line.partition("\t")

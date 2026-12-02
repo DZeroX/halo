@@ -840,7 +840,7 @@ try:
             for u, err, want in (("ssh://bob@sslgit.example/r", "kex: Connection reset by peer\n", "not shown"),
                                  ("ssh://bob@h/r", "sh: 1: myssh: not found\n", "not shown"),
                                  ("ssh://bob:pw9@h/r", "bob@h: Permission denied (publickey,password).\n",
-                                  "asks for credentials"),
+                                  "never uses a password"),
                                  ("https://u:tk9@h/r", "fatal: unable to access: The requested URL returned error: 404\n",
                                   "not found there")):
                 _setup.ls_remote_head = lambda url, err=err: (128, "", err)
@@ -890,15 +890,31 @@ try:
             # Key or password: a login in git's text is never parsed for a
             # password; with a server taking both, halo names both.
             for t in ("fatal:'bob@host", "url=ssh://bob@host", "remote.origin.url=ssh://bob@host", "bob@h",
-                      "bob:pa/ss@host", "bob:(pw@host", "fatal:ssh://bob@host:22", "Error:git@forge", "ssh:hunter2@host"):
+                      "bob:pa/ss@host", "bob:(pw@host", "fatal:ssh://bob@host:22", "Error:git@forge", "ssh:hunter2@host",
+                      "bob:pa=ss@host", "git:pw@forge", "ERROR:pw@host"):
                 got = _setup.redact_text(t + ": Permission denied (publickey,password).")
                 assert "also takes a password" in got and "ssh-agent" not in got, (t, got)
+                for secret in ("hunter2", "pa/ss", "(pw", "pa=ss", ":pw@"):
+                    assert secret not in got, (t, got)
+            got = _setup.redact_text("bob@forge: Permission denied (publickey,keyboard-interactive).")
+            assert "also takes a password" in got, got
+            # A jump host's password offer does not speak for the target.
+            _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Permission denied (publickey,password).\n"
+                                                 "bob@forge: Permission denied (publickey).\nfatal: weird\n")
+            why = _setup.remote_head("ssh://bob@forge/r")[1]
+            assert "also takes a password" not in why, why
+            # An scp path holding @ and : is no login.
+            assert _setup.url_user("forge:/srv/a@b:c") == ""
+            # A shown URL still says the server takes a password; hints joined with ;.
+            _setup.ls_remote_head = lambda url: (128, "", "git@forge: Permission denied (publickey,password).\n")
+            why = _setup.remote_head("ssh://git@forge/r")[1]
+            assert "also takes a password" in why and "))" not in why, why
             for t in ("bob:s3cr***@host: Permission denied (publickey).", "tok3n***@forge: x"):
                 got = _setup.redact_text(t)
                 assert "not shown" in got and "s3cr" not in got and "tok3n" not in got, (t, got)
             # The configured URL holding a password: credentials wanted.
             _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey,password).\n")
-            assert "asks for credentials" in _setup.remote_head("ssh://bob:pw9@h/r")[1]
+            assert "never uses a password written" in _setup.remote_head("ssh://bob:pw9@h/r")[1]
             why = _setup.remote_head("ssh://h/r")[1]
             assert "also takes a password" in why and "ssh-agent" in why, why
             assert not _setup._is_git_login("ssh://evil/git") and _setup._is_git_login("ssh://git")
@@ -951,7 +967,7 @@ try:
                                   "127.0.0.1:1 after 0 ms: Could not connect to server\n", "could not be made"),
                                  ("ssh://u:tk9@h/r", "ssh: connect to host h port 22: No route to host\n", "could not be reached"),
                                  ("ssh://dz@h/r", "dz@h: Permission denied (publickey,password).\n", "refused the key"),
-                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (publickey,password).\n", "asks for credentials"),
+                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (publickey,password).\n", "never uses a password"),
                                  ("ssh://dz:pw9@h/r", "dz@h: Permission denied (password).\n", "asks for credentials"),
                                  ("https://u:tk9@h/r", "Failed to connect to h port 443 after 75000 ms: Timeout was reached\n",
                                   "timed out")):
