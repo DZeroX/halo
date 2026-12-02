@@ -874,14 +874,15 @@ def safe_url(url: str) -> str:
     """The configured url for messages, by the same rules as redact (and
     never hiding less): a URL as a whole string, quotes and spaces too; the
     scp form user@host:path (git's rule: no / before the first colon) and
-    its bracketed form [user@host]:path, where only a plain git login stays.
-    Anything else scp-like (an @, space or comma after the path's colon, a
-    second address glued on) is hidden whole as ***."""
+    its bracketed form [user@host]:path, where only a plain git login stays
+    (an address with no login at all is shown as it is). A bracketed address
+    holding an @ anywhere beyond that shape (after the path's colon, or with
+    a space or comma there) is hidden whole as ***."""
     m = _SCHEME_START.match(url)
     if m:
         return m.group("pre") + _hide_url(m.group("scheme"), m.group("rest"))
-    b = re.match(r"^\[(?P<inner>[^\]]*)\](?P<rest>:[^@\s,]*)$", url)   # [user@host]:path, plain
-    if url.startswith("[") and not b and "@" in url:
+    b = re.match(r"^\[(?P<inner>[^\]]*)\](?P<rest>:[^@\s,]*)\Z", url)   # [user@host]:path, plain
+    if re.match(r"^\[[^\]]*\]:", url) and not b and "@" in url:
         return "***"
     if b:
         inner = b.group("inner")
@@ -933,8 +934,8 @@ def has_login(url: str) -> bool:
         auth = re.split(r"[/?#]", m.group("rest"), maxsplit=1)[0]
         return "@" in m.group("rest") and not (auth.count("@") == 1 and auth.startswith("git@")
                                                and m.group("rest").count("@") == 1)
-    b = re.match(r"^\[(?P<inner>[^\]]*)\]:[^@\s,]*$", url)        # [user@host]:path, plain
-    if url.startswith("[") and not b and "@" in url:
+    b = re.match(r"^\[(?P<inner>[^\]]*)\]:[^@\s,]*\Z", url)        # [user@host]:path, plain
+    if re.match(r"^\[[^\]]*\]:", url) and not b and "@" in url:
         return True                                              # anything more: a login, hidden
     if b:
         inner = b.group("inner")
@@ -1176,7 +1177,12 @@ def remote_head(url: str) -> tuple[str, str]:
                 return ln[1:-1] if ln.startswith("(a line naming a login") and ln.endswith(")") else ln
             # All noise: its first line is still git's only words, and safe to
             # quote here (redacted); it just decides no kind.
-            parts = [_one_stop(bare(redact_line(raw[i].replace(url, shown)))) for i in (source or ([0] if raw else []))]
+            notes_only = not source
+            if notes_only:                     # all notes: quote the first warning or hint, never askpass noise
+                source = [i for i, ln in enumerate(raw) if not ln.startswith("ssh_askpass:")][:1]
+            parts = [_one_stop(bare(redact_line(raw[i].replace(url, shown)))) for i in source]
+            if notes_only:                     # a hidden note adds nothing
+                parts = [p for p in parts if not p.startswith("a line naming a login, not shown")]
             said = "; ".join(p for p in parts if p) or "git gave no reason"
             notes = {KEY_OR_PASSWORD: KEY_OR_PASSWORD.split(", and ", 1)[1],
                      URL_PASSWORD: "ssh never uses a password written in the repository address",

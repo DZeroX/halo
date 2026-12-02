@@ -933,6 +933,11 @@ try:
                 assert _setup.safe_url(u) == "***" and _setup.has_login(u), u
             _setup.ls_remote_head = lambda url: (128, "", "warning: x\n")
             assert "warning: x" in _setup.remote_head("ssh://h/r")[1]
+            assert _setup.safe_url("[proj]/me@work") == "[proj]/me@work" and not _setup.has_login("[proj]/me@work")
+            assert _setup.safe_url("[bob@h]:r\n").endswith("\n") == _setup.safe_url("[git@h]:r\n").endswith("\n")
+            _setup.ls_remote_head = lambda url: (128, "", "ssh_askpass: exec(/usr/bin/ssh-askpass): No such file\nhint: try again\n")
+            why = _setup.remote_head("ssh://h/r")[1]
+            assert "ssh_askpass" not in why and "try again" in why, why
             _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey).\n"
                                                  "warning: Connection timed out somewhere\n")
             assert "refused the key" in _setup.remote_head("ssh://bob:x9@h/r")[1]
