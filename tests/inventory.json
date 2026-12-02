@@ -638,6 +638,10 @@
   "setting HALO_UPSTREAM_PORT": [
    "test_e2e.sh: HALO_UPSTREAM_PORT"
   ],
+  "setting HALO_PRELOAD": [
+   "test_features.sh: by default nothing preloads",
+   "test_features.sh: fast first, then heavy"
+  ],
   "setting HALO_VISION": [
    "test_commands.sh: HALO_VISION=1 adds the projector"
   ],

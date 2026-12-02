@@ -278,6 +278,7 @@ limit on how much context is useful.
   HALO_MEASURED_PP       prefill t/s for fill-time hints    (244)
   HALO_METRICS           1 adds --metrics to llama-server   (0)
   HALO_VISION            1 serves the vision projector      (0)
+  HALO_PRELOAD           1 loads chat models at start       (0)
   HALO_LISTEN            bind address; see 'halo expose'    (127.0.0.1)
   HALO_UPSTREAM_PORT     first port for model processes     (5800)
   HALO_GUARD_TEMP_C      guard: unload above this GPU temp  (off)
@@ -315,12 +316,13 @@ limit on how much context is useful.
 {B}halo start | stop | restart{R}
 
 Controls the llama-swap service. The router runs one mode at a time (text,
-image or video; see 'halo help mode'), and starts in text mode: it preloads
-the chat models so the first request does not wait - the one serving the fast
-group, the first one serving the heavy group (by default the shared Qwen
-model and reason's Inkling) and any chat slot in the aux group, all of them
-when the memory plan says text mode fits, else the first. Embedding, rerank
-and speech slots load on demand and then stay in every mode; further heavy
+image or video; see 'halo help mode'), and starts in text mode with nothing
+loaded: a model loads on its first request or with 'halo load'. With
+HALO_PRELOAD=1 it preloads the chat models so the first request does not
+wait: the one serving the fast group, the first one serving the heavy group
+(by default the shared Qwen model and reason's Inkling) and any chat slot in
+the aux group, all of them when the memory plan says text mode fits, else
+the first. Embedding, rerank and speech slots load on demand and then stay in every mode; further heavy
 models swap with each other; image and video slots load on demand and unload
 the chat models first.
 'halo start' (when the router is stopped, after 'halo setup' made the first
@@ -357,7 +359,8 @@ Service state, your slot assignments, what is loaded right now, and memory.
 {B}Notes{R}
   "Loaded right now" queries llama-swap directly and shows which slots each
   process serves. An empty list with the service running means nothing has
-  been requested yet, or a preload is still in progress.
+  been requested or loaded yet (the default: see HALO_PRELOAD), or, with
+  HALO_PRELOAD=1, a preload is still in progress.
   With --json the router is asked even when systemd does not report the
   service (a llama-swap started by hand); "listening" says whether it
   answered. 'halo state --json' adds the lock holder, binaries and paths.

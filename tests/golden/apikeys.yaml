@@ -47,8 +47,3 @@ routing:
           m1: "qwen3.6-35b"
         sets:
           text: "m1"
-
-hooks:
-  on_startup:
-    preload:
-      - "qwen3.6-35b"

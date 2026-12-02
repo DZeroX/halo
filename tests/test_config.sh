@@ -36,11 +36,13 @@ stage() {
   done
 }
 
-# render [VAR=value ...] -> generated config on stdout, sandbox path as SB
+# render [VAR=value ...] -> generated config on stdout, sandbox path as SB.
+# HALO_PRELOAD=1 so the golden files keep their startup hook; the case
+# "no-preload" covers the default.
 render() {
   env -i PATH="$PATH" HOME="$sb/home" \
       XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
-      HALO_GTT_GIB=112 HALO_PORT=18999 HALO_THREADS=16 EDITOR=true "$@" \
+      HALO_GTT_GIB=112 HALO_PORT=18999 HALO_THREADS=16 HALO_PRELOAD=1 EDITOR=true "$@" \
       bash "$halo" config --edit >/dev/null 2>"$sb/stderr" || return 1
   sed "s#$sb#SB#g" "$sb/cfg/halo/llama-swap.yaml"
 }
@@ -75,6 +77,15 @@ check legacy-distinct "$(render)"
 # Every slot on one model: one process, preloaded, slot names as profiles.
 stage "$SHARED" coder/q.gguf
 check shared-all "$(render HALO_UBATCH=1024 HALO_CACHE_RAM=32768)"
+
+# HALO_PRELOAD off (the default): the same config, with no startup hook.
+stage "$SHARED" coder/q.gguf
+got=$(render HALO_UBATCH=1024 HALO_CACHE_RAM=32768 HALO_PRELOAD=0)
+if [ "$got" = "$(sed '/^hooks:/,$d' "$golden/shared-all.yaml")" ]; then
+  echo "  PASS  no-preload: shared-all without its hook"; pass=$(( pass + 1 ))
+else
+  echo "  FAIL  no-preload: shared-all without its hook"; fail=$(( fail + 1 ))
+fi
 
 # Profiles disabled: still one process, slot names become plain aliases.
 stage "$SHARED" coder/q.gguf

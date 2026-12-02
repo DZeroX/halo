@@ -277,7 +277,8 @@ expect "and is not reasoning to Pi" "$(run pi-config | jq '.providers.halo.model
 
 echo "Two chat models preload together"
 # fast+coder on one model, reason on another: one process per swap group,
-# both resident, so both load at boot when the memory plan says they fit.
+# both resident, so with HALO_PRELOAD=1 both load at boot when the memory plan
+# says they fit. By default nothing loads at boot.
 stage $'SLOT_coder="qwen3.6-35b-opus-abliterated"\nSLOT_fast="qwen3.6-35b-opus-abliterated"\nSLOT_reason="inkling2-mini-unbound"' \
   coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 # Headers the plan can size the KV cache from (empty stubs: unknown, one preload).
@@ -286,14 +287,20 @@ stub_headers coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 jq -n '{"qwen3.6-35b-opus-abliterated": {quant: "Q5_K", bytes: 1, files: ["q.gguf"]},
   "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]}}' >"$sb/cfg/halo/resolved.json"
 preloads() { sed -n '/^    preload:/,$p' "$sb/cfg/halo/llama-swap.yaml" | sed -n 's/^      - "\(.*\)"$/\1/p' | paste -sd' '; }
-run _regen
+HALO_TEST_ENV="HALO_PRELOAD=1" run _regen
 expect "fast first, then heavy" "$(preloads)" "qwen3.6-35b-opus-abliterated inkling2-mini-unbound"
 check "two-model config validates" validate
-HALO_TEST_ENV="HALO_GTT_GIB=1" run _regen
+run _regen
+expect "by default nothing preloads" "$(preloads)" ""
+expect "by default the config has no startup hook" "$(grep -c '^hooks:' "$sb/cfg/halo/llama-swap.yaml")" "0"
+check "the config without preload validates" validate
+HALO_TEST_ENV="HALO_PRELOAD=0" run _regen
+expect "HALO_PRELOAD=0: nothing preloads" "$(preloads)" ""
+HALO_TEST_ENV="HALO_PRELOAD=1 HALO_GTT_GIB=1" run _regen
 expect "not enough memory for both: the fast one only" "$(preloads)" "qwen3.6-35b-opus-abliterated"
 stage $'SLOT_coder="qwen3.6-35b-opus-abliterated"\nSLOT_fast="none-fast"\nSLOT_reason="inkling2-mini-unbound"' \
   coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
-run _regen
+HALO_TEST_ENV="HALO_PRELOAD=1" run _regen
 expect "two heavy processes: only the first loads (they swap)" "$(preloads)" "qwen3.6-35b-opus-abliterated"
 # A selected model that is not downloaded is not in the config, so it does not
 # count against the memory check: a huge one must not block the preload.
@@ -304,7 +311,7 @@ stub_headers coder/q.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 jq -n '{"qwen3.6-35b-opus-abliterated": {quant: "Q5_K", bytes: 1, files: ["q.gguf"]},
   "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]},
   "qwen3.8-flash-next": {quant: "UD-IQ1_M", bytes: 200000000000, files: ["big.gguf"]}}' >"$sb/cfg/halo/resolved.json"
-run _regen
+HALO_TEST_ENV="HALO_PRELOAD=1" run _regen
 expect "an undownloaded heavy model does not block the preload" "$(preloads)" "qwen3.6-35b-opus-abliterated inkling2-mini-unbound"
 run slots rm bigchat --yes >/dev/null
 # A model only one slot uses, without profiles, runs under the slot's name;
@@ -314,7 +321,7 @@ stage $'SLOT_coder="none-coder"\nSLOT_fast="nemotron-3.5-lightning"\nSLOT_reason
 stub_headers fast/n.gguf reason/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 jq -n '{"nemotron-3.5-lightning": {quant: "Q4_K_M", bytes: 1, files: ["n.gguf"]},
   "inkling2-mini-unbound": {quant: "Q5_K_M", bytes: 1, files: ["Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf"]}}' >"$sb/cfg/halo/resolved.json"
-run _regen
+HALO_TEST_ENV="HALO_PRELOAD=1" run _regen
 expect "a slot-keyed fast process is preloaded too" "$(preloads)" "fast inkling2-mini-unbound"
 
 echo "Memory plan: sliding windows, looped layers, drafter contexts"
@@ -415,6 +422,10 @@ check "stt path is the .bin" has "models/ears/ggml-base.en.bin"
 check "matrix router" has "use: matrix"
 check "kinds config validates" validate
 golden aux-kinds
+# With HALO_PRELOAD=1 the shared chat model still preloads beside aux slots.
+HALO_TEST_ENV="HALO_PRELOAD=1" run _regen
+expect "aux-kinds: HALO_PRELOAD=1 preloads the chat model" "$(sed -n '/^    preload:/,$p' "$sb/cfg/halo/llama-swap.yaml" | sed -n 's/^      - "\(.*\)"$/\1/p' | paste -sd' ')" "qwen3.6-35b"
+run _regen
 out=$(run models list --json)
 expect "list reports kinds" "$(jq -r '.slots[] | select(.slot == "embed") | .kind' <<<"$out")" "embedding"
 run slots rm coder --yes >/dev/null; rc=$?
@@ -435,6 +446,10 @@ check "sd-server serves it" has "/bin/sd-server"
 check "turbo defaults from the catalog" has "--steps 4 --cfg-scale 1.0"
 check "image config validates" validate
 golden image-kind
+# With HALO_PRELOAD=1 the shared chat model still preloads beside image slots.
+HALO_TEST_ENV="HALO_PRELOAD=1" run _regen
+expect "image-kind: HALO_PRELOAD=1 preloads the chat model" "$(sed -n '/^    preload:/,$p' "$sb/cfg/halo/llama-swap.yaml" | sed -n 's/^      - "\(.*\)"$/\1/p' | paste -sd' ')" "qwen3.6-35b"
+run _regen
 out=$(run models list --json)
 expect "a missing sd-server is reported" "$(jq -r '.slots[] | select(.slot == "paint") | .server_missing' <<<"$out")" "sd-server"
 out=$(run models list)

@@ -89,8 +89,3 @@ routing:
           m4: "ears"
         sets:
           text: "m1 & m2 & m3 & m4"
-
-hooks:
-  on_startup:
-    preload:
-      - "qwen3.6-35b"

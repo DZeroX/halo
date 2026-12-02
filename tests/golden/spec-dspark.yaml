@@ -47,8 +47,3 @@ routing:
           m1: "inkling2-mini-unbound"
         sets:
           text: "m1"
-
-hooks:
-  on_startup:
-    preload:
-      - "inkling2-mini-unbound"

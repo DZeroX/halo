@@ -41,8 +41,3 @@ routing:
           m1: "coder"
         sets:
           text: "m1"
-
-hooks:
-  on_startup:
-    preload:
-      - "coder"

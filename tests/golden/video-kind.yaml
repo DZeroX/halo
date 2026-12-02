@@ -69,8 +69,3 @@ routing:
         sets:
           text: "m1"
           video: "m2"
-
-hooks:
-  on_startup:
-    preload:
-      - "qwen3.6-35b"

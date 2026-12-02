@@ -490,11 +490,14 @@ def alt_any(members: list[str], names: dict[str, str]) -> list[str]:
 
 
 def preload_keys(h: Halo, keys: list[str], key_slots: dict[str, list[str]], key_group: dict[str, str]) -> list[str]:
-    """Chat processes to load at boot: the first of the fast group, the first
+    """Chat processes to load at boot, only with HALO_PRELOAD=1 (by default the
+    router starts with nothing loaded): the first of the fast group, the first
     of the heavy group, and any in the aux group. Those groups stay resident
     together (two heavy processes would only swap each other out), so all of
     them load when the memory plan's worst case for the processes in this
     config fits; otherwise just the first."""
+    if h.var("HALO_PRELOAD", "0") != "1":
+        return []
     chat = [k for k in keys if any(S.slot_kind(h, s) == "chat" for s in key_slots[k])]
     picks = []
     for group in ("fast", "heavy"):

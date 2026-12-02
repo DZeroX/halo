@@ -185,11 +185,14 @@ try:
     groups = {"fast": "fast", "heavy": "heavy"}
     slots = {"fast": ["fast"], "heavy": ["heavy"]}
     plan_mod.plan_doc = fake_plan(2.0)
+    t("by default (HALO_PRELOAD unset) nothing preloads",
+      swapconfig.preload_keys(halo(), ["fast", "heavy"], slots, groups), [])
+    on = lambda: Halo({"json": False}, dict(ENV, HALO_PRELOAD="1"))
     t("both preload when every KV cache is known and fits",
-      swapconfig.preload_keys(halo(), ["fast", "heavy"], slots, groups), ["fast", "heavy"])
+      swapconfig.preload_keys(on(), ["fast", "heavy"], slots, groups), ["fast", "heavy"])
     plan_mod.plan_doc = fake_plan(None)
     t("an unknown KV cache: only the first preloads",
-      swapconfig.preload_keys(halo(), ["fast", "heavy"], slots, groups), ["fast"])
+      swapconfig.preload_keys(on(), ["fast", "heavy"], slots, groups), ["fast"])
     plan_mod.plan_doc = real_plan
     swapconfig.S.slot_kind = real_kind
 

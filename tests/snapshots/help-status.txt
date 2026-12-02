@@ -12,7 +12,8 @@ Examples
 Notes
   "Loaded right now" queries llama-swap directly and shows which slots each
   process serves. An empty list with the service running means nothing has
-  been requested yet, or a preload is still in progress.
+  been requested or loaded yet (the default: see HALO_PRELOAD), or, with
+  HALO_PRELOAD=1, a preload is still in progress.
   With --json the router is asked even when systemd does not report the
   service (a llama-swap started by hand); "listening" says whether it
   answered. 'halo state --json' adds the lock holder, binaries and paths.

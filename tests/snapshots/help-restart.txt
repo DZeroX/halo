@@ -4,12 +4,13 @@ rc=0
 halo start | stop | restart
 
 Controls the llama-swap service. The router runs one mode at a time (text,
-image or video; see 'halo help mode'), and starts in text mode: it preloads
-the chat models so the first request does not wait - the one serving the fast
-group, the first one serving the heavy group (by default the shared Qwen
-model and reason's Inkling) and any chat slot in the aux group, all of them
-when the memory plan says text mode fits, else the first. Embedding, rerank
-and speech slots load on demand and then stay in every mode; further heavy
+image or video; see 'halo help mode'), and starts in text mode with nothing
+loaded: a model loads on its first request or with 'halo load'. With
+HALO_PRELOAD=1 it preloads the chat models so the first request does not
+wait: the one serving the fast group, the first one serving the heavy group
+(by default the shared Qwen model and reason's Inkling) and any chat slot in
+the aux group, all of them when the memory plan says text mode fits, else
+the first. Embedding, rerank and speech slots load on demand and then stay in every mode; further heavy
 models swap with each other; image and video slots load on demand and unload
 the chat models first.
 'halo start' (when the router is stopped, after 'halo setup' made the first

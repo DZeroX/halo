@@ -2,6 +2,11 @@
 
 ## 3.2 (2026-11-30)
 
+**Preload is opt-in.** The router now starts with no model loaded; a model
+loads on its first request or with `halo load` (also in the app). The new
+`HALO_PRELOAD` setting brings back 3.1's boot preload of both chat models:
+`halo config --set HALO_PRELOAD=1`, or the app's Settings.
+
 **Video.** A new slot kind, `video`, served by the same stable-diffusion.cpp
 server as images, with sound. `halo video "prompt"` saves a clip (AVI with
 sound, or WebM with `--no-audio`) to `~/Videos/halo`; `--image` animates a

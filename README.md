@@ -329,8 +329,9 @@ of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
   `llama-server` (one warm prompt cache, weights stored once, in the first
   such slot's directory); `reason` runs Inkling 2 Mini in a second one.
   Together they are the router's text mode, so neither unloads the other,
-  and both are preloaded when the service starts when the memory plan says
-  text mode fits. An image or video request swaps them out for the
+  and with `HALO_PRELOAD=1` both are preloaded when the service starts when
+  the memory plan says text mode fits (by default nothing loads until its
+  first request or `halo load`). An image or video request swaps them out for the
   generation model, and the next chat request swaps them back
   ([Images and video](#images-and-video)).
 - **Slots become request profiles.** A catalog model can publish `sampling`
@@ -1094,8 +1095,8 @@ That is a real constraint, not a fatal one:
 The quant budget defaults to 60% of detected GTT, so `halo models refresh` will
 automatically pick smaller quants on an untuned machine. What you lose is
 headroom: if `halo plan` says text mode (Qwen3.6 for `coder`/`fast` plus
-Inkling 2 for `reason`) does not fit, halo preloads only the first, and the
-other loads on its first request. Pick smaller models or contexts so the
+Inkling 2 for `reason`) does not fit, halo (with `HALO_PRELOAD=1`) preloads
+only the first, and the other loads on its first request. Pick smaller models or contexts so the
 plan fits.
 
 If you later apply the tuning from `halo tune`, re-run `halo models refresh` and
