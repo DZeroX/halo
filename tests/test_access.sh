@@ -881,6 +881,13 @@ try:
                       "bob:s3<git@host: x", "bob:pa/git@host: Permission denied (publickey)."):
                 assert "not shown" in _setup.redact_text(t), t
             assert "asks for credentials" in _setup.redact_text("bob:pa=ss@host: Permission denied (publickey,password).")
+            for t in ("bob:x(git@host: Permission denied (publickey).", "bob:x'git@host: x"):
+                assert "not shown" in _setup.redact_text(t), t
+            for t in ("see <ssh://git@forge:22/r.git>: x", "url=git@forge:repo: x", "a,git@forge:repo x",
+                      "fatal: 'repos/git@mirror:repo' does not appear to be a git repository",
+                      "fatal: '~/git@mirror:repo' does not appear to be a git repository"):
+                assert "not shown" not in _setup.redact_text(t), t
+            assert "asks for credentials" in _setup.redact_text("bob:pa(ss@host: Permission denied (publickey,password).")
             assert "deploy" not in _setup.redact_text("deploy:git@forge: Permission denied (publickey).")
             assert not _setup._login_has_password("https://bob") and not _setup._login_has_password("'git+ssh://bob")
             assert _setup._login_has_password("git:pw") and _setup._login_has_password("remote:pw")
