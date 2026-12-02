@@ -232,8 +232,8 @@ expect "  which only you can read" "$(stat -c %a "$sb/cfg/halo/router.env")" "60
 check "  the desktop app sends the first of them" env XDG_CONFIG_HOME="$sb/cfg" python3 - "$repo" "$first" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1] + "/gui")
-from halo_gui import router
-sys.exit(0 if router.api_key() == sys.argv[2] else 1)
+from halo_gui import apikey
+sys.exit(0 if apikey.api_key() == sys.argv[2] else 1)
 PY
 check "  and so does the guard" env XDG_CONFIG_HOME="$sb/cfg" python3 - "$repo" "$first" <<'PY'
 import importlib.machinery, importlib.util, sys
@@ -294,17 +294,17 @@ printf 'HALO_KEY_a=sk-old\nHALO_KEY_a="sk-new"\nHALO_KEY_a=sk-\xff\nHALO_KEY_b=s
 check "the app's fallback: the last line per name, one pair of quotes" env XDG_CONFIG_HOME="$fb" python3 - "$repo" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1] + "/gui")
-from halo_gui import router
+from halo_gui import apikey
 # The non-UTF-8 last line is skipped (the fb2 check below covers a valid U+FFFD line).
-sys.exit(0 if router.api_key() == "sk-new" else 1)
+sys.exit(0 if apikey.api_key() == "sk-new" else 1)
 PY
 fb2="$sb/fallback2"; mkdir -p "$fb2/halo"
 printf 'HALO_KEY_b=sk-b\nHALO_KEY_b=sk-\xef\xbf\xbd\n' >"$fb2/halo/apikeys.env"
 check "  a valid line holding U+FFFD wins and gives no key, as for halo" env XDG_CONFIG_HOME="$fb2" python3 - "$repo" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1] + "/gui")
-from halo_gui import router
-sys.exit(0 if router.api_key() is None else 1)
+from halo_gui import apikey
+sys.exit(0 if apikey.api_key() is None else 1)
 PY
 check "  and the guard's" env XDG_CONFIG_HOME="$fb" python3 - "$repo" <<'PY'
 import importlib.machinery, importlib.util, sys
