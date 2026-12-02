@@ -855,7 +855,7 @@ try:
             # An scp login git rewrote in (insteadOf) is hidden in git's text too.
             _setup.ls_remote_head = lambda url: (128, "", "bob:TK9@host: Permission denied (publickey).\n")
             why = _setup.remote_head("ssh://host/r")[1]
-            assert "TK9" not in why and "not shown" in why and "ssh-agent" in why, why
+            assert "TK9" not in why and "asks for credentials" in why, why   # the login holds a password
             # A user from ~/.ssh/config: the reason's kind and hint stay.
             _setup.ls_remote_head = lambda url: (128, "", "dz@forge: Permission denied (publickey).\n"
                                                  "fatal: Could not read from remote repository.\n")
@@ -865,6 +865,16 @@ try:
             assert "forge:2222" in _setup.redact_text("fatal: 'ssh://git@forge:2222/x/halo.git' not found")
             assert "tk9" not in _setup.redact_text("bob:tk9@my_forge: Permission denied (publickey).")
             assert "tk9" not in _setup.redact_text("bob:tk9@::1: Permission denied (publickey).")
+            assert "reflog" in _setup.redact_text("warning: HEAD@{1}: reflog")
+            assert "asks for credentials" in _setup.redact_text("bob:tk9@forge: Permission denied (publickey,password).")
+            C = _setup.classify_git_failure
+            assert "asks for credentials" not in C("dz@h: Permission denied (gssapi-with-mic,publickey,password).")
+            assert "refused the key" in C("bob@h: Permission denied (gssapi-keyex,gssapi-with-mic,publickey).")
+            assert "resolved" in C("Resolving timed out after 5000 milliseconds")
+            _setup.ls_remote_head = lambda url: (128, "", "Permission denied, please try again.\n"
+                                                 "fatal: repository 'ssh://forge/x' not found\n")
+            why = _setup.remote_head("ssh://forge/x")[1]
+            assert "not found" in why and "credentials" not in why, why
             for u, err, want in (("ssh://bob@h/r", "bob@h: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).\n",
                                   "refused the key"),
                                  ("https://u:tk9@h/r", "fatal: unable to access 'https://h/r/': Failed to connect to h "

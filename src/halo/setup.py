@@ -890,13 +890,14 @@ def safe_url(url: str) -> str:
 # forms no rule can recognize for sure.
 _GIT_FAILURES = (     # first match wins: the more specific kinds come first
     (r"Permission denied, please try again|terminal prompts disabled|could not read (Username|Password) for"
-     r"|Permission denied \((?!publickey)[^)]*password", "it asks for credentials"),
-    (r"Permission denied \(publickey", "ssh refused the key (Permission denied (publickey))"),
+     r"|Permission denied \((?![^)]*publickey)[^)]*password", "it asks for credentials"),
+    (r"Permission denied \([^)]*publickey", "ssh refused the key (Permission denied (publickey))"),
     (r"Host key verification failed", "ssh could not verify the host key"),
     (r"Authentication failed for|HTTP Basic: Access denied|The requested URL returned error: 40[13]",
      "the login was refused"),
     (r"Could not resolve host(name)?\b|Temporary failure in name resolution|Name or service not known",
      "the host name could not be resolved"),
+    (r"Resolving (host )?timed out", "the host name could not be resolved (the lookup timed out)"),
     (r"Connection timed out|Operation timed out|timed out after|Connection timeout|Timeout was reached",
      "the connection timed out"),
     (r"No route to host|Network is unreachable", "the host could not be reached"),
@@ -946,7 +947,7 @@ def classify_git_failure(err: str) -> str:
 
 # An scp-style user@host: in other tools' text (ssh prints one, also for a
 # URL git rewrote through url.<base>.insteadOf): any user but git is hidden.
-_SCP_HOST_IN_TEXT = re.compile(r"@[^\s:@/'\"]*:")
+_SCP_HOST_IN_TEXT = re.compile(r"@(?:\[[^\]\s]+\]|[A-Za-z0-9._-]+|[0-9A-Fa-f]*:[0-9A-Fa-f:]+):")
 
 
 def redact_text(text: str) -> str:
@@ -958,8 +959,11 @@ def redact_text(text: str) -> str:
     for line in redact(text).splitlines():
         logins = [line[:m.start()] for m in _SCP_HOST_IN_TEXT.finditer(line)]
         # git@ (also in a URL, after //) and a login redact already hid stay.
-        if any(not re.search(r"(^|[\s'\"(/])git$|\*\*\*$", before) for before in logins):
+        bad = [b for b in logins if not re.search(r"(^|[\s'\"(/])git$|\*\*\*$", b)]
+        if bad:
             kind = classify_git_failure(line)
+            if kind.startswith("ssh refused the key") and any(":" in b.split()[-1] for b in bad if b.split()):
+                kind = "it asks for credentials"     # a password in the login ssh cannot be given here
             out.append("(a line naming a login, not shown%s)"
                        % ("" if kind.startswith("git failed") else ": " + kind))
         else:
@@ -982,34 +986,33 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
     env = {k: v for k, v in git_env().items()
            if k not in ("GIT_ASKPASS", "SSH_ASKPASS", "DISPLAY", "WAYLAND_DISPLAY")}
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", SSH_ASKPASS_REQUIRE="never")
-    try:
-        p = subprocess.Popen(["git", "-c", "core.askPass=", "ls-remote", "--", url, "HEAD"], stdin=subprocess.DEVNULL,
-                             start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, errors="replace", env=env)
-    except OSError as e:
-        return 127, "", "%s (%s)" % (GIT_DID_NOT_RUN, e.strerror or "unknown error")
-    def stop():
-        # git and its ssh share their own session: stop all of it, and do not
-        # wait on pipes something outside it (an ssh ControlMaster) may hold.
+    # Output goes to files, not pipes: something outside git's session that
+    # inherits them (an ssh ControlMaster) cannot hold the wait open.
+    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
         try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        for f in (p.stdout, p.stderr):
+            p = subprocess.Popen(["git", "-c", "core.askPass=", "ls-remote", "--", url, "HEAD"],
+                                 stdin=subprocess.DEVNULL, start_new_session=True, stdout=fo, stderr=fe, env=env)
+        except OSError as e:
+            return 127, "", "%s (%s)" % (GIT_DID_NOT_RUN, e.strerror or "unknown error")
+
+        def stop():
+            # git and its ssh share their own session: stop all of it.
             try:
-                f.close()
+                os.killpg(p.pid, signal.SIGKILL)
             except OSError:
                 pass
-        p.wait()
-    try:
-        out, err = p.communicate(timeout=60)
-        return p.returncode, out, err
-    except subprocess.TimeoutExpired:
-        stop()
-        return 124, "", NO_ANSWER
-    except BaseException:                    # Ctrl-C and the like: never leave it running
-        stop()
-        raise
+            p.wait()
+        try:
+            rc = p.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            stop()
+            return 124, "", NO_ANSWER
+        except BaseException:                # Ctrl-C and the like: never leave it running
+            stop()
+            raise
+        fo.seek(0)
+        fe.seek(0)
+        return rc, fo.read().decode("utf-8", "replace"), fe.read().decode("utf-8", "replace")
 
 
 def remote_head(url: str) -> tuple[str, str]:
@@ -1046,7 +1049,13 @@ def remote_head(url: str) -> tuple[str, str]:
         rest = [ln for ln in lines if not ln.startswith("ssh_askpass:") and not ln.lower().startswith(("warning:", "hint:"))]
         said = fatal[0] if fatal else ("; ".join(cause[-2:]) if cause else
                                        (rest[0] if rest else (lines[0] if lines else "git gave no reason")))
-        kind = classify_git_failure(err)
+        # The kind of the line(s) that gave the reason, not of the whole text
+        # (an earlier line, from a jump host say, must not override it).
+        source = fatal[:1] or cause[-2:] or rest[:1]
+        kind = classify_git_failure("\n".join(source))
+        m = re.search(r"not shown: ([^)]*)\)", said)
+        if kind.startswith("git failed") and m:
+            kind = m.group(1)
         if kind == "it asks for credentials":
             said = "it asks for credentials, and this check does not prompt for them"
         elif kind.startswith(("ssh refused the key", "ssh could not verify")):
