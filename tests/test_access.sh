@@ -870,6 +870,19 @@ try:
                       "fatal: 'bob:pw9@my+host:repo' does not appear to be a git repository", "bob:pw9@: x"):
                 assert "pw9" not in _setup.redact_text(t), t
             assert "refused the key" in _setup.redact_text("ssh:bob@h: Permission denied (publickey).")
+            assert "refused the key" in _setup.redact_text("ssh:bob@h: Permission denied (publickey,password).")
+            assert "asks for credentials" in _setup.redact_text("bob:pa/ss@host: Permission denied (publickey,password).")
+            assert "Permission denied" in _setup.redact_text("ssh:git@forge: Permission denied (publickey).")
+            # Unknown reason, no login in the URL: git's line, not an earlier line's kind.
+            _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Permission denied (publickey).\n"
+                                                 "fatal: unable to access: weird thing\n")
+            why = _setup.remote_head("ssh://forge/r")[1]
+            assert "weird thing" in why and "ssh-agent" not in why, why
+            _setup.ls_remote_head = lambda url: (128, "", "alice:pw@jump: Permission denied (publickey,password).\n"
+                                                 "bob@forge: Permission denied (publickey).\n")
+            assert "ssh-agent" in _setup.remote_head("ssh://forge/r")[1]
+            _setup.ls_remote_head = lambda url: (127, "", "no temporary file could be made (No space left on device)")
+            assert "No space left" in _setup.remote_head("https://u:tk9@h/r")[1]
             assert "refused the key" in _setup.redact_text("bob:TK@host: Permission denied (publickey).")
             _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Connection refused\nbob@forge: Permission denied (password).\n")
             assert "does not prompt" in _setup.remote_head("ssh://forge/r")[1]

@@ -7,6 +7,7 @@ are printed for you to run yourself.
 
 from __future__ import annotations
 
+import contextlib
 import filecmp
 import glob
 import os
@@ -950,10 +951,17 @@ def classify_git_failure(err: str) -> str:
 _SCP_HOST_IN_TEXT = re.compile(r"@(?:\[[^\]\s]+\]|[0-9A-Fa-f]*:[0-9A-Fa-f:]+|[^\s:@/'\"{}]*):")
 
 
+_TOOL_PREFIXES = {"ssh", "scp", "sftp", "git", "fatal", "error", "warning", "remote", "hint"}
+
+
 def _login_has_password(before: str) -> bool:
     """Whether the login that ends `before` (the text up to its @) holds a
-    password: user:secret, taken after the last space, quote, ( or /."""
-    return bool(re.search(r"(^|[\s'\"(/])[^\s'\"(/:]+:[^\s'\"(/]*$", before))
+    password: the login is what follows the last space or quote; user:secret
+    in it, past a tool's own prefix such as ssh:."""
+    login = re.split(r"[\s'\"]", before)[-1]
+    while ":" in login and login.split(":", 1)[0] in _TOOL_PREFIXES:
+        login = login.split(":", 1)[1]
+    return ":" in login
 
 
 def adjust_kind(kind: str, line: str, password: bool) -> str:
@@ -972,8 +980,10 @@ def redact_line(line: str) -> str:
     told for sure; its kind of failure stays."""
     line = redact(line)
     logins = [line[:m.start()] for m in _SCP_HOST_IN_TEXT.finditer(line)]
-    # git@ (also in a URL, after //) and a login redact already hid stay.
-    bad = [b for b in logins if not re.search(r"(^|[\s'\"(/])git$|\*\*\*$", b)]
+    # git@ (also in a URL, after //, or after a tool's prefix such as ssh:)
+    # and a login redact already hid stay. Anything else is hidden, an e-mail
+    # address before a colon too: it cannot be told from ssh's user@host:.
+    bad = [b for b in logins if not re.search(r"(^|[\s'\"(/:])git$|\*\*\*$", b)]
     if not bad:
         return line
     kind = adjust_kind(classify_git_failure(line), line, any(_login_has_password(b) for b in bad))
@@ -981,10 +991,12 @@ def redact_line(line: str) -> str:
 
 
 def redact_text(text: str) -> str:
+    """git's text for a URL with nothing hidden, line by line (redact_line)."""
     return "\n".join(redact_line(ln) for ln in text.splitlines())
 
 
 NO_ANSWER = "no answer within 60 seconds"      # halo's own reasons, safe to show as they are
+NO_TEMP_FILE = "no temporary file could be made"   # followed by the system's reason
 GIT_DID_NOT_RUN = "git could not run"          # followed by the system's reason
 
 
@@ -1001,16 +1013,17 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", SSH_ASKPASS_REQUIRE="never")
     # Output goes to files, not pipes: something outside git's session that
     # inherits them (an ssh ControlMaster) cannot hold the wait open.
-    try:
-        files = (tempfile.TemporaryFile(), tempfile.TemporaryFile())
-    except OSError as e:
-        return 127, "", "%s (%s)" % (GIT_DID_NOT_RUN, e.strerror or "no temporary file")
-    with files[0] as fo, files[1] as fe:
+    with contextlib.ExitStack() as stack:
+        try:
+            fo = stack.enter_context(tempfile.TemporaryFile())
+            fe = stack.enter_context(tempfile.TemporaryFile())
+        except OSError as e:
+            return 127, "", "%s (%s)" % (NO_TEMP_FILE, re.sub(r"[()]", "", e.strerror or "unknown error"))
         try:
             p = subprocess.Popen(["git", "-c", "core.askPass=", "ls-remote", "--", url, "HEAD"],
                                  stdin=subprocess.DEVNULL, start_new_session=True, stdout=fo, stderr=fe, env=env)
         except OSError as e:
-            return 127, "", "%s (%s)" % (GIT_DID_NOT_RUN, e.strerror or "unknown error")
+            return 127, "", "%s (%s)" % (GIT_DID_NOT_RUN, re.sub(r"[()]", "", e.strerror or "unknown error"))
 
         def stop():
             # git and its ssh share their own session: stop all of it.
@@ -1055,19 +1068,30 @@ def remote_head(url: str) -> tuple[str, str]:
     shown = safe_url(url)
     rc, out, err = ls_remote_head(url)
     if rc != 0:
-        if err == NO_ANSWER or re.fullmatch(re.escape(GIT_DID_NOT_RUN) + r" \([^()\n]*\)", err):   # halo's own words
+        if err == NO_ANSWER or re.fullmatch(r"(%s|%s) \([^()\n]*\)" % (re.escape(GIT_DID_NOT_RUN),
+                                                                    re.escape(NO_TEMP_FILE)), err):   # halo's own words
             return "", "git could not read %s (%s)" % (shown, err)
         raw = [ln.strip() for ln in err.splitlines() if ln.strip()]
         source = reason_lines(raw)
         # The kind of the line that gave the reason (the last that has one),
         # not of the whole text: an earlier line, from a jump host say, must
         # not decide it.
-        kind = next((k for k in (classify_git_failure(raw[i]) for i in reversed(source))
-                     if not k.startswith("git failed")), classify_git_failure(err))
-        password = ":" in url_user(url) or any(
-            _login_has_password(raw[i][:m.start()]) for i in source for m in _SCP_HOST_IN_TEXT.finditer(raw[i]))
-        kind = adjust_kind(kind, "\n".join(raw[i] for i in source) or err, password)
-        if has_login(url) or shown != url:
+        hidden = has_login(url) or shown != url
+        kind, at = "", ""
+        for i in reversed(source):
+            k = classify_git_failure(raw[i])
+            if not k.startswith("git failed"):
+                kind, at = k, raw[i]
+                break
+        if not kind and hidden:
+            # Nothing in the reason lines: for a hidden URL the whole text
+            # may still tell the kind (none of it is shown either way).
+            kind, at = classify_git_failure(err), err
+        # Credentials wanted only by the line the kind came from.
+        password = ":" in url_user(url) or any(_login_has_password(at[:m.start()])
+                                               for m in _SCP_HOST_IN_TEXT.finditer(at))
+        kind = adjust_kind(kind, at, password)
+        if hidden:
             # The URL holds a login, or something else halo hides (a query
             # or fragment that may carry a token): name the kind of failure
             # and quote none of git's text, which may repeat it in any form.
