@@ -806,7 +806,7 @@ try:
             assert "Permission denied" in why, why
             _setup.ls_remote_head = lambda url: (128, "", "bob:TOK@host: Permission denied (publickey).\n")
             why = _setup.remote_head("bob:TOK@host:o/r.git")[1]
-            assert "TOK" not in why and "asks for credentials" in why, why   # a password ssh cannot be given
+            assert "TOK" not in why and "refused the key" in why, why   # the server offers publickey only
             _setup.ls_remote_head = lambda url: (128, "", "u:tokx@h: Permission denied (publickey).\n")
             why = _setup.remote_head("ssh://u:tokx@h/r")[1]
             assert "tokx" not in why, why
@@ -855,7 +855,7 @@ try:
             # An scp login git rewrote in (insteadOf) is hidden in git's text too.
             _setup.ls_remote_head = lambda url: (128, "", "bob:TK9@host: Permission denied (publickey).\n")
             why = _setup.remote_head("ssh://host/r")[1]
-            assert "TK9" not in why and "asks for credentials" in why, why   # the login holds a password
+            assert "TK9" not in why and "refused the key" in why, why   # publickey only: the key, not a password
             # A user from ~/.ssh/config: the reason's kind and hint stay.
             _setup.ls_remote_head = lambda url: (128, "", "dz@forge: Permission denied (publickey).\n"
                                                  "fatal: Could not read from remote repository.\n")
@@ -866,6 +866,16 @@ try:
             assert "tk9" not in _setup.redact_text("bob:tk9@my_forge: Permission denied (publickey).")
             assert "tk9" not in _setup.redact_text("bob:tk9@::1: Permission denied (publickey).")
             assert "reflog" in _setup.redact_text("warning: HEAD@{1}: reflog")
+            for t in ("bob:pw9@bücher.example: Permission denied (publickey).", "bob:pw9@my~host: x",
+                      "fatal: 'bob:pw9@my+host:repo' does not appear to be a git repository", "bob:pw9@: x"):
+                assert "pw9" not in _setup.redact_text(t), t
+            assert "refused the key" in _setup.redact_text("ssh:bob@h: Permission denied (publickey).")
+            assert "refused the key" in _setup.redact_text("bob:TK@host: Permission denied (publickey).")
+            _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Connection refused\nbob@forge: Permission denied (password).\n")
+            assert "does not prompt" in _setup.remote_head("ssh://forge/r")[1]
+            _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Permission denied (publickey,password).\n"
+                                                 "ssh: connect to host forge port 22: Connection refused\n")
+            assert "connection was refused" in _setup.remote_head("ssh://bob@forge/r")[1]
             assert "asks for credentials" in _setup.redact_text("bob:tk9@forge: Permission denied (publickey,password).")
             C = _setup.classify_git_failure
             assert "asks for credentials" not in C("dz@h: Permission denied (gssapi-with-mic,publickey,password).")

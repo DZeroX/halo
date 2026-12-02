@@ -947,28 +947,41 @@ def classify_git_failure(err: str) -> str:
 
 # An scp-style user@host: in other tools' text (ssh prints one, also for a
 # URL git rewrote through url.<base>.insteadOf): any user but git is hidden.
-_SCP_HOST_IN_TEXT = re.compile(r"@(?:\[[^\]\s]+\]|[A-Za-z0-9._-]+|[0-9A-Fa-f]*:[0-9A-Fa-f:]+):")
+_SCP_HOST_IN_TEXT = re.compile(r"@(?:\[[^\]\s]+\]|[0-9A-Fa-f]*:[0-9A-Fa-f:]+|[^\s:@/'\"{}]*):")
+
+
+def _login_has_password(before: str) -> bool:
+    """Whether the login that ends `before` (the text up to its @) holds a
+    password: user:secret, taken after the last space, quote, ( or /."""
+    return bool(re.search(r"(^|[\s'\"(/])[^\s'\"(/:]+:[^\s'\"(/]*$", before))
+
+
+def adjust_kind(kind: str, line: str, password: bool) -> str:
+    """A refused key is credentials wanted only when the server also offers
+    password and the login holds one (ssh cannot be given it here)."""
+    if kind.startswith("ssh refused the key") and password and re.search(r"Permission denied \([^)]*password", line):
+        return "it asks for credentials"
+    return kind
+
+
+def redact_line(line: str) -> str:
+    """One line of git's text for a URL with nothing hidden: any URL in it
+    redacted, and the line left out whole when it names an scp-style login
+    other than git (ssh prints user@host:, also for a login a
+    url.<base>.insteadOf rule put in), as where such a login ends cannot be
+    told for sure; its kind of failure stays."""
+    line = redact(line)
+    logins = [line[:m.start()] for m in _SCP_HOST_IN_TEXT.finditer(line)]
+    # git@ (also in a URL, after //) and a login redact already hid stay.
+    bad = [b for b in logins if not re.search(r"(^|[\s'\"(/])git$|\*\*\*$", b)]
+    if not bad:
+        return line
+    kind = adjust_kind(classify_git_failure(line), line, any(_login_has_password(b) for b in bad))
+    return "(a line naming a login, not shown%s)" % ("" if kind.startswith("git failed") else ": " + kind)
 
 
 def redact_text(text: str) -> str:
-    """git's text for a URL with nothing hidden, with any URL in it redacted
-    and any line naming an scp-style login other than git (ssh prints
-    user@host:, also for a login url.<base>.insteadOf put in) left out whole:
-    where such a login ends cannot be told for sure."""
-    out = []
-    for line in redact(text).splitlines():
-        logins = [line[:m.start()] for m in _SCP_HOST_IN_TEXT.finditer(line)]
-        # git@ (also in a URL, after //) and a login redact already hid stay.
-        bad = [b for b in logins if not re.search(r"(^|[\s'\"(/])git$|\*\*\*$", b)]
-        if bad:
-            kind = classify_git_failure(line)
-            if kind.startswith("ssh refused the key") and any(":" in b.split()[-1] for b in bad if b.split()):
-                kind = "it asks for credentials"     # a password in the login ssh cannot be given here
-            out.append("(a line naming a login, not shown%s)"
-                       % ("" if kind.startswith("git failed") else ": " + kind))
-        else:
-            out.append(line)
-    return "\n".join(out)
+    return "\n".join(redact_line(ln) for ln in text.splitlines())
 
 
 NO_ANSWER = "no answer within 60 seconds"      # halo's own reasons, safe to show as they are
@@ -988,7 +1001,11 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
     env.update(GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", SSH_ASKPASS_REQUIRE="never")
     # Output goes to files, not pipes: something outside git's session that
     # inherits them (an ssh ControlMaster) cannot hold the wait open.
-    with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
+    try:
+        files = (tempfile.TemporaryFile(), tempfile.TemporaryFile())
+    except OSError as e:
+        return 127, "", "%s (%s)" % (GIT_DID_NOT_RUN, e.strerror or "no temporary file")
+    with files[0] as fo, files[1] as fe:
         try:
             p = subprocess.Popen(["git", "-c", "core.askPass=", "ls-remote", "--", url, "HEAD"],
                                  stdin=subprocess.DEVNULL, start_new_session=True, stdout=fo, stderr=fe, env=env)
@@ -1015,47 +1032,48 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
         return rc, fo.read().decode("utf-8", "replace"), fe.read().decode("utf-8", "replace")
 
 
+_GIT_TRAILER = ("fatal: Could not read from remote repository.", "Please make sure you have the correct access",
+                "and the repository exists.")
+
+
+def reason_lines(lines: list[str]) -> list[int]:
+    """Which of git's lines give the reason: the first fatal line; without
+    one, ssh's own last two (its 'Permission denied', say); else the first
+    that is not a warning, hint or askpass note; git's generic trailer last
+    of all."""
+    def noise(ln):
+        return ln.startswith("ssh_askpass:") or ln.lower().startswith(("warning:", "hint:"))
+    cause = [i for i, ln in enumerate(lines) if not ln.startswith(_GIT_TRAILER) and not noise(ln)]
+    fatal = [i for i in cause if lines[i].startswith("fatal:")]
+    rest = [i for i, ln in enumerate(lines) if not noise(ln)]
+    return fatal[:1] or cause[-2:] or rest[:1] or list(range(len(lines)))[:1]
+
+
 def remote_head(url: str) -> tuple[str, str]:
     """(the commit fetch_newest would fetch from url, i.e. its HEAD exactly,
     '') or ('', why not: what git said, or that it names no default branch)."""
     shown = safe_url(url)
     rc, out, err = ls_remote_head(url)
     if rc != 0:
-        generic = ("fatal: Could not read from remote repository.", "Please make sure you have the correct access",
-                   "and the repository exists.")
         if err == NO_ANSWER or re.fullmatch(re.escape(GIT_DID_NOT_RUN) + r" \([^()\n]*\)", err):   # halo's own words
             return "", "git could not read %s (%s)" % (shown, err)
+        raw = [ln.strip() for ln in err.splitlines() if ln.strip()]
+        source = reason_lines(raw)
+        # The kind of the line that gave the reason (the last that has one),
+        # not of the whole text: an earlier line, from a jump host say, must
+        # not decide it.
+        kind = next((k for k in (classify_git_failure(raw[i]) for i in reversed(source))
+                     if not k.startswith("git failed")), classify_git_failure(err))
+        password = ":" in url_user(url) or any(
+            _login_has_password(raw[i][:m.start()]) for i in source for m in _SCP_HOST_IN_TEXT.finditer(raw[i]))
+        kind = adjust_kind(kind, "\n".join(raw[i] for i in source) or err, password)
         if has_login(url) or shown != url:
             # The URL holds a login, or something else halo hides (a query
             # or fragment that may carry a token): name the kind of failure
             # and quote none of git's text, which may repeat it in any form.
-            said = classify_git_failure(err)
-            if said.startswith("ssh refused the key") and ":" in url_user(url):
-                said = "it asks for credentials"   # a password in the URL ssh cannot be given here
-            if said == "it asks for credentials":
-                said = "it asks for credentials, and this check does not prompt for them"
-            elif said.startswith(("ssh refused the key", "ssh could not verify")):
-                said += (" (this check cannot ask for a key passphrase or confirm a new host key: load the key "
-                         "into ssh-agent, or run halo update in a terminal to answer)")
-            return "", "git could not read %s (%s)" % (shown, said)
-        lines = [ln.strip() for ln in redact_text(err.replace(url, shown)).splitlines() if ln.strip()]
-        cause = [ln for ln in lines if not ln.startswith(generic)
-                 and not ln.lower().startswith(("warning:", "hint:"))]
-        cause = [ln for ln in cause if not ln.startswith("ssh_askpass:")]
-        # The first fatal line is the cause; without one, ssh's own lines (its
-        # 'Permission denied', say), the last two joined; git's generic
-        # trailer last of all.
-        fatal = [ln for ln in cause if ln.startswith("fatal:")]
-        rest = [ln for ln in lines if not ln.startswith("ssh_askpass:") and not ln.lower().startswith(("warning:", "hint:"))]
-        said = fatal[0] if fatal else ("; ".join(cause[-2:]) if cause else
-                                       (rest[0] if rest else (lines[0] if lines else "git gave no reason")))
-        # The kind of the line(s) that gave the reason, not of the whole text
-        # (an earlier line, from a jump host say, must not override it).
-        source = fatal[:1] or cause[-2:] or rest[:1]
-        kind = classify_git_failure("\n".join(source))
-        m = re.search(r"not shown: ([^)]*)\)", said)
-        if kind.startswith("git failed") and m:
-            kind = m.group(1)
+            said = kind
+        else:
+            said = "; ".join(redact_line(raw[i].replace(url, shown)) for i in source) or "git gave no reason"
         if kind == "it asks for credentials":
             said = "it asks for credentials, and this check does not prompt for them"
         elif kind.startswith(("ssh refused the key", "ssh could not verify")):
