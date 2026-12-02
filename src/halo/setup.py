@@ -951,32 +951,39 @@ def classify_git_failure(err: str) -> str:
 _SCP_HOST_IN_TEXT = re.compile(r"@(?:\[[^\]\s]+\]|[0-9A-Fa-f]*:[0-9A-Fa-f:]+|[^\s:@/'\"{}]*):")
 
 
+_WRAP = "<[('\""
+# What tools and config print glued before a login: key= and word: prefixes.
+_LOGIN_PREFIX = re.compile(r"^(?:(?:url|pushurl|insteadof)=|(?:ssh|scp|sftp|remote|fatal|error|warning):)",
+                           re.IGNORECASE)
+
+
 def _login(before: str) -> str:
     """The login that ends `before` (the text up to its @): the whole run
-    after the last space (a secret may hold any other character), without
-    the quotes or brackets around it."""
-    return re.split(r"\s", before)[-1].lstrip("<[('\"")
+    after the last ASCII space (a secret may hold any other character, a
+    non-breaking space too), past the quotes or brackets around it and any
+    known key= or tool: prefix (with their own quotes)."""
+    login = re.split(r"[ \t\r\n\f\v]", before)[-1].lstrip(_WRAP)
+    while True:
+        m = _LOGIN_PREFIX.match(login)
+        if not m:
+            return login
+        login = login[m.end():].lstrip(_WRAP)
 
 
 def _login_has_password(before: str) -> bool:
     """Whether that login holds a password (user:secret), past a scheme://
-    head, or else past one ssh:, scp: or sftp: prefix a tool put before it
-    (a user named ssh in a URL keeps its name)."""
-    login = _login(before)
-    stripped = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", login)
-    if stripped == login:
-        stripped = re.sub(r"^(ssh|scp|sftp):", "", login)
-    return ":" in stripped
+    head (a user named ssh in a URL keeps its name)."""
+    return ":" in re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", _login(before))
 
 
 def _is_git_login(before: str) -> bool:
     """Whether that login is git's and nothing else: git, after a scheme://
-    head or one ssh:/scp:/sftp: prefix; or, with no colon anywhere, a path or
-    key=value whose last part is git (repos/git@, ~/git@, url=git@)."""
+    head; or a local path ending in /git (/srv/git@, ~/git@, ./git@) with no
+    colon in it."""
     login = _login(before)
-    if re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://|(?:ssh|scp|sftp):)?git", login):
+    if re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?git", login):
         return True
-    return ":" not in login and re.split(r"[/=,]", login)[-1] == "git"
+    return ":" not in login and bool(re.fullmatch(r"(?:/|~/|\.\.?/)(?:[^/]*/)*git", login))
 
 
 def adjust_kind(kind: str, line: str, password: bool) -> str:
@@ -995,12 +1002,11 @@ def redact_line(line: str) -> str:
     told for sure; its kind of failure stays."""
     line = redact(line)
     logins = [line[:m.start()] for m in _SCP_HOST_IN_TEXT.finditer(line)]
-    # git@ (also in a URL, after //, or after a tool's prefix such as ssh:)
-    # and a login redact already hid stay. Anything else is hidden, an e-mail
-    # address before a colon too: it cannot be told from ssh's user@host:.
-    # Visible only when the login is git's (_is_git_login). Anything else is
-    # hidden, a prefix glued on with a colon (fatal:git@, token:git@,
-    # user:secret/git@) too.
+    # Shown only when every login in the line is git's (_is_git_login: git
+    # itself, or a local path ending in /git@) or one redact already hid.
+    # Anything else is hidden: a prefix glued on with a colon or a separator
+    # (token:git@, tok3n/git@, s3cr3t=git@), and an e-mail address before a
+    # colon too, as it cannot be told from ssh's user@host:.
     bad = [b for b in logins if not _is_git_login(b) and not b.endswith("***")]
     if not bad:
         return line
