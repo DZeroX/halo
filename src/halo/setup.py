@@ -952,7 +952,8 @@ _SCP_HOST_IN_TEXT = re.compile(r"@(?:\[[^\]\s]+\]|[0-9A-Fa-f]*:[0-9A-Fa-f:]+|[^\
 
 
 _WRAP = "<[('\"`"
-_SCHEME_HEAD = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+_SCHEME = r"[A-Za-z][A-Za-z0-9+.-]*://"
+_SCHEME_HEAD = re.compile("^" + _SCHEME)
 
 
 def _login(before: str) -> str:
@@ -963,16 +964,18 @@ def _login(before: str) -> str:
     return re.split(r"[ \t\r\n\f\v]", before)[-1].lstrip(_WRAP)
 
 
-# Prefixes tools and config glue before a login. They decide only the
-# advice (credentials or key), never what is shown, so guessing is safe here.
-_ADVICE_PREFIX = re.compile(r"^(?:(?:url|pushurl|insteadof)=|(?:ssh|scp|sftp|remote|fatal|error|warning):)"
-                            r"[" + re.escape(_WRAP) + r"]*", re.IGNORECASE)
+# Prefixes glued before a login. They decide only the advice (credentials or
+# key), never what is shown. A config key= (remote.origin.url=) is always a
+# prefix; a word: only when a quote, bracket or // follows it, as word:x on
+# its own is what user:password looks like (ssh:hunter2@ is a password).
+_ADVICE_PREFIX = re.compile(r"^(?:[A-Za-z0-9._-]+=|[A-Za-z]+:(?=[" + re.escape(_WRAP) + r"]|//))"
+                            r"[" + re.escape(_WRAP) + r"]*")
 
 
 def _login_has_password(before: str) -> bool:
     """Whether that login holds a password: a colon in it, past a scheme://
-    head and any tool: or key= prefix before it (so ssh:bob@ or url=ssh://bob@
-    is no password; a user named remote is taken for git's remote: prefix)."""
+    head and any prefix before it (_ADVICE_PREFIX), so url=ssh://bob@ or
+    fatal:'bob@ is no password, while bob:pw@ and ssh:hunter2@ are."""
     login = _login(before)
     while True:
         m = _ADVICE_PREFIX.match(login)
@@ -982,11 +985,16 @@ def _login_has_password(before: str) -> bool:
     return ":" in _SCHEME_HEAD.sub("", login, count=1)
 
 
+def _is_redacted_login(before: str) -> bool:
+    """Whether that login is one redact itself made: *** or scheme://***."""
+    return bool(re.fullmatch("(?:%s)?\\*\\*\\*" % _SCHEME, _login(before)))
+
+
 def _is_git_login(before: str) -> bool:
     """Whether that login is exactly git (also as scheme://git). Anything
     else, a path or a prefix glued on (/srv/git@, url=git@, ssh:git@), is not
     told apart from a secret and counts as a login to hide."""
-    return bool(re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?git", _login(before)))
+    return bool(re.fullmatch("(?:%s)?git" % _SCHEME, _login(before)))
 
 
 def adjust_kind(kind: str, line: str, password: bool) -> str:
@@ -1010,8 +1018,7 @@ def redact_line(line: str) -> str:
     # (token:git@, /srv/git@, url=git@), and an e-mail address before a colon
     # too, as none can be told from ssh's user@host: for sure. Hiding a
     # harmless line costs only its wording; its kind of failure stays.
-    bad = [b for b in logins if not _is_git_login(b) and not re.fullmatch(r"(?:[A-Za-z][A-Za-z0-9+.-]*://)?\*\*\*",
-                                                                          _login(b))]
+    bad = [b for b in logins if not _is_git_login(b) and not _is_redacted_login(b)]
     if not bad:
         return line
     kind = adjust_kind(classify_git_failure(line), line, any(_login_has_password(b) for b in bad))

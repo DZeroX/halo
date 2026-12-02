@@ -887,17 +887,19 @@ try:
                     assert secret not in got, (t, got)
             assert "refused the key" in _setup.redact_text("bob@h: Permission denied (publickey).")
             assert "refused the key" in _setup.redact_text("bob@h: Permission denied (publickey,password).")
-            for t in ("ssh:bob@h", "fatal:bob@host", "fatal:'bob@host", "url=ssh://bob@host", "remote:git@h",
-                      "Error:git@h", "ssh:git@forge"):
+            for t in ("fatal:'bob@host", "url=ssh://bob@host", "remote.origin.url=ssh://bob@host", "bob@h"):
                 got = _setup.redact_text(t + ": Permission denied (publickey,password).")
                 assert "credentials" not in got and "refused the key" in got, (t, got)
             for t in ("bob:s3cr***@host: Permission denied (publickey).", "tok3n***@forge: x"):
                 got = _setup.redact_text(t)
                 assert "not shown" in got and "s3cr" not in got and "tok3n" not in got, (t, got)
-            for t in ("bob:pa/ss@host", "bob:pa=ss@host", "bob:pa(ss@host", "git:pw@forge"):
+            for t in ("bob:pa/ss@host", "bob:pa=ss@host", "bob:pa(ss@host", "git:pw@forge", "ssh:hunter2@host",
+                      "ERROR:pw@host"):
                 got = _setup.redact_text(t + ": Permission denied (publickey,password).")
                 assert "asks for credentials" in got, (t, got)
             assert _setup._login_has_password("ssh://ssh:hunter2") and not _setup._login_has_password("https://bob")
+            assert _setup._login_has_password("https://ssh:hunter2") and _setup._login_has_password("git+ssh://bob:pw")
+            assert not _setup._login_has_password("core.sshcommand=ssh://bob")
             assert not _setup._login_has_password("'git+ssh://bob")
             assert not _setup._is_git_login("ssh://evil/git") and _setup._is_git_login("ssh://git")
             # git's text that merely looks like halo's own is still git's.
