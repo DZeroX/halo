@@ -877,6 +877,13 @@ def safe_url(url: str) -> str:
     m = _SCHEME_START.match(url)
     if m:
         return m.group("pre") + _hide_url(m.group("scheme"), m.group("rest"))
+    b = re.match(r"^\[(?P<inner>[^\]]*)\](?P<rest>:.*)$", url, re.S)   # [user@host]:path
+    if b:
+        inner = b.group("inner")
+        if "@" not in inner:
+            return url
+        user, host = inner.rsplit("@", 1)
+        return url if user == "git" else "[***@%s]%s" % (host, b.group("rest"))
     m = _SCP.match(url)
     if m and "/" not in url.split(":", 1)[0]:
         return url if m.group("user") == "git" else "***@" + m.group("rest")
@@ -921,6 +928,10 @@ def has_login(url: str) -> bool:
         auth = re.split(r"[/?#]", m.group("rest"), maxsplit=1)[0]
         return "@" in m.group("rest") and not (auth.count("@") == 1 and auth.startswith("git@")
                                                and m.group("rest").count("@") == 1)
+    b = re.match(r"^\[(?P<inner>[^\]]*)\]:", url)                   # [user@host]:path
+    if b:
+        inner = b.group("inner")
+        return "@" in inner and not (inner.startswith("git@") and url.count("@") == 1)
     if ":" in url and "/" not in url.split(":", 1)[0] and "@" in url:   # scp-like (git's rule)
         return not (url.startswith("git@") and url.count("@") == 1)
     return False
@@ -1109,7 +1120,7 @@ def reason_lines(lines: list[str]) -> list[int]:
     cause = [i for i, ln in enumerate(lines) if not ln.startswith(_GIT_TRAILER) and not noise(ln)]
     fatal = [i for i in cause if lines[i].startswith("fatal:")]
     rest = [i for i, ln in enumerate(lines) if not noise(ln)]
-    return fatal[:1] or cause[-2:] or rest[:1] or list(range(len(lines)))[:1]
+    return fatal[:1] or cause[-2:] or rest[:1]       # all noise: no line gives the reason
 
 
 def remote_head(url: str) -> tuple[str, str]:
@@ -1143,7 +1154,7 @@ def remote_head(url: str) -> tuple[str, str]:
                     kind, at = k, ln
                     break
             else:
-                kind = classify_git_failure("\n".join(quiet))
+                kind = classify_git_failure("")    # no line tells: the plain fallback
         # Credentials wanted judged on the line the kind came from and on the
         # configured URL alone: a login in git's text is never parsed for one.
         kind = adjust_kind(kind, at, bool(re.search(r":.", url_user(url))))
@@ -1155,8 +1166,8 @@ def remote_head(url: str) -> tuple[str, str]:
         else:
             def bare(ln):                       # a hidden line's placeholder, without its own parentheses
                 return ln[1:-1] if ln.startswith("(a line naming a login") and ln.endswith(")") else ln
-            said = "; ".join(_one_stop(bare(redact_line(raw[i].replace(url, shown)))) for i in source) \
-                or "git gave no reason"
+            parts = [_one_stop(bare(redact_line(raw[i].replace(url, shown)))) for i in source]
+            said = "; ".join(p for p in parts if p) or "git gave no reason"
             notes = {KEY_OR_PASSWORD: KEY_OR_PASSWORD.split(", and ", 1)[1],
                      URL_PASSWORD: "ssh never uses a password written in the repository address",
                      URL_PASSWORD_ONLY: URL_PASSWORD_ONLY}
