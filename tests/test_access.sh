@@ -846,7 +846,7 @@ try:
                 _setup.ls_remote_head = lambda url, err=err: (128, "", err)
                 why = _setup.remote_head(u)[1]
                 assert want in why and "pw9" not in why and "tk9" not in why, (u, why)
-            _setup.ls_remote_head = lambda url: (124, "", "no answer within 60 seconds")
+            _setup.ls_remote_head = lambda url: (124, "", _setup.OwnReason("no answer within 60 seconds"))
             assert "no answer within 60 seconds" in _setup.remote_head("https://u:tk9@h/r")[1]
             # No login (a fragment only): git's own words, redacted.
             _setup.ls_remote_head = lambda url: (128, "", "fatal: something odd\n")
@@ -873,6 +873,14 @@ try:
             assert "refused the key" in _setup.redact_text("ssh:bob@h: Permission denied (publickey,password).")
             assert "asks for credentials" in _setup.redact_text("bob:pa/ss@host: Permission denied (publickey,password).")
             assert "Permission denied" in _setup.redact_text("ssh:git@forge: Permission denied (publickey).")
+            assert "tok3n" not in _setup.redact_text("fatal: 'tok3n:git@host:repo' does not appear to be a git repository")
+            assert "deploy" not in _setup.redact_text("deploy:git@forge: Permission denied (publickey).")
+            assert not _setup._login_has_password("https://bob") and not _setup._login_has_password("'git+ssh://bob")
+            assert _setup._login_has_password("git:pw") and _setup._login_has_password("remote:pw")
+            assert "asks for credentials" in _setup.redact_text("git:pw@forge: Permission denied (publickey,password).")
+            # git's text that merely looks like halo's own is still git's.
+            _setup.ls_remote_head = lambda url: (127, "", "no temporary file could be made (tk9)")
+            assert "tk9" not in _setup.remote_head("https://u:tk9@h/r")[1]
             # Unknown reason, no login in the URL: git's line, not an earlier line's kind.
             _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Permission denied (publickey).\n"
                                                  "fatal: unable to access: weird thing\n")
@@ -881,7 +889,7 @@ try:
             _setup.ls_remote_head = lambda url: (128, "", "alice:pw@jump: Permission denied (publickey,password).\n"
                                                  "bob@forge: Permission denied (publickey).\n")
             assert "ssh-agent" in _setup.remote_head("ssh://forge/r")[1]
-            _setup.ls_remote_head = lambda url: (127, "", "no temporary file could be made (No space left on device)")
+            _setup.ls_remote_head = lambda url: (127, "", _setup.OwnReason("no temporary file could be made (No space left on device)"))
             assert "No space left" in _setup.remote_head("https://u:tk9@h/r")[1]
             assert "refused the key" in _setup.redact_text("bob:TK@host: Permission denied (publickey).")
             _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Connection refused\nbob@forge: Permission denied (password).\n")
@@ -926,7 +934,7 @@ try:
                 _setup.ls_remote_head = lambda url, err=err: (128, "", err)
                 why = _setup.remote_head(u)[1]
                 assert want in why and "tk9" not in why and "pw9" not in why, (u, why)
-            _setup.ls_remote_head = lambda url: (127, "", "git could not run (No such file or directory)")
+            _setup.ls_remote_head = lambda url: (127, "", _setup.OwnReason("git could not run (No such file or directory)"))
             assert "No such file or directory" in _setup.remote_head("https://u:tk9@h/r")[1]
             # A local path: git's own reason, untouched.
             _setup.ls_remote_head = lambda url: (128, "", "fatal: '%s' does not appear to be a git repository\n" % url)

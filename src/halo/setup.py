@@ -951,17 +951,18 @@ def classify_git_failure(err: str) -> str:
 _SCP_HOST_IN_TEXT = re.compile(r"@(?:\[[^\]\s]+\]|[0-9A-Fa-f]*:[0-9A-Fa-f:]+|[^\s:@/'\"{}]*):")
 
 
-_TOOL_PREFIXES = {"ssh", "scp", "sftp", "git", "fatal", "error", "warning", "remote", "hint"}
+def _login(before: str) -> str:
+    """The login that ends `before` (the text up to its @): what follows the
+    last space, quote or (, without a scheme:// head or one ssh:, scp: or
+    sftp: prefix a tool put before it."""
+    login = re.split(r"[\s'\"(]", before)[-1]
+    login = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", login)
+    return re.sub(r"^(ssh|scp|sftp):", "", login)
 
 
 def _login_has_password(before: str) -> bool:
-    """Whether the login that ends `before` (the text up to its @) holds a
-    password: the login is what follows the last space or quote; user:secret
-    in it, past a tool's own prefix such as ssh:."""
-    login = re.split(r"[\s'\"]", before)[-1]
-    while ":" in login and login.split(":", 1)[0] in _TOOL_PREFIXES:
-        login = login.split(":", 1)[1]
-    return ":" in login
+    """Whether that login holds a password: user:secret."""
+    return ":" in _login(before)
 
 
 def adjust_kind(kind: str, line: str, password: bool) -> str:
@@ -983,7 +984,7 @@ def redact_line(line: str) -> str:
     # git@ (also in a URL, after //, or after a tool's prefix such as ssh:)
     # and a login redact already hid stay. Anything else is hidden, an e-mail
     # address before a colon too: it cannot be told from ssh's user@host:.
-    bad = [b for b in logins if not re.search(r"(^|[\s'\"(/:])git$|\*\*\*$", b)]
+    bad = [b for b in logins if _login(b) != "git" and not b.endswith("***")]
     if not bad:
         return line
     kind = adjust_kind(classify_git_failure(line), line, any(_login_has_password(b) for b in bad))
@@ -993,6 +994,10 @@ def redact_line(line: str) -> str:
 def redact_text(text: str) -> str:
     """git's text for a URL with nothing hidden, line by line (redact_line)."""
     return "\n".join(redact_line(ln) for ln in text.splitlines())
+
+
+class OwnReason(str):
+    """A reason ls_remote_head wrote itself (not git's text): shown as it is."""
 
 
 NO_ANSWER = "no answer within 60 seconds"      # halo's own reasons, safe to show as they are
@@ -1018,12 +1023,12 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
             fo = stack.enter_context(tempfile.TemporaryFile())
             fe = stack.enter_context(tempfile.TemporaryFile())
         except OSError as e:
-            return 127, "", "%s (%s)" % (NO_TEMP_FILE, re.sub(r"[()]", "", e.strerror or "unknown error"))
+            return 127, "", OwnReason("%s (%s)" % (NO_TEMP_FILE, e.strerror or "unknown error"))
         try:
             p = subprocess.Popen(["git", "-c", "core.askPass=", "ls-remote", "--", url, "HEAD"],
                                  stdin=subprocess.DEVNULL, start_new_session=True, stdout=fo, stderr=fe, env=env)
         except OSError as e:
-            return 127, "", "%s (%s)" % (GIT_DID_NOT_RUN, re.sub(r"[()]", "", e.strerror or "unknown error"))
+            return 127, "", OwnReason("%s (%s)" % (GIT_DID_NOT_RUN, e.strerror or "unknown error"))
 
         def stop():
             # git and its ssh share their own session: stop all of it.
@@ -1036,7 +1041,7 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
             rc = p.wait(timeout=60)
         except subprocess.TimeoutExpired:
             stop()
-            return 124, "", NO_ANSWER
+            return 124, "", OwnReason(NO_ANSWER)
         except BaseException:                # Ctrl-C and the like: never leave it running
             stop()
             raise
@@ -1068,8 +1073,7 @@ def remote_head(url: str) -> tuple[str, str]:
     shown = safe_url(url)
     rc, out, err = ls_remote_head(url)
     if rc != 0:
-        if err == NO_ANSWER or re.fullmatch(r"(%s|%s) \([^()\n]*\)" % (re.escape(GIT_DID_NOT_RUN),
-                                                                    re.escape(NO_TEMP_FILE)), err):   # halo's own words
+        if isinstance(err, OwnReason):          # halo's own words, never git's text
             return "", "git could not read %s (%s)" % (shown, err)
         raw = [ln.strip() for ln in err.splitlines() if ln.strip()]
         source = reason_lines(raw)
