@@ -964,27 +964,6 @@ def _login(before: str) -> str:
     return re.split(r"[ \t\r\n\f\v]", before)[-1].lstrip(_WRAP)
 
 
-# Prefixes glued before a login. They decide only the advice (credentials or
-# key), never what is shown. A config key= (remote.origin.url=) is always a
-# prefix; a word: only when a quote, bracket or // follows it, as word:x on
-# its own is what user:password looks like (ssh:hunter2@ is a password).
-_ADVICE_PREFIX = re.compile(r"^(?:[A-Za-z0-9._-]+=|[A-Za-z]+:(?=[" + re.escape(_WRAP) + r"]|//))"
-                            r"[" + re.escape(_WRAP) + r"]*")
-
-
-def _login_has_password(before: str) -> bool:
-    """Whether that login holds a password: a colon in it, past a scheme://
-    head and any prefix before it (_ADVICE_PREFIX), so url=ssh://bob@ or
-    fatal:'bob@ is no password, while bob:pw@ and ssh:hunter2@ are."""
-    login = _login(before)
-    while True:
-        m = _ADVICE_PREFIX.match(login)
-        if not m:
-            break
-        login = login[m.end():]
-    return ":" in _SCHEME_HEAD.sub("", login, count=1)
-
-
 def _is_redacted_login(before: str) -> bool:
     """Whether that login is one redact itself made: *** or scheme://***."""
     return bool(re.fullmatch("(?:%s)?\\*\\*\\*" % _SCHEME, _login(before)))
@@ -997,11 +976,16 @@ def _is_git_login(before: str) -> bool:
     return bool(re.fullmatch("(?:%s)?git" % _SCHEME, _login(before)))
 
 
+KEY_OR_PASSWORD = "ssh refused the key, and the server also takes a password, which this check cannot type in"
+
+
 def adjust_kind(kind: str, line: str, password: bool) -> str:
-    """A refused key is credentials wanted only when the server also offers
-    password and the login holds one (ssh cannot be given it here)."""
-    if kind.startswith("ssh refused the key") and password and re.search(r"Permission denied \([^)]*password", line):
-        return "it asks for credentials"
+    """When the server takes a password as well as a key: credentials wanted
+    if the configured URL holds a password (ssh cannot be given it here),
+    else both, as halo does not guess whether a login in git's text holds
+    one."""
+    if kind.startswith("ssh refused the key") and re.search(r"Permission denied \([^)]*password", line):
+        return "it asks for credentials" if password else KEY_OR_PASSWORD
     return kind
 
 
@@ -1021,7 +1005,7 @@ def redact_line(line: str) -> str:
     bad = [b for b in logins if not _is_git_login(b) and not _is_redacted_login(b)]
     if not bad:
         return line
-    kind = adjust_kind(classify_git_failure(line), line, any(_login_has_password(b) for b in bad))
+    kind = adjust_kind(classify_git_failure(line), line, False)
     return "(a line naming a login, not shown%s)" % ("" if kind.startswith("git failed") else ": " + kind)
 
 
@@ -1128,10 +1112,9 @@ def remote_head(url: str) -> tuple[str, str]:
             # Nothing in the reason lines: for a hidden URL the whole text
             # may still tell the kind (none of it is shown either way).
             kind, at = classify_git_failure(err), err
-        # Credentials wanted only by the line the kind came from.
-        password = ":" in url_user(url) or any(_login_has_password(at[:m.start()])
-                                               for m in _SCP_HOST_IN_TEXT.finditer(at))
-        kind = adjust_kind(kind, at, password)
+        # Credentials wanted judged on the line the kind came from and on the
+        # configured URL alone: a login in git's text is never parsed for one.
+        kind = adjust_kind(kind, at, ":" in url_user(url))
         if hidden:
             # The URL holds a login, or something else halo hides (a query
             # or fragment that may carry a token): name the kind of failure

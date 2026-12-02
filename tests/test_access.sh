@@ -887,20 +887,20 @@ try:
                     assert secret not in got, (t, got)
             assert "refused the key" in _setup.redact_text("bob@h: Permission denied (publickey).")
             assert "refused the key" in _setup.redact_text("bob@h: Permission denied (publickey,password).")
-            for t in ("fatal:'bob@host", "url=ssh://bob@host", "remote.origin.url=ssh://bob@host", "bob@h"):
+            # Key or password: a login in git's text is never parsed for a
+            # password; with a server taking both, halo names both.
+            for t in ("fatal:'bob@host", "url=ssh://bob@host", "remote.origin.url=ssh://bob@host", "bob@h",
+                      "bob:pa/ss@host", "bob:(pw@host", "fatal:ssh://bob@host:22", "Error:git@forge", "ssh:hunter2@host"):
                 got = _setup.redact_text(t + ": Permission denied (publickey,password).")
-                assert "credentials" not in got and "refused the key" in got, (t, got)
+                assert "also takes a password" in got and "ssh-agent" not in got, (t, got)
             for t in ("bob:s3cr***@host: Permission denied (publickey).", "tok3n***@forge: x"):
                 got = _setup.redact_text(t)
                 assert "not shown" in got and "s3cr" not in got and "tok3n" not in got, (t, got)
-            for t in ("bob:pa/ss@host", "bob:pa=ss@host", "bob:pa(ss@host", "git:pw@forge", "ssh:hunter2@host",
-                      "ERROR:pw@host"):
-                got = _setup.redact_text(t + ": Permission denied (publickey,password).")
-                assert "asks for credentials" in got, (t, got)
-            assert _setup._login_has_password("ssh://ssh:hunter2") and not _setup._login_has_password("https://bob")
-            assert _setup._login_has_password("https://ssh:hunter2") and _setup._login_has_password("git+ssh://bob:pw")
-            assert not _setup._login_has_password("core.sshcommand=ssh://bob")
-            assert not _setup._login_has_password("'git+ssh://bob")
+            # The configured URL holding a password: credentials wanted.
+            _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey,password).\n")
+            assert "asks for credentials" in _setup.remote_head("ssh://bob:pw9@h/r")[1]
+            why = _setup.remote_head("ssh://h/r")[1]
+            assert "also takes a password" in why and "ssh-agent" in why, why
             assert not _setup._is_git_login("ssh://evil/git") and _setup._is_git_login("ssh://git")
             # git's text that merely looks like halo's own is still git's.
             _setup.ls_remote_head = lambda url: (127, "", "no temporary file could be made (tk9)")
@@ -921,7 +921,7 @@ try:
             _setup.ls_remote_head = lambda url: (128, "", "alice@jump: Permission denied (publickey,password).\n"
                                                  "ssh: connect to host forge port 22: Connection refused\n")
             assert "connection was refused" in _setup.remote_head("ssh://bob@forge/r")[1]
-            assert "asks for credentials" in _setup.redact_text("bob:tk9@forge: Permission denied (publickey,password).")
+            assert "also takes a password" in _setup.redact_text("bob:tk9@forge: Permission denied (publickey,password).")
             C = _setup.classify_git_failure
             assert "asks for credentials" not in C("dz@h: Permission denied (gssapi-with-mic,publickey,password).")
             assert "refused the key" in C("bob@h: Permission denied (gssapi-keyex,gssapi-with-mic,publickey).")
