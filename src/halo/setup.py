@@ -889,17 +889,19 @@ def safe_url(url: str) -> str:
 # the kind and quotes none of the text, which may repeat what is hidden in
 # forms no rule can recognize for sure.
 _GIT_FAILURES = (     # first match wins: the more specific kinds come first
-    (r"Permission denied, please try again|terminal prompts disabled|could not read (Username|Password) for",
-     "it asks for credentials"),
+    (r"Permission denied, please try again|terminal prompts disabled|could not read (Username|Password) for"
+     r"|Permission denied \((?!publickey)[^)]*password", "it asks for credentials"),
     (r"Permission denied \(publickey", "ssh refused the key (Permission denied (publickey))"),
     (r"Host key verification failed", "ssh could not verify the host key"),
     (r"Authentication failed for|HTTP Basic: Access denied|The requested URL returned error: 40[13]",
      "the login was refused"),
     (r"Could not resolve host(name)?\b|Temporary failure in name resolution|Name or service not known",
      "the host name could not be resolved"),
-    (r"Connection timed out|Operation timed out|timed out after|Connection timeout", "the connection timed out"),
-    (r"Connection refused|Couldn't connect to server|Could not connect to server", "the connection was refused"),
+    (r"Connection timed out|Operation timed out|timed out after|Connection timeout|Timeout was reached",
+     "the connection timed out"),
     (r"No route to host|Network is unreachable", "the host could not be reached"),
+    (r"Connection refused", "the connection was refused"),
+    (r"Couldn't connect to server|Could not connect to server", "the connection could not be made"),
     (r"fatal: repository '[^']*' not found|Repository not found|does not appear to be a git repository"
      r"|The requested URL returned error: 404", "the repository was not found there"),
     (r"SSL certificate problem|server certificate verification failed|unable to get local issuer certificate"
@@ -944,7 +946,7 @@ def classify_git_failure(err: str) -> str:
 
 # An scp-style user@host: in other tools' text (ssh prints one, also for a
 # URL git rewrote through url.<base>.insteadOf): any user but git is hidden.
-_SCP_HOST_IN_TEXT = re.compile(r"@[A-Za-z0-9.-]+:")
+_SCP_HOST_IN_TEXT = re.compile(r"@[^\s:@/'\"]*:")
 
 
 def redact_text(text: str) -> str:
@@ -955,8 +957,11 @@ def redact_text(text: str) -> str:
     out = []
     for line in redact(text).splitlines():
         logins = [line[:m.start()] for m in _SCP_HOST_IN_TEXT.finditer(line)]
-        if any(not re.search(r"(^|[\s'\"(])git$", before) for before in logins):
-            out.append("(a line naming a login, not shown)")
+        # git@ (also in a URL, after //) and a login redact already hid stay.
+        if any(not re.search(r"(^|[\s'\"(/])git$|\*\*\*$", before) for before in logins):
+            kind = classify_git_failure(line)
+            out.append("(a line naming a login, not shown%s)"
+                       % ("" if kind.startswith("git failed") else ": " + kind))
         else:
             out.append(line)
     return "\n".join(out)
@@ -983,17 +988,28 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
                              text=True, errors="replace", env=env)
     except OSError as e:
         return 127, "", "%s (%s)" % (GIT_DID_NOT_RUN, e.strerror or "unknown error")
-    try:
-        out, err = p.communicate(timeout=60)
-        return p.returncode, out, err
-    except subprocess.TimeoutExpired:
-        # git and its ssh share their own session: stop all of it.
+    def stop():
+        # git and its ssh share their own session: stop all of it, and do not
+        # wait on pipes something outside it (an ssh ControlMaster) may hold.
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             pass
-        p.communicate()
+        for f in (p.stdout, p.stderr):
+            try:
+                f.close()
+            except OSError:
+                pass
+        p.wait()
+    try:
+        out, err = p.communicate(timeout=60)
+        return p.returncode, out, err
+    except subprocess.TimeoutExpired:
+        stop()
         return 124, "", NO_ANSWER
+    except BaseException:                    # Ctrl-C and the like: never leave it running
+        stop()
+        raise
 
 
 def remote_head(url: str) -> tuple[str, str]:
@@ -1030,9 +1046,10 @@ def remote_head(url: str) -> tuple[str, str]:
         rest = [ln for ln in lines if not ln.startswith("ssh_askpass:") and not ln.lower().startswith(("warning:", "hint:"))]
         said = fatal[0] if fatal else ("; ".join(cause[-2:]) if cause else
                                        (rest[0] if rest else (lines[0] if lines else "git gave no reason")))
-        if "terminal prompts disabled" in said:
+        kind = classify_git_failure(err)
+        if kind == "it asks for credentials":
             said = "it asks for credentials, and this check does not prompt for them"
-        elif "Permission denied (publickey" in said or "Host key verification failed" in said:
+        elif kind.startswith(("ssh refused the key", "ssh could not verify")):
             said += (" (this check cannot ask for a key passphrase or confirm a new host key: load the key into "
                      "ssh-agent, or run halo update in a terminal to answer)")
         return "", "git could not read %s (%s)" % (shown, said)

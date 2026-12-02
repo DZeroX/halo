@@ -855,7 +855,16 @@ try:
             # An scp login git rewrote in (insteadOf) is hidden in git's text too.
             _setup.ls_remote_head = lambda url: (128, "", "bob:TK9@host: Permission denied (publickey).\n")
             why = _setup.remote_head("ssh://host/r")[1]
-            assert "TK9" not in why and "not shown" in why, why
+            assert "TK9" not in why and "not shown" in why and "ssh-agent" in why, why
+            # A user from ~/.ssh/config: the reason's kind and hint stay.
+            _setup.ls_remote_head = lambda url: (128, "", "dz@forge: Permission denied (publickey).\n"
+                                                 "fatal: Could not read from remote repository.\n")
+            why = _setup.remote_head("ssh://forge/x/halo.git")[1]
+            assert "refused the key" in why and "ssh-agent" in why, why
+            # A git URL with a port in git's text is kept.
+            assert "forge:2222" in _setup.redact_text("fatal: 'ssh://git@forge:2222/x/halo.git' not found")
+            assert "tk9" not in _setup.redact_text("bob:tk9@my_forge: Permission denied (publickey).")
+            assert "tk9" not in _setup.redact_text("bob:tk9@::1: Permission denied (publickey).")
             for u, err, want in (("ssh://bob@h/r", "bob@h: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).\n",
                                   "refused the key"),
                                  ("https://u:tk9@h/r", "fatal: unable to access 'https://h/r/': Failed to connect to h "
@@ -874,10 +883,13 @@ try:
                 assert "ss9" not in _setup.redact_text(t), t
             assert "git@host: Permission denied" in _setup.redact_text("git@host: Permission denied (publickey).")
             for u, err, want in (("https://u:tk9@127.0.0.1:1/x", "fatal: unable to access 'x': Failed to connect to "
-                                  "127.0.0.1:1 after 0 ms: Could not connect to server\n", "connection was refused"),
+                                  "127.0.0.1:1 after 0 ms: Could not connect to server\n", "could not be made"),
                                  ("ssh://u:tk9@h/r", "ssh: connect to host h port 22: No route to host\n", "could not be reached"),
                                  ("ssh://dz@h/r", "dz@h: Permission denied (publickey,password).\n", "refused the key"),
-                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (publickey,password).\n", "asks for credentials")):
+                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (publickey,password).\n", "asks for credentials"),
+                                 ("ssh://dz:pw9@h/r", "dz@h: Permission denied (password).\n", "asks for credentials"),
+                                 ("https://u:tk9@h/r", "Failed to connect to h port 443 after 75000 ms: Timeout was reached\n",
+                                  "timed out")):
                 _setup.ls_remote_head = lambda url, err=err: (128, "", err)
                 why = _setup.remote_head(u)[1]
                 assert want in why and "tk9" not in why and "pw9" not in why, (u, why)
