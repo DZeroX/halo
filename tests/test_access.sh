@@ -928,6 +928,11 @@ try:
             assert _setup.url_user("[dz:pw9@h]:r") == "dz:pw9"
             assert _setup.safe_url("[dz:pw9@h]:r") == "[***@h]:r" and not _setup.has_login("[git@h]:r")
             assert _setup.has_login("[dz:pw9@h]:r")
+            for u in ("[git@h]:o/r,https://u:tok@b/y", "[h]:o/r,https://u:tok@b/y", "[bob@h]:o/r,https://u:tok@b/y",
+                      "[h]:tok@x", "[h]:tok@[b]:c"):
+                assert _setup.safe_url(u) == "***" and _setup.has_login(u), u
+            _setup.ls_remote_head = lambda url: (128, "", "warning: x\n")
+            assert "warning: x" in _setup.remote_head("ssh://h/r")[1]
             _setup.ls_remote_head = lambda url: (128, "", "bob@h: Permission denied (publickey).\n"
                                                  "warning: Connection timed out somewhere\n")
             assert "refused the key" in _setup.remote_head("ssh://bob:x9@h/r")[1]

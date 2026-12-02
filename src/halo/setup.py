@@ -873,11 +873,16 @@ def redact(text: str) -> str:
 def safe_url(url: str) -> str:
     """The configured url for messages, by the same rules as redact (and
     never hiding less): a URL as a whole string, quotes and spaces too; the
-    scp form user@host:path (git's rule: no / before the first colon)."""
+    scp form user@host:path (git's rule: no / before the first colon) and
+    its bracketed form [user@host]:path, where only a plain git login stays.
+    Anything else scp-like (an @, space or comma after the path's colon, a
+    second address glued on) is hidden whole as ***."""
     m = _SCHEME_START.match(url)
     if m:
         return m.group("pre") + _hide_url(m.group("scheme"), m.group("rest"))
-    b = re.match(r"^\[(?P<inner>[^\]]*)\](?P<rest>:.*)$", url, re.S)   # [user@host]:path
+    b = re.match(r"^\[(?P<inner>[^\]]*)\](?P<rest>:[^@\s,]*)$", url)   # [user@host]:path, plain
+    if url.startswith("[") and not b and "@" in url:
+        return "***"
     if b:
         inner = b.group("inner")
         if "@" not in inner:
@@ -928,10 +933,12 @@ def has_login(url: str) -> bool:
         auth = re.split(r"[/?#]", m.group("rest"), maxsplit=1)[0]
         return "@" in m.group("rest") and not (auth.count("@") == 1 and auth.startswith("git@")
                                                and m.group("rest").count("@") == 1)
-    b = re.match(r"^\[(?P<inner>[^\]]*)\]:", url)                   # [user@host]:path
+    b = re.match(r"^\[(?P<inner>[^\]]*)\]:[^@\s,]*$", url)        # [user@host]:path, plain
+    if url.startswith("[") and not b and "@" in url:
+        return True                                              # anything more: a login, hidden
     if b:
         inner = b.group("inner")
-        return "@" in inner and not (inner.startswith("git@") and url.count("@") == 1)
+        return "@" in inner and not (inner.startswith("git@") and inner.count("@") == 1)
     if ":" in url and "/" not in url.split(":", 1)[0] and "@" in url:   # scp-like (git's rule)
         return not (url.startswith("git@") and url.count("@") == 1)
     return False
@@ -1115,12 +1122,13 @@ def reason_lines(lines: list[str]) -> list[int]:
     """Which of git's lines give the reason: the first fatal line; without
     one, ssh's own last two (its 'Permission denied', say); else the first
     that is not a warning, hint or askpass note; git's generic trailer last
-    of all."""
+    of all. Empty when every line is such a note: none of them decides the
+    kind (a caller may still quote one)."""
     noise = _noise
     cause = [i for i, ln in enumerate(lines) if not ln.startswith(_GIT_TRAILER) and not noise(ln)]
     fatal = [i for i in cause if lines[i].startswith("fatal:")]
     rest = [i for i, ln in enumerate(lines) if not noise(ln)]
-    return fatal[:1] or cause[-2:] or rest[:1]       # all noise: no line gives the reason
+    return fatal[:1] or cause[-2:] or rest[:1]       # all noise: [] (no line gives the kind)
 
 
 def remote_head(url: str) -> tuple[str, str]:
@@ -1166,7 +1174,9 @@ def remote_head(url: str) -> tuple[str, str]:
         else:
             def bare(ln):                       # a hidden line's placeholder, without its own parentheses
                 return ln[1:-1] if ln.startswith("(a line naming a login") and ln.endswith(")") else ln
-            parts = [_one_stop(bare(redact_line(raw[i].replace(url, shown)))) for i in source]
+            # All noise: its first line is still git's only words, and safe to
+            # quote here (redacted); it just decides no kind.
+            parts = [_one_stop(bare(redact_line(raw[i].replace(url, shown)))) for i in (source or ([0] if raw else []))]
             said = "; ".join(p for p in parts if p) or "git gave no reason"
             notes = {KEY_OR_PASSWORD: KEY_OR_PASSWORD.split(", and ", 1)[1],
                      URL_PASSWORD: "ssh never uses a password written in the repository address",
