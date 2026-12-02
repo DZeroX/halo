@@ -953,11 +953,12 @@ _SCP_HOST_IN_TEXT = re.compile(r"@(?:\[[^\]\s]+\]|[0-9A-Fa-f]*:[0-9A-Fa-f:]+|[^\
 
 def _login(before: str) -> str:
     """The login that ends `before` (the text up to its @): what follows the
-    last space, quote or (, without a scheme:// head or one ssh:, scp: or
-    sftp: prefix a tool put before it."""
-    login = re.split(r"[\s'\"(]", before)[-1]
-    login = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", login)
-    return re.sub(r"^(ssh|scp|sftp):", "", login)
+    last space, quote, bracket or =, without a scheme:// head, or else one
+    ssh:, scp: or sftp: prefix a tool put before it (a user named ssh in a
+    URL keeps its name)."""
+    login = re.split(r"[\s'\"(<\[=,]", before)[-1]
+    stripped = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", login)
+    return stripped if stripped != login else re.sub(r"^(ssh|scp|sftp):", "", login)
 
 
 def _login_has_password(before: str) -> bool:
@@ -984,7 +985,9 @@ def redact_line(line: str) -> str:
     # git@ (also in a URL, after //, or after a tool's prefix such as ssh:)
     # and a login redact already hid stay. Anything else is hidden, an e-mail
     # address before a colon too: it cannot be told from ssh's user@host:.
-    bad = [b for b in logins if _login(b) != "git" and not b.endswith("***")]
+    # A path ending in git@ (/srv/git@mirror:repo) is git's too; any other
+    # prefix glued on with a colon (fatal:git@) is hidden, as token:git@ is.
+    bad = [b for b in logins if _login(b).rsplit("/", 1)[-1] != "git" and not b.endswith("***")]
     if not bad:
         return line
     kind = adjust_kind(classify_git_failure(line), line, any(_login_has_password(b) for b in bad))
@@ -1029,6 +1032,8 @@ def ls_remote_head(url: str) -> tuple[int, str, str]:
                                  stdin=subprocess.DEVNULL, start_new_session=True, stdout=fo, stderr=fe, env=env)
         except OSError as e:
             return 127, "", OwnReason("%s (%s)" % (GIT_DID_NOT_RUN, e.strerror or "unknown error"))
+        except (ValueError, subprocess.SubprocessError):
+            return 127, "", OwnReason("%s (its settings could not be passed to it)" % GIT_DID_NOT_RUN)
 
         def stop():
             # git and its ssh share their own session: stop all of it.
