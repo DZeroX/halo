@@ -3,9 +3,8 @@
 import os
 import sys
 
-from PyQt6.QtCore import QEvent, QLockFile, QSize, Qt, QTimer
-from PyQt6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap
-from PyQt6.QtNetwork import QLocalServer, QLocalSocket
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer
+from PyQt6.QtGui import QAction, QActionGroup, QKeySequence
 from PyQt6.QtWidgets import (
     QApplication,
     QFrame,
@@ -18,15 +17,24 @@ from PyQt6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QStackedWidget,
-    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
-from . import __version__, paths, theme
+from . import __version__, theme
 from . import widgets as W
 from .cli import EXIT_CONFIRM, HaloCli
 from .icons import icon
+from .instance import (  # noqa: F401 (also used from here by the tests)
+    instance_lock,
+    instance_name,
+    on_message,
+    quit_running,
+    send_to_running,
+    serve,
+    show_message,
+    single_instance,
+)
 from .pages.access import AccessPage
 from .pages.activity import ActivityPage
 from .pages.bench import BenchPage
@@ -48,6 +56,7 @@ from .pages.tune import TunePage
 from .router import Router
 from .state import StateStore
 from .telemetry import Telemetry
+from .tray import Tray, app_icon, status_icon  # noqa: F401 (status_icon: the tests)
 
 # QEvent::ThemeChange: the desktop's font or colours changed. PyQt6's enum
 # leaves it out, so it is compared by number.
@@ -56,37 +65,6 @@ THEME_CHANGE = 210
 PAGES = [DashboardPage, SlotsPage, ChatPage, CatalogPage, HubPage, ActivityPage, DiskPage, LogsPage, ConfigPage,
          ProfilesPage, AccessPage, TelemetryPage, BenchPage, DoctorPage, TunePage, SetupPage, IntegrationsPage,
          HelpPage]
-
-
-def app_icon():
-    path = paths.resource("halo.svg")
-    return QIcon(path) if os.path.exists(path) else QIcon.fromTheme("applications-science")
-
-
-_status_icons = {}
-
-
-def status_icon(color, busy=False):
-    """The app icon with a coloured status dot (rendered once per look)."""
-    key = (color, bool(busy))
-    if key not in _status_icons:
-        _status_icons[key] = _render_status_icon(color, busy)
-    return _status_icons[key]
-
-
-def _render_status_icon(color, busy):
-    base = app_icon().pixmap(QSize(64, 64))
-    pm = QPixmap(base)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(QColor("white"))
-    p.setBrush(QColor(color))
-    p.drawEllipse(36, 36, 26, 26)
-    if busy:
-        p.setBrush(QColor("white"))
-        p.drawEllipse(45, 45, 8, 8)
-    p.end()
-    return QIcon(pm)
 
 
 class Ctx:
@@ -503,293 +481,6 @@ class MainWindow(QMainWindow):
         else:
             ev.ignore()
             self.ctx.quit()
-
-
-class Tray:
-    """System tray icon: status at a glance, quick actions, notifications."""
-
-    def __init__(self, ctx):
-        self.ctx = ctx
-        self.available = QSystemTrayIcon.isSystemTrayAvailable()
-        self.icon = None
-        self.hinted = False
-        self.look = ("#7f8c8d", False)      # (colour, busy) the icon shows
-        self.tip = "halo"
-        self.last_failed = False
-        if not self.available:
-            return
-        self.icon = QSystemTrayIcon(status_icon(*self.look))
-        self.icon.setToolTip(self.tip)
-        self.menu = QMenu()
-        self.menu.aboutToShow.connect(self.build_menu)
-        self.icon.setContextMenu(self.menu)
-        self.icon.activated.connect(self.activated)
-        self.icon.show()
-        ctx.store.state_changed.connect(self.on_state)
-        ctx.router.running_changed.connect(lambda _r: self.on_state(ctx.store.state or {}))
-        ctx.telemetry.sampled.connect(self.on_sample)
-
-    def activated(self, reason):
-        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
-            w = self.ctx.window
-            if w.isVisible() and w.isActiveWindow():
-                w.hide()
-            else:
-                w.bring_up()
-
-    def notify(self, title, text, ok=True):
-        if self.icon:
-            self.icon.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information if ok else
-                                  QSystemTrayIcon.MessageIcon.Warning, 6000)
-
-    def hint_once(self):
-        if not self.hinted:
-            self.hinted = True
-            self.notify("halo is still running", "halo keeps running in the system tray. Quit it from the tray menu.")
-
-    def on_state(self, st):
-        if not self.icon:
-            return
-        svc = st.get("service") or {}
-        busy = bool((st.get("lock") or {}).get("held")) or self.ctx.cli.running_job() is not None
-        loaded = bool(self.ctx.router.loaded_keys())
-        if svc.get("failed"):
-            color = "#da4453"
-        elif svc.get("active"):
-            color = "#27ae60" if loaded else "#3daee9"
-        else:
-            color = "#7f8c8d"
-        # Most refreshes change nothing; a new icon only when the look does.
-        if (color, busy) != self.look:
-            self.look = (color, busy)
-            self.icon.setIcon(status_icon(color, busy))
-        if svc.get("failed") and not self.last_failed:
-            self.notify("halo router failed", "The router stopped with an error. Open Logs for details.", False)
-        self.last_failed = bool(svc.get("failed"))
-
-    def on_sample(self, s):
-        if not self.icon:
-            return
-        g = s.get("gpu") or {}
-        st = self.ctx.store.state or {}
-        svc = st.get("service") or {}
-        loaded = ", ".join(self.ctx.router.loaded_keys()) or "nothing loaded"
-        tip = "halo — %s\n%s\nGPU %s%% · %.1f W · %.0f °C · GTT %s" % (
-            "running" if svc.get("active") else "stopped", loaded if svc.get("active") else "",
-            g.get("busy_pct", "?"), g.get("power_w") or 0, g.get("temp_c") or 0, W.human_bytes(g.get("gtt_used")))
-        if tip != self.tip:
-            self.tip = tip
-            self.icon.setToolTip(tip)
-
-    def build_menu(self):
-        m = self.menu
-        m.clear()
-        ctx = self.ctx
-        st = ctx.store.state or {}
-        svc = st.get("service") or {}
-        head = m.addAction("halo — router %s" % ("running" if svc.get("active") else "stopped"))
-        head.setEnabled(False)
-        for key in ctx.router.loaded_keys():
-            a = m.addAction("   loaded: %s" % key)
-            a.setEnabled(False)
-        job = ctx.cli.running_job()
-        if job:
-            a = m.addAction("   working: %s" % job.title)
-            a.setEnabled(False)
-        m.addSeparator()
-        # The desktop's own icons: on Plasma the shell draws this menu in its
-        # own colours, which halo's light or dark choice cannot know.
-        m.addAction(QIcon.fromTheme("window"), "Open halo", lambda: ctx.go("dashboard"))
-        if svc.get("active"):
-            m.addAction(QIcon.fromTheme("media-playback-stop"), "Stop router", lambda: ctx.run(["stop"], "Stop the router"))
-            m.addAction(QIcon.fromTheme("view-refresh"), "Restart router",
-                        lambda: ctx.run(["restart"], "Restart the router"))
-            m.addAction(QIcon.fromTheme("media-eject"), "Unload all models",
-                        lambda: ctx.run(["unload", "all"], "Unload every model", queued=False))
-        elif svc.get("installed"):
-            m.addAction(QIcon.fromTheme("media-playback-start"), "Start router",
-                        lambda: ctx.run(["start"], "Start the router"))
-        # Slot switching.
-        slots = m.addMenu(QIcon.fromTheme("view-list-details"), "Slots")
-        opts = (ctx.store.options or {}).get("slots") or {}
-        for s in ctx.store.slots():
-            sub = slots.addMenu("%s: %s" % (s["slot"], s.get("selected") or "none"))
-            for mid in (opts.get(s["slot"]) or {}).get("menu") or []:
-                a = sub.addAction(mid, lambda sl=s["slot"], i=mid: ctx.run(
-                    ["models", "select", "--set", "%s=%s" % (sl, i)], "Select %s for %s" % (i, sl)))
-                a.setCheckable(True)
-                a.setChecked(mid == s.get("selected"))
-            if svc.get("active") and s.get("status") == "downloaded" and not s.get("empty"):
-                sub.addSeparator()
-                sub.addAction("Load now", lambda sl=s["slot"]: ctx.run(["load", sl], "Load %s" % sl, queued=False))
-        m.addSeparator()
-        for pid, label in (("activity", "Activity"), ("telemetry", "Telemetry"), ("logs", "Logs"),
-                           ("config", "Settings")):
-            m.addAction(label, lambda p=pid: ctx.go(p))
-        m.addSeparator()
-        m.addAction(QIcon.fromTheme("application-exit"), "Quit halo GUI", ctx.quit)
-
-
-def _private_dir(path):
-    """Whether `path` is a directory only this user can enter."""
-    import stat
-    try:
-        st = os.lstat(path)
-    except OSError:
-        return False
-    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
-
-
-def instance_dir():
-    """Where the instance socket and lock live: a folder no other user can
-    write to, so nobody can take the name first and keep the app from
-    starting. $XDG_RUNTIME_DIR when it is private (it is, under systemd),
-    else a 0700 folder in halo's config folder."""
-    run = os.environ.get("XDG_RUNTIME_DIR") or ""
-    if run and os.path.isabs(run) and _private_dir(run):
-        return run
-    d = os.path.join(paths.config_dir(), ".gui-run")
-    try:
-        os.makedirs(d, mode=0o700, exist_ok=True)
-        if not os.path.islink(d) and os.stat(d).st_uid == os.getuid():
-            os.chmod(d, 0o700)
-    except OSError:
-        pass
-    return d
-
-
-def instance_name():
-    # One window per halo setup: a second launch against the same config
-    # brings it forward, one against a different config (a test sandbox,
-    # another XDG_CONFIG_HOME) gets its own. An absolute path: a bare name
-    # would put the socket in the shared /tmp.
-    import hashlib
-    tag = hashlib.sha1(paths.config_dir().encode()).hexdigest()[:8]
-    return os.path.join(instance_dir(), "halo-gui-%d-%s" % (os.getuid(), tag))
-
-
-def send_to_running(msg):
-    """Send one line to the running instance; False when none is listening."""
-    sock = QLocalSocket()
-    sock.connectToServer(instance_name())
-    if not sock.waitForConnected(300):
-        return False
-    sock.write((msg + "\n").encode())
-    sock.waitForBytesWritten(300)
-    sock.disconnectFromServer()
-    return True
-
-
-def quit_running():
-    """halo gui --quit: ask the running app to quit (it confirms if work is pending)."""
-    if send_to_running("quit"):
-        print("asked the halo GUI to quit")
-    else:
-        print("halo GUI is not running")
-    return 0
-
-
-def show_message(page):
-    """The line a second launch sends: "show <page> <token>".
-
-    The page may be empty. The token is the XDG activation token this launch
-    got from the desktop (Plasma's launcher sets XDG_ACTIVATION_TOKEN): on
-    Wayland the compositor lets only a window holding one take the focus."""
-    token = os.environ.get("XDG_ACTIVATION_TOKEN", "").strip()
-    msg = "show %s" % (page or "")
-    return msg + " " + token if token and " " not in token else msg
-
-
-def instance_lock():
-    """Held while a launch decides whether it is the first: two launches at
-    once must not both remove the other's socket and listen."""
-    return QLockFile(instance_name() + ".lock")
-
-
-def single_instance(page):
-    """Return a server if this is the first instance; otherwise poke it and return None."""
-    from .cli import debug
-    lock = instance_lock()
-    # A crashed launch's lock is stale once its pid is gone; QLockFile sees that.
-    locked = lock.tryLock(5000)
-    if not locked:
-        debug("instance lock busy; going on without it")
-    try:
-        if send_to_running(show_message(page)):
-            return None
-        name = instance_name()
-        # Nobody answered, so a socket left behind is a dead instance's.
-        QLocalServer.removeServer(name)
-        server = QLocalServer()
-        # Only this user may connect (the folder is private too).
-        server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
-        if not server.listen(name):
-            # Lost a race after all (without the lock): the winner takes it.
-            if send_to_running(show_message(page)):
-                return None
-            sys.stderr.write("halo gui: cannot listen on %s: %s; a second launch will open another window\n"
-                             % (name, server.errorString()))
-        return server
-    finally:
-        if locked:
-            lock.unlock()
-
-
-def serve(server, handle):
-    """Read each connection's line without blocking, then hand it to
-    handle(text) and free the connection."""
-
-    def accept():
-        while server.hasPendingConnections():
-            conn = server.nextPendingConnection()
-            if conn is None:
-                break
-            buf = bytearray()
-            done = []
-
-            def finish(c=conn, b=buf, d=done):
-                if not d:
-                    d.append(True)
-                    text = bytes(b).decode("utf-8", "replace")
-                    c.deleteLater()
-                    if text.strip():
-                        handle(text)
-
-            def read(c=conn, b=buf):
-                b.extend(bytes(c.readAll()))
-                if b"\n" in b:
-                    finish()
-
-            conn.readyRead.connect(read)
-            conn.disconnected.connect(lambda c=conn, b=buf: (b.extend(bytes(c.readAll())), finish()))
-            read()           # it may have arrived before the connect
-
-    server.newConnection.connect(accept)
-    return accept
-
-
-def on_message(ctx, text):
-    """Act on a line from another launch: "show [page] [token]" or "quit"."""
-    from .cli import debug
-    msg = text.strip().split(" ")
-    window = ctx.window
-    if msg[:1] == ["quit"]:
-        debug("another launch asked to quit")
-        # Pending work makes quit() ask; show the window so the question is seen.
-        if ctx.cli.pending():
-            window.bring_up()
-        ctx.quit()
-        return
-    page = msg[1] if len(msg) > 1 else None
-    token = msg[2] if len(msg) > 2 else ""
-    if token:
-        # Qt's Wayland backend activates with this token, then forgets it.
-        os.environ["XDG_ACTIVATION_TOKEN"] = token
-    debug("second launch asked for", page or "the window")
-    if page:
-        window.show_page(page)
-    else:
-        window.bring_up()
 
 
 def desktop_entry_installed():
