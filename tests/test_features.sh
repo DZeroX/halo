@@ -1042,8 +1042,9 @@ expect "loading an identical profile needs no confirmation" "$rc" "0"
 check "and says it already matches" grep -q "already matches" <<<"$out"
 expect "no autosave for a no-op" "$(run profile list --json | jq '[.profiles[] | select(.name | startswith("autosave-"))] | length')" "0"
 
-echo "Code review fixes"
-# Unsafe model ids never reach slots.conf, which bash sources on every run.
+echo "Unsafe model ids"
+# Unsafe model ids never reach slots.conf, a file halo reads on every run and
+# people edit by hand.
 stage "$SHARED"
 run models add coder unsloth/Qwen3-0.6B-GGUF '$(touch PWNED)' >/dev/null; rc=$?
 expect "models add refuses an unsafe id" "$rc" "2"

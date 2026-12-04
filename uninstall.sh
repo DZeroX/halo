@@ -57,7 +57,8 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run)     DRY_RUN=1 ;;
     --keep-models) KEEP_MODELS=1 ;;
-    -h|--help)     sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    # The comment block at the top is the help: printed up to its first code line.
+    -h|--help)     awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done

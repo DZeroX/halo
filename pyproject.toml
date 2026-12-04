@@ -34,8 +34,3 @@ ignore = [
 # Pre-package scripts; the package code (src/) is held to B904.
 "halo-resolve" = ["B904"]
 "halo-mcp" = ["B904"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-python_files = ["test_*.py"]
-addopts = "-p no:cacheprovider"

@@ -1162,7 +1162,7 @@ it will pick larger quants on its own.
   model. An MTP head is only added beside the weights for `mtp_sidecar`
   entries.
 - API keys reach llama-swap as `${env.HALO_KEY_*}` macros, loaded by the unit
-  from `apikeys.env`, so the router config can be pasted into an issue
+  from `router.env` (which halo writes from `apikeys.env`), so the router config can be pasted into an issue
   without leaking a key. A macro whose variable is unset stops llama-swap
   from starting, rather than running with an empty key list.
 - Values that end up on a command line llama-swap runs — binary and model
@@ -1240,6 +1240,7 @@ and `halo help json` for scripting. The app's Help page shows the same topics.
 
 ```bash
 bash tests/run_all.sh                         # every suite except the HALO_E2E ones, no network, a sandbox each
+bash tests/run_all.sh -j                      # the same, all suites at once (about 45 s instead of 2 min)
 UPDATE=1 bash tests/test_commands.sh          # re-record output after an intended change (review the diff)
 HALO_E2E=1 bash tests/test_e2e.sh             # real downloads (a few GB of small models, cached) and real models on the GPU
 HALO_E2E=1 bash tests/test_e2e_rollback.sh    # update and rollback with three real llama.cpp builds

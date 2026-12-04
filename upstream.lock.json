@@ -1,5 +1,5 @@
 {
-  "note": "Tested upstream versions (whisper.cpp: see its entry). A fresh 'halo setup' installs exactly these; 'halo update' moves to the newest (huggingface_hub: to this version), checks it, and records what it installed in ~/.local/share/halo/upstream.installed.json. Update this file when a newer combination has been tested on the machine.",
+  "note": "Tested upstream versions. A fresh 'halo setup' installs exactly these; 'halo update' moves to the newest (huggingface_hub: to this version), checks it, and records what it installed in ~/.local/share/halo/upstream.installed.json. Update this file when a newer combination has been tested on the machine.",
   "updated": "2026-11-30",
   "llama.cpp": {
     "repo": "https://github.com/ggml-org/llama.cpp",

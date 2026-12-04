@@ -66,8 +66,8 @@ mkdir -p "$golden"
 SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
 
 # One model per slot, none with profiles: the layout every earlier release
-# generated. Its golden file was produced by the pre-change script, so this
-# case proves existing configs come out byte-identical.
+# generated. Its golden file is the long-standing output, so this case proves
+# existing configs come out byte-identical.
 stage $'SLOT_coder="qwen3-coder-next"\nSLOT_fast="glm-4.7-flash"\nSLOT_reason="gpt-oss-120b"' \
   coder/c.gguf fast/f.gguf reason/r.gguf
 # Headers the memory plan can size the KV cache from: both chat models preload.
