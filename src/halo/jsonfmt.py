@@ -31,6 +31,17 @@ def load(fh) -> Any:
     return json.load(fh, parse_float=LitFloat)
 
 
+def load_file(path: str, want: type | None = None) -> Any:
+    """A JSON file's contents; None when it is missing, unreadable, not JSON,
+    or (with want) not of that type."""
+    try:
+        with open(path) as fh:
+            d = load(fh)
+    except (OSError, ValueError):
+        return None
+    return d if want is None or isinstance(d, want) else None
+
+
 def num(x: float | int) -> float | int:
     """A computed number as jq prints it: integral values without ".0"."""
     if isinstance(x, LitFloat):

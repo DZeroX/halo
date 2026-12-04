@@ -24,12 +24,7 @@ from .context import Halo
 
 
 def shipped(h: Halo) -> dict[str, Any]:
-    try:
-        with open(os.path.join(h.home_dir, "upstream.lock.json")) as fh:
-            d = jsonfmt.load(fh)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return jsonfmt.load_file(os.path.join(h.home_dir, "upstream.lock.json"), dict) or {}
 
 
 def pin(h: Halo, name: str) -> dict[str, Any]:
@@ -42,12 +37,7 @@ def state_file(h: Halo) -> str:
 
 
 def installed(h: Halo) -> dict[str, Any]:
-    try:
-        with open(state_file(h)) as fh:
-            d = jsonfmt.load(fh)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return jsonfmt.load_file(state_file(h), dict) or {}
 
 
 def record(h: Halo, name: str, entry: dict[str, Any]) -> None:

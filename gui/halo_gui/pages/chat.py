@@ -115,14 +115,8 @@ class Stream(QObject):
         if self.reply.error() not in (QNetworkReply.NetworkError.NoError,
                                       QNetworkReply.NetworkError.OperationCanceledError):
             # readyRead may already have taken (part of) the error body.
-            body = (self.err_body + bytes(self.reply.readAll())).decode("utf-8", "replace").strip()
-            msg = body
-            try:
-                doc = json.loads(body)
-                err = doc.get("error") if isinstance(doc, dict) else None
-                msg = (err.get("message") if isinstance(err, dict) else err) or body
-            except ValueError:
-                pass
+            from ..router import error_reason
+            msg = error_reason(self.err_body + bytes(self.reply.readAll()))
             self.stats["error"] = str(msg)[:2000] if msg else self.reply.errorString()
         elif self.reply.error() == QNetworkReply.NetworkError.OperationCanceledError:
             self.stats["stopped"] = True
@@ -283,7 +277,7 @@ def model_thinking(model):
 
 def target_for(store, slot, custom):
     """The model name to request: the slot, or its serving process."""
-    s = next((x for x in store.slots() if x["slot"] == slot), {})
+    s = store.slot(slot)
     return (s.get("swap_key") or slot) if custom else slot
 
 
@@ -415,7 +409,7 @@ class ChatTab(QWidget):
         self._profile_slot = slot
         if self.sampling.mode.currentData() == "custom":
             return
-        s = next((x for x in self.ctx.store.slots() if x["slot"] == slot), {})
+        s = self.ctx.store.slot(slot)
         m = self.ctx.store.model(s.get("selected")) or {}
         profile_name = ((self.ctx.store.options or {}).get("slots", {}).get(slot) or {}).get("profile")
         self.sampling.load_profile((m.get("sampling") or {}).get(profile_name), m)
@@ -1068,7 +1062,7 @@ class GenTab(QWidget):
 
     def slot_row(self):
         slot = self.slot.currentText()
-        return next((x for x in self.ctx.store.slots() if x["slot"] == slot), {})
+        return self.ctx.store.slot(slot)
 
     def missing_server(self):
         return self.slot_row().get("server_missing")

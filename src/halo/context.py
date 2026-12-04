@@ -51,6 +51,11 @@ def nproc() -> int:
     return n
 
 
+
+def catalog_shape_ok(d: Any) -> bool:
+    """A catalog document with slots and models (what halo needs to run)."""
+    return isinstance(d, dict) and truthy(d.get("slots")) and truthy(d.get("models"))
+
 class Halo:
     """One invocation's view of the world: paths, settings, catalog."""
 
@@ -251,7 +256,7 @@ class Halo:
                 data = jsonfmt.load(fh)
         except ValueError:
             raise o.die("%s is not valid JSON" % self.catalog_file) from None
-        if not (isinstance(data, dict) and truthy(data.get("slots")) and truthy(data.get("models"))):
+        if not catalog_shape_ok(data):
             raise o.die("%s is missing .slots or .models" % self.catalog_file)
 
     # -- resolved.json ---------------------------------------------------------------
@@ -259,12 +264,7 @@ class Halo:
     def resolved(self) -> dict[str, Any] | None:
         """None when the file is missing or not JSON (the bash `jq` calls then
         printed nothing)."""
-        try:
-            with open(self.resolved_file) as fh:
-                data = jsonfmt.load(fh)
-            return data
-        except (OSError, ValueError):
-            return None
+        return jsonfmt.load_file(self.resolved_file)
 
     def resolved_entry(self, model_id: str) -> dict[str, Any]:
         r = self.resolved

@@ -166,6 +166,10 @@ class StateStore(QObject):
     def slots(self):
         return (self.state or {}).get("slots") or []
 
+    def slot(self, name):
+        """One slot's row from the state, or {}."""
+        return next((x for x in self.slots() if x.get("slot") == name), {})
+
     def slot_names(self):
         return [s["slot"] for s in self.slots()]
 

@@ -81,7 +81,7 @@ class BenchPage(Page):
         return slot
 
     def loaded(self, slot):
-        s = next((x for x in self.ctx.store.slots() if x["slot"] == slot), {})
+        s = self.ctx.store.slot(slot)
         return s.get("swap_key") in self.ctx.router.loaded_keys()
 
     def prepare(self, slot, then):

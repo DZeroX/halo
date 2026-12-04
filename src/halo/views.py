@@ -12,7 +12,7 @@ from typing import Any
 
 from . import jsonfmt, router
 from . import slots as S
-from .context import Halo, truthy
+from .context import Halo, catalog_shape_ok, truthy
 
 
 def _num(text: str | None) -> Any:
@@ -414,12 +414,7 @@ def hf_cli(h: Halo) -> str:
 
 
 def catalog_ok(h: Halo) -> bool:
-    try:
-        with open(h.catalog_file) as fh:
-            d = jsonfmt.load(fh)
-        return isinstance(d, dict) and truthy(d.get("slots")) and truthy(d.get("models"))
-    except (OSError, ValueError):
-        return False
+    return catalog_shape_ok(jsonfmt.load_file(h.catalog_file))
 
 
 def cmd_state(h: Halo, args: list[str]) -> None:

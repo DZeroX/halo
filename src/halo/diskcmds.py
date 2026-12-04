@@ -222,11 +222,7 @@ def _entry_files(e: dict) -> list[str]:
 
 
 def _json_file(path: str):
-    try:
-        with open(path) as fh:
-            return jsonfmt.load(fh)
-    except (OSError, ValueError):
-        return None
+    return jsonfmt.load_file(path)
 
 
 def protected_profiles(h: Halo) -> list[str]:

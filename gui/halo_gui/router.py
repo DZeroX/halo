@@ -15,6 +15,17 @@ from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkReques
 from .apikey import api_key
 
 
+def error_reason(raw):
+    """The reason in an error reply's body: OpenAI-style {"error": {"message"}}
+    or {"error": "..."}, else the body itself."""
+    body = raw.decode("utf-8", "replace").strip()
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return body
+    err = doc.get("error") if isinstance(doc, dict) else None
+    return (err.get("message") if isinstance(err, dict) else err) or body
+
 class Router(QObject):
     running_changed = pyqtSignal(list)    # [{model, state, ...}]
     stats_changed = pyqtSignal(dict)      # /api/metrics/stats
@@ -84,14 +95,7 @@ class Router(QObject):
             if reply.error() != QNetworkReply.NetworkError.NoError:
                 if error:
                     # Keep the server's reason, not just "Internal Server Error".
-                    body = bytes(reply.readAll()).decode("utf-8", "replace").strip()
-                    reason = body
-                    try:
-                        doc = json.loads(body)
-                        err = doc.get("error") if isinstance(doc, dict) else None
-                        reason = (err.get("message") if isinstance(err, dict) else err) or body
-                    except ValueError:
-                        pass
+                    reason = error_reason(bytes(reply.readAll()))
                     status = reply.attribute(QNetworkRequest.Attribute.HttpStatusCodeAttribute)
                     head = "HTTP %s" % status if status else reply.errorString()
                     error("%s: %s" % (head, reason[:400]) if reason else head)

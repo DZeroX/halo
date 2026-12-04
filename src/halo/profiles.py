@@ -208,12 +208,7 @@ def profile_save(h: Halo, name: str, note: str) -> None:
 
 def _json_obj(path: str) -> dict | None:
     """A JSON object file's contents; None when missing or not an object."""
-    try:
-        with open(path) as fh:
-            d = jsonfmt.load(fh)
-    except (OSError, ValueError):
-        return None
-    return d if isinstance(d, dict) else None
+    return jsonfmt.load_file(path, dict)
 
 
 def resolved_changes(h: Halo, name: str) -> list[str]:
