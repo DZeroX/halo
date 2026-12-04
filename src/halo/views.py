@@ -249,9 +249,21 @@ def cmd_version(h: Halo, args: list[str]) -> None:
     h.out.line(jsonfmt.pretty(version_json(h)))
 
 
-def systemctl_ok(*args: str) -> bool:
-    r = _run(["systemctl", "--user", *args])
-    return r is not None and r.returncode == 0
+# The unit-file states for which systemctl is-enabled succeeds (its man page,
+# "is-enabled output"): linked, masked, disabled and bad fail.
+ENABLED_STATES = {"enabled", "enabled-runtime", "alias", "static", "indirect", "generated", "transient"}
+
+
+def unit_states(h: Halo) -> tuple[bool, bool, bool]:
+    """(active, enabled, failed), as is-active, is-enabled and is-failed answer,
+    from one systemctl show instead of three processes."""
+    r = _run(["systemctl", "--user", "show", "-p", "ActiveState", "-p", "UnitFileState", h.service])
+    if r is None or r.returncode != 0:
+        return False, False, False
+    props = dict(line.partition("=")[::2] for line in r.stdout.splitlines())
+    state = props.get("ActiveState", "")
+    return state in ("active", "reloading", "refreshing"), props.get("UnitFileState", "") in ENABLED_STATES, \
+        state == "failed"
 
 
 def service_json(h: Halo) -> dict[str, Any]:
@@ -261,11 +273,12 @@ def service_json(h: Halo) -> dict[str, Any]:
         port: Any = int(port_text)
     except ValueError:
         port = port_text
+    active, enabled, failed = unit_states(h)
     return {
         "installed": os.path.isfile(unit),
-        "active": systemctl_ok("is-active", "--quiet", h.service),
-        "enabled": systemctl_ok("is-enabled", "--quiet", h.service),
-        "failed": systemctl_ok("is-failed", "--quiet", h.service),
+        "active": active,
+        "enabled": enabled,
+        "failed": failed,
         "port": port,
         "url": router.endpoint_url(h) + "/v1",
         "listen": h.var("HALO_LISTEN", "127.0.0.1"),

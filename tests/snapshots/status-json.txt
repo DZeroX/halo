@@ -81,8 +81,6 @@ rc=0
 --- stderr
 
 --- calls
-systemctl --user is-active --quiet halo-swap.service
-systemctl --user is-enabled --quiet halo-swap.service
-systemctl --user is-failed --quiet halo-swap.service
+systemctl --user show -p ActiveState -p UnitFileState halo-swap.service
 --- router
 GET /running

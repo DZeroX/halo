@@ -41,6 +41,9 @@ case "$verb" in start|stop|restart|enable|disable) [ -n "${SYSTEMCTL_FAIL:-}" ] 
 case "$verb" in
   is-active)  [ -f "$st/active.${units[0]}" ] ;;
   is-enabled) [ -f "$st/enabled.${units[0]}" ] ;;
+  show) u="${units[-1]}"
+        if [ -f "$st/active.$u" ]; then echo ActiveState=active; else echo ActiveState=inactive; fi
+        if [ -f "$st/enabled.$u" ]; then echo UnitFileState=enabled; else echo UnitFileState=disabled; fi ;;
   start|restart) for u in "${units[@]}"; do touch "$st/active.$u"; done ;;
   stop) for u in "${units[@]}"; do rm -f "$st/active.$u"; done ;;
   enable)  for u in "${units[@]}"; do touch "$st/enabled.$u"; [ "$now" = 1 ] && touch "$st/active.$u"; done; true ;;

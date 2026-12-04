@@ -19,7 +19,6 @@ import sys
 import tarfile
 import tempfile
 import time
-import urllib.request
 
 from . import jsonfmt, upstream
 from . import slots as S
@@ -575,6 +574,7 @@ SWAP_API = "https://api.github.com/repos/mostlygeek/llama-swap/releases/latest"
 
 
 def fetch(url: str, timeout: float | None = None) -> bytes:
+    import urllib.request  # here, not at the top: halo state imports this module and should not pay for it
     req = urllib.request.Request(url, headers={"User-Agent": "halo"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()

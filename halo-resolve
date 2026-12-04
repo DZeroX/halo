@@ -68,14 +68,15 @@ Examples:
   halo-resolve discover qwen3-coder devstral
 """
 
-import http.client
 import json
 import os
 import re
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
+
+# urllib.request and http.client are imported where a request is made: halo
+# loads this file for its quant names alone (settings.quant_names), and they
+# cost more than the rest of that.
 
 # HF_ENDPOINT is the Hub's own variable (huggingface_hub and `hf` honour it
 # too), for a mirror or a local test server.
@@ -228,33 +229,44 @@ def hf_token():
         return None
 
 
-def fetch_json(url):
-    """GET a URL and return (parsed_json, next_page_url_or_None)."""
+def hub_get(url, read, http_error):
+    """GET a Hub URL with halo's user agent and token, and return read(response).
+    http_error(code) names an HTTP error, or returns None for the generic text."""
+    import http.client
+    import urllib.error
+    import urllib.request
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     token = hf_token()
     if token:
         request.add_header("Authorization", "Bearer " + token)
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            payload = json.load(response)
-            return payload, next_page_url(response.headers.get("Link"))
+            return read(response)
     except urllib.error.HTTPError as exc:
-        if exc.code == 401:
-            # Anonymous requests get 401 for a repo that does not exist, too.
-            raise HubError("repository not found, or private (log in with 'hf auth login' or set HF_TOKEN)"
-                           if not hf_token() else "repository not found, or your token cannot see it")
-        if exc.code == 403:
-            raise HubError("repository is gated: accept its terms on its Hugging Face page first")
-        if exc.code == 404:
-            raise HubError("repository not found")
-        if exc.code == 429:
-            raise HubError("rate limited by the Hub; set HF_TOKEN or retry later")
-        raise HubError("HTTP %d from the Hub" % exc.code)
+        raise HubError(http_error(exc.code) or "HTTP %d from the Hub" % exc.code)
     except urllib.error.URLError as exc:
         raise HubError("cannot reach the Hub: %s" % exc.reason)
     except (OSError, http.client.HTTPException) as exc:
         # A timeout or reset while reading the body, or a truncated reply.
         raise HubError("lost the connection to the Hub: %s" % (str(exc) or type(exc).__name__))
+
+
+def _api_error(code):
+    if code == 401:
+        # Anonymous requests get 401 for a repo that does not exist, too.
+        return ("repository not found, or private (log in with 'hf auth login' or set HF_TOKEN)"
+                if not hf_token() else "repository not found, or your token cannot see it")
+    return {403: "repository is gated: accept its terms on its Hugging Face page first",
+            404: "repository not found",
+            429: "rate limited by the Hub; set HF_TOKEN or retry later"}.get(code)
+
+
+def fetch_json(url):
+    """GET a URL and return (parsed_json, next_page_url_or_None)."""
+    def read(response):
+        return json.load(response), next_page_url(response.headers.get("Link"))
+    try:
+        return hub_get(url, read, _api_error)
     except ValueError:
         raise HubError("the Hub returned something that is not JSON")
 
@@ -710,23 +722,11 @@ def cmd_resolve(argv):
 
 def fetch_text(url):
     """GET a URL and return its body as text."""
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    token = hf_token()
-    if token:
-        request.add_header("Authorization", "Bearer " + token)
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            return response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        if exc.code in (401, 403):
-            raise HubError("cannot read the model card: the repository is gated, private or missing")
-        if exc.code == 404:
-            raise HubError("no model card found")
-        raise HubError("HTTP %d from the Hub" % exc.code)
-    except urllib.error.URLError as exc:
-        raise HubError("cannot reach the Hub: %s" % exc.reason)
-    except (OSError, http.client.HTTPException) as exc:
-        raise HubError("lost the connection to the Hub: %s" % (str(exc) or type(exc).__name__))
+    def card_error(code):
+        if code in (401, 403):
+            return "cannot read the model card: the repository is gated, private or missing"
+        return "no model card found" if code == 404 else None
+    return hub_get(url, lambda r: r.read().decode("utf-8", "replace"), card_error)
 
 
 def cmd_readme(argv):
