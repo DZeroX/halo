@@ -246,6 +246,21 @@ def check_deps(h: Halo) -> None:
         raise o.die("cannot continue without the tools above")
 
 
+def prune_catalog_backups(h: Halo, keep: int = 3) -> None:
+    """Keep the newest catalog backups (models.json.<stamp>.bak), as install.sh
+    does: every update that changed the catalog used to add one more."""
+    d = os.path.dirname(h.catalog_file)
+    try:
+        names = sorted((n for n in os.listdir(d) if re.fullmatch(r"models\.json\.[0-9]{8}-[0-9]{6}\.bak", n)), reverse=True)
+    except OSError:
+        return
+    for n in names[keep:]:
+        try:
+            os.unlink(os.path.join(d, n))
+        except OSError:
+            pass
+
+
 def install_catalog(h: Halo) -> None:
     o = h.out
     source = os.path.join(h.home_dir, "models.json")
@@ -264,6 +279,7 @@ def install_catalog(h: Halo) -> None:
             h.invalidate()
             o.ok("catalog updated (previous saved as %s)" % os.path.basename(backup))
             o.note("If you had edits, diff them back in from that file.")
+            prune_catalog_backups(h)
     else:
         shutil.copyfile(source, h.catalog_file)
         h.invalidate()

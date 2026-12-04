@@ -105,37 +105,15 @@ if [ -f "$catalog" ] && ! cmp -s "$here/models.json" "$catalog"; then
 fi
 # Keep the three newest catalog backups; every upgrade used to add one more.
 if [ -d "$(dirname "$catalog")" ]; then
-  find "$(dirname "$catalog")" -maxdepth 1 -name 'models.json.*.bak' -printf '%f\n' 2>/dev/null \
+  find "$(dirname "$catalog")" -maxdepth 1 -name 'models.json.[0-9]*-[0-9]*.bak' -printf '%f\n' 2>/dev/null \
     | LC_ALL=C sort -r | tail -n +4 | while IFS= read -r old; do rm -f -- "$(dirname "$catalog")/$old"; done
 fi
 # Keep the uninstaller with the install, so deleting the extracted archive
 # does not leave you without a way to remove halo.
 install -m 0755 "$here/uninstall.sh" "$dest/uninstall.sh"
-# Install tests so they can be run from the install location.
-if [ -d "$here/tests" ]; then
-  # Replace it whole, so tests removed or renamed upstream do not linger.
-  rm -rf "$dest/tests"
-  mkdir -p "$dest/tests"
-  for f in "$here"/tests/*.py "$here"/tests/*.sh "$here"/tests/*.json; do
-    [ -f "$f" ] && install -m 0644 "$f" "$dest/tests/$(basename "$f")"
-  done
-  if compgen -G "$here/tests/golden/*.yaml" >/dev/null; then
-    mkdir -p "$dest/tests/golden"
-    install -m 0644 "$here"/tests/golden/*.yaml "$dest/tests/golden/"
-  fi
-  if compgen -G "$here/tests/snapshots/*.txt" >/dev/null; then
-    mkdir -p "$dest/tests/snapshots"
-    install -m 0644 "$here"/tests/snapshots/*.txt "$dest/tests/snapshots/"
-  fi
-  if compgen -G "$here/tests/gui/*.py" >/dev/null; then
-    mkdir -p "$dest/tests/gui"
-    install -m 0644 "$here"/tests/gui/*.py "$dest/tests/gui/"
-  fi
-  if compgen -G "$here/tests/fixtures/*.py" >/dev/null; then
-    mkdir -p "$dest/tests/fixtures"
-    install -m 0755 "$here"/tests/fixtures/*.py "$dest/tests/fixtures/"
-  fi
-fi
+# The tests run from the source tree (they read README.md, install.sh and the
+# rest); installs before 3.2 copied them here, where they could not run.
+rm -rf "$dest/tests"
 ln -sf "$dest/halo" "$HOME/.local/bin/halo"
 echo "Installed to $HOME/.local/bin/halo"
 # Tab completion for fish users (bash and zsh: see 'halo help completions').

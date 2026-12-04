@@ -52,6 +52,20 @@ inst >/dev/null
 expect "three backups are kept" "$(backups)" "3"
 check "the newest ones" test -f "$sb/cfg/halo/models.json.20260501-000000.bak"
 check "the oldest is gone" test ! -e "$sb/cfg/halo/models.json.20260101-000000.bak"
+# halo setup and update prune the same way when they replace the catalog.
+for d in 20260601-000000 20260701-000000; do echo '{}' >"$sb/cfg/halo/models.json.$d.bak"; done
+echo '{}' >"$sb/cfg/halo/models.json.mine.bak"
+XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1] + "/src")
+from halo.context import Halo
+from halo.setup import prune_catalog_backups
+h = Halo({})
+h.catalog_file = h.config_dir + "/models.json"
+prune_catalog_backups(h)' "$repo"
+expect "setup keeps three dated backups" "$(find "$sb/cfg/halo" -name 'models.json.2026*.bak' | wc -l)" "3"
+check "and the newest" test -f "$sb/cfg/halo/models.json.20260701-000000.bak"
+check "a backup you named yourself is left alone" test -f "$sb/cfg/halo/models.json.mine.bak"
 
 echo "Uninstall"
 # A sudo that refuses and records: nothing here may ever reach for it.
