@@ -69,9 +69,6 @@ def cached_version(h, views):
 def state_doc():
     context, views, _settings = core()
     h = context.Halo({"json": True})
-    import inspect
-    if "version" not in inspect.signature(views.state_doc).parameters:
-        return views.state_doc(h)        # a halo from before state_doc took the version
     return views.state_doc(h, version=cached_version(h, views))
 
 

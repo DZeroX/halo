@@ -83,7 +83,10 @@ class StateStore(QObject):
         self._debounce.start()
 
     def set_interval(self, ms):
-        self._timer.setInterval(ms)
+        # setInterval restarts a running timer: only on a real change, or
+        # every focus change would push the next poll back.
+        if self._timer.interval() != ms:
+            self._timer.setInterval(ms)
 
     # -- refreshers --------------------------------------------------------
     def _once(self, key, args, signal, attr, fn, force=False):
@@ -99,6 +102,11 @@ class StateStore(QObject):
             if gen != self._gen.get(key):
                 return
             self._pending[key] = None
+            # An unchanged answer wakes no page (the state is read every few
+            # seconds, and most of the time nothing changed); a forced read
+            # always reports, as its caller waits for it.
+            if not force and doc == getattr(self, attr, None):
+                return
             setattr(self, attr, doc)
             signal.emit(doc)
 

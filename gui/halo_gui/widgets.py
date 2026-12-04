@@ -4,7 +4,7 @@ machine's PyQt6 has no QtCharts."""
 import html
 import time
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QBrush, QColor, QFont, QFontDatabase, QIcon, QPainter, QPainterPath, QPalette, QPen
 from PyQt6.QtWidgets import (
     QApplication,
@@ -765,6 +765,12 @@ class Badge(QLabel):
         from .theme import THEME
         c = QColor(color)
         self.color = color             # kept as given: retint() re-reads a shared colour
+        # The status bar sets its badge on every state read: restyle only
+        # when the text, colour or theme changed.
+        key = (text, c.name(), THEME.active(), THEME.scheme)
+        if key == getattr(self, "_key", None):
+            return
+        self._key = key
         self.setText(text)
         if THEME.active():
             # A tinted pill: the colour as text on a faint wash of itself.
@@ -777,11 +783,3 @@ class Badge(QLabel):
             self.setStyleSheet("QLabel { background: %s; color: white; border-radius: 8px; padding: 1px 8px; }"
                                % c.name())
         self.setVisible(bool(text))
-
-
-class Clickable(QLabel):
-    clicked = pyqtSignal()
-
-    def mousePressEvent(self, ev):
-        self.clicked.emit()
-        super().mousePressEvent(ev)

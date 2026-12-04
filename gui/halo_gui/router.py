@@ -26,7 +26,9 @@ class Router(QObject):
         self.store = store
         self.net = QNetworkAccessManager(self)
         self.running = []
-        self.stats = {}
+        # The request counters are shown only on the Dashboard: fetched only
+        # while it is on screen (it sets this).
+        self.want_stats = False
         self._log_reply = None
         self._log_buf = b""
         self._log_wanted = False
@@ -56,7 +58,10 @@ class Router(QObject):
         return req
 
     def set_interval(self, ms):
-        self._timer.setInterval(ms)
+        # setInterval restarts a running timer: only on a real change, or
+        # every focus change would push the next poll back.
+        if self._timer.interval() != ms:
+            self._timer.setInterval(ms)
 
     # -- requests ------------------------------------------------------------
     def get(self, path, callback=None, error=None, timeout=3000):
@@ -115,12 +120,15 @@ class Router(QObject):
                 self.running = running
                 self.running_changed.emit(running)
 
+        self.get("/running", got_running, lambda _e: got_running({}))
+        if self.want_stats:
+            self.poll_stats()
+
+    def poll_stats(self):
         def got_stats(doc):
             if isinstance(doc, dict):
-                self.stats = doc
                 self.stats_changed.emit(doc)
 
-        self.get("/running", got_running, lambda _e: got_running({}))
         self.get("/api/metrics/stats", got_stats)
 
     def loaded_keys(self):

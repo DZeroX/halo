@@ -84,6 +84,13 @@ class DashboardPage(Page):
         ctx.router.stats_changed.connect(self.on_stats)
         ctx.telemetry.sampled.connect(self.on_sample)
 
+    def on_show(self):
+        self.ctx.router.want_stats = True
+        self.ctx.router.poll_stats()
+
+    def on_hide(self):
+        self.ctx.router.want_stats = False
+
     def url(self):
         return ((self.ctx.store.state or {}).get("service") or {}).get("url", "")
 

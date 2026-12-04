@@ -47,7 +47,10 @@ class Telemetry(QObject):
         return self.metrics is not None
 
     def set_interval(self, ms):
-        self._timer.setInterval(ms)
+        # setInterval restarts a running timer: only on a real change, or
+        # every focus change would push the next poll back.
+        if self._timer.interval() != ms:
+            self._timer.setInterval(ms)
 
     def tick(self):
         # Reading sysfs takes a few milliseconds; do it off the UI thread,

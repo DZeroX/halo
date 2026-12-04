@@ -336,13 +336,14 @@ class MainWindow(QMainWindow):
     def _on_nav(self, row):
         if row < 0:
             return
-        pid = self.order[row]
-        page = self.pages[pid]
+        self._switch(self.pages[self.order[row]])
+
+    def _switch(self, page, **kw):
         if self.current and self.current is not page:
             self.current.on_hide()
         self.stack.setCurrentWidget(page)
         self.current = page
-        page.on_show()
+        page.on_show(**kw)
 
     def show_page(self, page_id, **kw):
         if page_id not in self.pages:
@@ -357,12 +358,7 @@ class MainWindow(QMainWindow):
             self.nav.blockSignals(True)
             self.nav.setCurrentRow(row)
             self.nav.blockSignals(False)
-            page = self.pages[page_id]
-            if self.current and self.current is not page:
-                self.current.on_hide()
-            self.stack.setCurrentWidget(page)
-            self.current = page
-            page.on_show(**kw)
+            self._switch(self.pages[page_id], **kw)
         self.bring_up()
 
     def refresh_current(self):

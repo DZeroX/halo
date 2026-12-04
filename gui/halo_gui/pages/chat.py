@@ -141,17 +141,13 @@ def message_html(role, content, reasoning, model, stats, live=False):
     think = ""
     if reasoning:
         think = W.think_html(reasoning)
-    body = render_markdown_html(content) if content else ("<i style='color:gray'>…</i>" if live else "")
+    body = W.markdown_html(content) if content else ("<i style='color:gray'>…</i>" if live else "")
     return head + think + body
 
 
 @functools.lru_cache(maxsize=512)
 def cached_message_html(role, content, reasoning, model, stats):
     return message_html(role, content, reasoning, model, stats)
-
-
-def render_markdown_html(text):
-    return W.markdown_html(text)
 
 
 class Sampling(QGroupBox):
@@ -309,6 +305,13 @@ def stats_line(st, n_chars=0):
         bits.append("stopped")
     return " · ".join(bits) or "%.1fs" % (st.get("elapsed") or 0)
 
+
+
+def render_delay(chars):
+    """Milliseconds between renders of a streaming answer. Each render turns
+    the whole answer into HTML, so a long answer renders less often: 80 ms
+    at first, about 280 ms at 8,000 characters, at most 500 ms."""
+    return min(500, 80 + chars // 40)
 
 class ChatTab(QWidget):
     def __init__(self, page):
@@ -664,7 +667,7 @@ class ChatTab(QWidget):
     def _pending_render(self):
         if not getattr(self, "_render_queued", False):
             self._render_queued = True
-            QTimer.singleShot(80, self._flush)
+            QTimer.singleShot(render_delay(len(self.answer) + len(self.reasoning)), self._flush)
 
     def _flush(self):
         self._render_queued = False
@@ -880,12 +883,13 @@ class CompareTab(QWidget):
         self.stream.start()
 
     def _queue_render(self, pane):
-        # Like the Chat tab: at most one render per 80 ms, not one per token.
+        # Like the Chat tab: one render per interval, not one per token.
         if pane not in self._dirty:
             self._dirty.append(pane)
         if not self._render_queued:
             self._render_queued = True
-            QTimer.singleShot(80, self._flush)
+            QTimer.singleShot(render_delay(max(len(p["text"]) + len(p["reasoning"]) for p in self._dirty)),
+                              self._flush)
 
     def _flush(self):
         self._render_queued = False
@@ -911,7 +915,7 @@ class CompareTab(QWidget):
                 think = W.think_html(p["reasoning"])
             bar = p["view"].verticalScrollBar()
             value, at_bottom = bar.value(), bar.value() >= bar.maximum() - 4
-            W.set_rich_html(p["view"], think + (render_markdown_html(p["text"]) if p["text"] else ""))
+            W.set_rich_html(p["view"], think + (W.markdown_html(p["text"]) if p["text"] else ""))
             bar.setValue(bar.maximum() if at_bottom else min(value, bar.maximum()))
         except RuntimeError:
             pass   # the pane went away with a new comparison
@@ -1187,8 +1191,18 @@ class GenTab(QWidget):
     # the job counts as lost.
     MAX_FAILS = 5
 
+    def model_up(self, doc, states=("ready", "starting")):
+        """Whether the router's /running answer has this job's model in one of
+        `states`; None when the answer is not a list (the router cannot say)."""
+        running = doc.get("running") if isinstance(doc, dict) else None
+        if not isinstance(running, list):
+            return None
+        return any(isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") in states
+                   for r in running)
+
     def poll(self):
-        if not self.job or self.job == "pending" or self.polling:
+        # "saving": the finished job's files are being written off the UI thread.
+        if not self.job or self.job in ("pending", "saving") or self.polling:
             return
         from halo import gen
         jid = self.job
@@ -1215,9 +1229,7 @@ class GenTab(QWidget):
                 return release()  # a late answer about a job that has ended
             # Polling through /upstream would load the model again: after another
             # mode unloaded it, stop instead.
-            running = doc.get("running") if isinstance(doc, dict) else None
-            if isinstance(running, list) and not any(isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") in ("ready", "starting")
-                                                     for r in running):
+            if self.model_up(doc) is False:
                 release()
                 return self.finish("lost the job: a request for a model of another mode unloaded the %s model"
                                    % self.job_slot)
@@ -1245,28 +1257,49 @@ class GenTab(QWidget):
                     h = None
                 if h is None:
                     return self.finish("error: halo could not be loaded to save the result")
-                try:
-                    files = gen.save(h, self.job_slot, self.body, st)
-                except (gen.GenError, OSError) as e:
-                    return self.finish("error: %s" % e)
-                self.files = files
-                self.show_result(files)
-                return self.finish("%d file(s) in %.0fs, seed %s: %s" % (
-                    len(files), time.time() - self.started, self.body["seed"], os.path.dirname(files[0])))
+                return self.save_result(h, gen, st)
             if s in ("failed", "cancelled"):
                 self.timer.stop()
-                if hasattr(gen, "error_text"):
-                    why = gen.error_text(st)
-                else:              # an older halo: read the error as it used to
-                    err = st.get("error")
-                    why = ((err.get("message") or err.get("code")) if isinstance(err, dict) else err) or "no reason given"
-                return self.finish("%s: %s" % (s, why))
+                return self.finish("%s: %s" % (s, gen.error_text(st)))
             self.status.setText("%s%s  (%.0fs)" % ("cancelling… " if self.cancelled else "",
                                                    gen.progress_text(st), time.time() - self.started))
 
         self.ctx.router.get("/running", check_running, failed, timeout=10000)
 
+    def save_result(self, h, gen, st):
+        """Decode and write the result on a worker thread (a clip is tens of
+        megabytes of base64), then show it."""
+        from ..core import run_async
+        self.job = "saving"
+        self.status.setText("saving…")
+        body, slot = self.body, self.job_slot
+
+        def work():
+            try:
+                return True, gen.save(h, slot, body, st)
+            except (gen.GenError, OSError) as e:
+                return False, str(e)
+
+        def done(result):
+            if self.job != "saving":
+                return
+            ok, value = result
+            if not ok:
+                return self.finish("error: %s" % value)
+            self.files = value
+            self.show_result(value)
+            self.finish("%d file(s) in %.0fs, seed %s: %s" % (
+                len(value), time.time() - self.started, body["seed"], os.path.dirname(value[0])))
+
+        def crashed(text):
+            if self.job == "saving":
+                self.finish("error: %s" % (text.strip().splitlines() or ["saving failed"])[-1])
+
+        run_async(work, done, crashed)
+
     def cancel(self):
+        if self.job == "saving":
+            return                  # finished already; only the files are being written
         self.cancelled = True
         jid = self.job
         self.status.setText("cancelling…")
@@ -1287,11 +1320,7 @@ class GenTab(QWidget):
                 # Once the model is ready the request has reached sd-server,
                 # which answers with the job id at once: wait for it, so
                 # submitted() cancels that job instead of leaving it running.
-                running = doc.get("running") if isinstance(doc, dict) else None
-                ready = isinstance(running, list) and any(
-                    isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") == "ready"
-                    for r in running)
-                if not ready:
+                if not self.model_up(doc, ("ready",)):
                     drop_submit()
 
             self.ctx.router.get("/running", decide, lambda _e: drop_submit(), timeout=10000)
@@ -1302,9 +1331,7 @@ class GenTab(QWidget):
                     return
                 # Through /upstream only while the model is still there: asking an
                 # unloaded one would load it again.
-                running = doc.get("running") if isinstance(doc, dict) else None
-                if isinstance(running, list) and any(isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") in ("ready", "starting")
-                                                     for r in running):
+                if self.model_up(doc):
                     # Polling goes on and sees the job end as cancelled.
                     self.timer.start()
                     self.ctx.router.post("%s/jobs/%s/cancel" % (self.base, jid), {}, lambda _d: None,

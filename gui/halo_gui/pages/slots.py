@@ -1,4 +1,4 @@
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtWidgets import QComboBox, QMenu, QSplitter, QTextBrowser, QToolButton
 
 from .. import dialogs as D
@@ -106,8 +106,14 @@ class SlotsPage(Page):
         self.specs = {}
         self.user_slots = set()
         self.plan = None
-        ctx.store.options_changed.connect(lambda _o: self.refresh_extras())
-        ctx.store.config_changed.connect(lambda _c: self.refresh_extras())
+        # The extras cost three halo processes: one read for a burst of
+        # changes, and none while the page is hidden (on_show catches up).
+        self._extras_timer = QTimer(self)
+        self._extras_timer.setSingleShot(True)
+        self._extras_timer.setInterval(300)
+        self._extras_timer.timeout.connect(self.refresh_extras)
+        ctx.store.options_changed.connect(lambda _o: self.extras_soon())
+        ctx.store.config_changed.connect(lambda _c: self.extras_soon())
         ctx.store.state_changed.connect(lambda _s: self.rebuild())
         ctx.store.options_changed.connect(lambda _o: self.rebuild())
         ctx.store.config_changed.connect(lambda _c: self.rebuild())
@@ -115,6 +121,10 @@ class SlotsPage(Page):
     def on_show(self):
         self.ctx.store.refresh_options()
         self.refresh_extras()
+
+    def extras_soon(self):
+        if self.isVisible():
+            self._extras_timer.start()
 
     def refresh_extras(self):
         """Speculative modes, user-added slots and the memory plan."""
@@ -158,7 +168,6 @@ class SlotsPage(Page):
         if not force and fp == getattr(self, "_fp", None):
             return
         if self.popup_open():
-            from PyQt6.QtCore import QTimer
             QTimer.singleShot(1000, self.rebuild)
             return
         self._fp = fp

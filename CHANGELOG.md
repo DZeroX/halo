@@ -33,6 +33,14 @@ longer means re-recording a hundred files.
 - halo-metrics parses config.env again only when the file has changed.
 - `halo gui` checks for PyQt6 and QtSvg with one Python start instead of two.
 
+**A lighter app.**
+- The state is read every few seconds as before, but an unchanged answer no longer wakes every page.
+- The Slots page reads its extras (spec modes, user slots, memory plan) once per burst of changes and not while hidden; it used to start six halo processes on each refresh.
+- The router's request counters are fetched only while the Dashboard is on screen.
+- Poll timers are no longer restarted on every focus change.
+- A long streamed answer re-renders less often (from every 80 ms up to every 500 ms as it grows).
+- A finished picture or clip is decoded and saved off the UI thread.
+
 **Video.** A new slot kind, `video`, served by the same stable-diffusion.cpp
 server as images, with sound. `halo video "prompt"` saves a clip (AVI with
 sound, or WebM with `--no-audio`) to `~/Videos/halo`; `--image` animates a
