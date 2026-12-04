@@ -315,6 +315,9 @@ echo "Telemetry"
 ready
 SNAP_FILTER="sed -E s/\"ts\":.[0-9.]+/\"ts\":TS/" snap telemetry --json telemetry
 snap telemetry-text telemetry
+# top redraws a terminal; without one it says what to use instead.
+snap top-no-terminal top
+snap top-bad-interval top soon
 snap history-empty history
 snap history-json --json history --since 600 --points 10
 snap history-bad history --since x

@@ -19,6 +19,7 @@
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*_regen\\b"
   ],
   "command apikey": [
+   "test_features.sh: run apikey new test",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*apikey\\b"
   ],
   "command ask": [
@@ -30,6 +31,7 @@
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*bench\\b"
   ],
   "command bench-ctx": [
+   "test_guard_resolve.py: \\[\"bench-ctx\", \"coder\"\\]",
    "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*bench\\-ctx\\b"
   ],
   "command completions": [
@@ -57,6 +59,7 @@
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\b"
   ],
   "command expose": [
+   "test_features.sh: run expose lan",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*expose\\b"
   ],
   "command guard": [
@@ -140,6 +143,7 @@
    "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*telemetry\\b"
   ],
   "command top": [
+   "snapshots/top-no-terminal.txt",
    "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*top\\b"
   ],
   "command tune": [
@@ -150,6 +154,7 @@
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*unload\\b"
   ],
   "command update": [
+   "test_features.sh: upd update --json",
    "test_e2e_rollback.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*update\\b"
   ],
   "command usage": [
@@ -192,6 +197,7 @@
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ mcp\\b"
   ],
   "export opencode": [
+   "test_features.sh: run export opencode --json",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*export\\ opencode\\b"
   ],
   "export openwebui": [
@@ -514,12 +520,14 @@
    "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ info\\b"
   ],
   "models list": [
+   "test_json.sh: run models list --json",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ list\\b"
   ],
   "models options": [
    "test_config.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ options\\b"
   ],
   "models pull": [
+   "test_json.sh: run models pull coder --json",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ pull\\b"
   ],
   "models quants": [
@@ -544,6 +552,7 @@
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ select\\b"
   ],
   "models spec": [
+   "test_features.sh: run models spec coder",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*models\\ spec\\b"
   ],
   "models upgrades": [
@@ -563,7 +572,7 @@
    "test_features.sh: HALO_CTX_SIZES"
   ],
   "setting HALO_GTT_GIB": [
-   "lib.sh: HALO_GTT_GIB"
+   "test_config.sh: HALO_GTT_GIB=112"
   ],
   "setting HALO_GUARD_BATTERY_PCT": [
    "test_metrics.py: HALO_GUARD_BATTERY_PCT"
@@ -572,12 +581,15 @@
    "test_json.sh: HALO_GUARD_ON_BATTERY"
   ],
   "setting HALO_GUARD_SUSTAIN_S": [
+   "test_metrics.py: HALO_GUARD_SUSTAIN_S=",
    "test_e2e.sh: HALO_GUARD_SUSTAIN_S"
   ],
   "setting HALO_GUARD_TEMP_C": [
+   "test_metrics.py: HALO_GUARD_TEMP_C=",
    "test_e2e.sh: HALO_GUARD_TEMP_C"
   ],
   "setting HALO_IDLE_TTL": [
+   "test_data_safety.sh: HALO_IDLE_TTL=60",
    "test_e2e.sh: HALO_IDLE_TTL"
   ],
   "setting HALO_LISTEN": [
@@ -602,7 +614,7 @@
    "test_commands.sh: HALO_NO_MMAP=1 adds --load-mode none"
   ],
   "setting HALO_PORT": [
-   "lib.sh: HALO_PORT"
+   "test_config.sh: HALO_PORT=18999"
   ],
   "setting HALO_PROFILE_ON_AC": [
    "test_metrics.py: HALO_PROFILE_ON_AC"
@@ -630,12 +642,13 @@
    "test_features.sh: HALO_THINK_"
   ],
   "setting HALO_THREADS": [
-   "lib.sh: HALO_THREADS"
+   "test_config.sh: HALO_THREADS=16"
   ],
   "setting HALO_UBATCH": [
    "test_config.sh: HALO_UBATCH"
   ],
   "setting HALO_UPSTREAM_PORT": [
+   "test_features.sh: config --set HALO_UPSTREAM_PORT=",
    "test_e2e.sh: HALO_UPSTREAM_PORT"
   ],
   "setting HALO_PRELOAD": [

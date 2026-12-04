@@ -1,0 +1,6 @@
+$ halo top soon
+rc=2
+--- stdout
+
+--- stderr
+error: usage: halo top [seconds]

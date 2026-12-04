@@ -69,6 +69,15 @@ def surface():
     return sorted(items)
 
 
+# Suites run_all.sh (and CI) does not run, and the shared helpers: evidence
+# from them may stand beside hermetic evidence, never alone.
+NOT_IN_RUN_ALL = {"test_e2e.sh", "test_e2e_rollback.sh", "test_sweep.sh", "lib.sh"}
+
+
+def hermetic(ev):
+    return ev.startswith("snapshots/") or ev.partition(": ")[0] not in NOT_IN_RUN_ALL
+
+
 def evidence_ok(ev, texts):
     if ev.startswith("snapshots/"):
         return os.path.exists(os.path.join(HERE, ev))
@@ -97,6 +106,8 @@ def main():
             continue
         good = [e for e in evs if evidence_ok(e, texts)]
         check("%s is covered" % item, bool(good), "no evidence matched: %s" % evs)
+        check("%s is covered by a suite run_all.sh runs" % item, any(hermetic(e) for e in good),
+              "only opt-in evidence: %s" % good)
         for e in evs:
             check("%s evidence holds: %s" % (item, e), evidence_ok(e, texts))
     for item in rows:

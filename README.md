@@ -1263,6 +1263,7 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_resolve.py` | quant parsing and choice in `halo-resolve` |
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
 | `test_access.sh` | the extra-flag allowlist (including imported profiles and image models), halo's address last, the router's API key always set, paths with spaces, and the app's private single-instance socket; with llama-swap installed, a generated config served on loopback refuses requests without the key |
+| `test_upstream.py` | how halo judges its llama.cpp clone and pin: doctor's pin note, setup and `update --check`, rollback records, clone detection (worktrees, bare and nested repositories, `GIT_DIR`, unreadable folders) and the git errors it quotes |
 | `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs); it runs the files in `tests/gui/`: `harness.py` (sandbox, fake router, app) and one `check_*.py` per area (basics, each page's features, chat, page fixes, core, appearance, launcher), in order, in one app |
 | `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, switching modes, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
 | `test_e2e_rollback.sh` | `update`, `update --check` and `update --rollback` with real builds |

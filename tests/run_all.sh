@@ -34,6 +34,7 @@ suites=(
   "python3 tests/test_guard_resolve.py"
   "bash tests/test_data_safety.sh"
   "bash tests/test_access.sh"
+  "python3 tests/test_upstream.py"
 )
 if "$gui_python" -c 'import PyQt6.QtWidgets' 2>/dev/null; then
   suites+=("env QT_QPA_PLATFORM=offscreen $gui_python tests/test_gui_smoke.py")
