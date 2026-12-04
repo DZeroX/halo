@@ -810,8 +810,9 @@ def lora_slot(h: Halo, slot: str) -> str:
 
 
 def slot_server(h: Halo, slot: str) -> str:
-    k = slot_kind(h, slot)
-    return {"stt": "whisper-server", "image": "sd-server", "video": "sd-server"}.get(k, "")
+    """The server a slot needs beyond llama-server, or "" for llama-server."""
+    srv = server_for_kind(slot_kind(h, slot))
+    return "" if srv == "llama-server" else srv
 
 
 def slot_server_missing(h: Halo, slot: str) -> str:

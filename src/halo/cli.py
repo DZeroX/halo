@@ -108,7 +108,7 @@ def _models(h, args):
         locked(h, getattr(hubcmds, "models_" + sub), args[1:])
     elif sub != "flags":
         raise h.out.usage("usage: halo models [%s]" % "|".join(MODELS_SUBCOMMANDS))
-    elif sub == "flags":
+    else:
         from . import slots as S
         mid = args[1] if len(args) > 1 else ""
         if not mid:
@@ -135,37 +135,27 @@ def _slots(h, args):
         raise h.out.usage("usage: halo slots [list|add <name> [--kind K] [--group G] [--purpose TEXT]|rm <name>]")
 
 
-def _service(name, lock=False, stream=False):
+def _module_cmd(module, name, lock=False, stream=False):
+    """A handler that imports halo.<module> when it runs and calls its
+    cmd_<name>; stream: changes print JSON Lines events; lock: under halo's lock."""
     def run(h, args):
-        from . import service
-        from .lock import with_lock
-        fn = getattr(service, "cmd_" + name)
+        import importlib
+        fn = getattr(importlib.import_module("halo." + module), "cmd_" + name)
         if stream:
             h.out.stream = True
         if lock:
+            from .lock import with_lock
             return with_lock(h, fn, h, args)
         return fn(h, args)
     return run
+
+
+def _service(name, lock=False, stream=False):
+    return _module_cmd("service", name, lock, stream)
 
 
 def _setup_cmd(name, lock=False, stream=False):
-    def run(h, args):
-        from . import setup
-        from .lock import with_lock
-        fn = getattr(setup, "cmd_" + name)
-        if stream:
-            h.out.stream = True
-        if lock:
-            return with_lock(h, fn, h, args)
-        return fn(h, args)
-    return run
-
-
-def _module_cmd(module, name):
-    def run(h, args):
-        import importlib
-        return getattr(importlib.import_module("halo." + module), "cmd_" + name)(h, args)
-    return run
+    return _module_cmd("setup", name, lock, stream)
 
 
 def _bench_ctx(h, args):

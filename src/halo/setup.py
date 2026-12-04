@@ -322,8 +322,7 @@ def llama_installed_sha(h: Halo) -> str:
     from before either was kept, the clone's HEAD (both with llama-server)."""
     sha = _read_installed_file(h) or installed_llama_commit(h)
     if not sha and os.access(os.path.join(h.bin_dir, "llama-server"), os.X_OK) and is_clone(h.build_dir) is True:
-        rc, out = capture(["git", "-C", h.build_dir, "rev-parse", "HEAD"])
-        sha = out.strip() if rc == 0 else ""
+        sha = head_sha(h.build_dir)
     return sha
 
 

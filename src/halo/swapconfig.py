@@ -433,11 +433,7 @@ def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], he
 
     def alt(members: list[str]) -> list[str]:
         members = [k for k in members if k not in in_gen]
-        if not members:
-            return []
-        if len(members) == 1:
-            return [names[members[0]]]
-        return ["(" + " | ".join(names[k] for k in members) + ")"]
+        return alt_any(members, names) if members else []
 
     def expr(terms: list[str]) -> str:
         return " & ".join(terms + [names[k] for k in always])

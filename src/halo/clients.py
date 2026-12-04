@@ -147,14 +147,13 @@ def cmd_pi_config(h: Halo, args: list[str]) -> None:
 
 
 def _to_stderr(_out, fn) -> None:
-    """Run fn with the Out's writes going to stderr (bash's `{ ...; } >&2`)."""
-    real = sys.stdout
-    sys.stdout = sys.stderr
-    try:
-        fn()
-    finally:
-        sys.stdout.flush()
-        sys.stdout = real
+    """Run fn with the Out's writes going to stderr."""
+    import contextlib
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            fn()
+        finally:
+            sys.stderr.flush()
 
 
 def tilde(h: Halo, path: str) -> str:

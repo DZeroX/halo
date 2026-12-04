@@ -87,28 +87,26 @@ CONFIG_HEADER = """# halo configuration. Written by 'halo config'; safe to edit 
 """
 
 
+def _rewrite_config(h: Halo, key: str, line: str) -> None:
+    """config.env without key's assignments, and with `line` at the end."""
+    with open(h.config_file) as fh:
+        lines = fh.read().splitlines(keepends=True)
+    pat = assignment_re(key)
+    kept = [ln for ln in lines if not pat.match(ln)]
+    if kept and not kept[-1].endswith("\n"):
+        kept[-1] += "\n"
+    atomic_write(h.config_file, "".join(kept) + line, prefix=".config.")
+
+
 def set_config_var(h: Halo, key: str, value: str) -> None:
     os.makedirs(h.config_dir, exist_ok=True)
     if not os.path.isfile(h.config_file):
         with open(h.config_file, "w") as fh:
             fh.write(CONFIG_HEADER)
-    with open(h.config_file) as fh:
-        lines = fh.read().splitlines(keepends=True)
-    pat = assignment_re(key)
-    kept = [ln for ln in lines if not pat.match(ln)]
-    if kept and not kept[-1].endswith("\n"):
-        kept[-1] += "\n"
-    atomic_write(h.config_file, "".join(kept) + "%s=%s\n" % (key, value), prefix=".config.")
+    _rewrite_config(h, key, "%s=%s\n" % (key, value))
     h.vars[key] = value
 
 
 def unset_config_var(h: Halo, key: str) -> None:
-    if not os.path.isfile(h.config_file):
-        return
-    with open(h.config_file) as fh:
-        lines = fh.read().splitlines(keepends=True)
-    pat = assignment_re(key)
-    kept = [ln for ln in lines if not pat.match(ln)]
-    if kept and not kept[-1].endswith("\n"):
-        kept[-1] += "\n"
-    atomic_write(h.config_file, "".join(kept), prefix=".config.")
+    if os.path.isfile(h.config_file):
+        _rewrite_config(h, key, "")

@@ -296,14 +296,11 @@ def round_half_even(x: float) -> float:
 
 
 def bench_record_silent(h: Halo, kind: str, slot: str, sel: str, lines: list[str]) -> None:
-    """bench_record with its events discarded (bash ran it >/dev/null)."""
-    real = sys.stdout
-    sys.stdout = open(os.devnull, "w")
-    try:
+    """bench_record with its events discarded."""
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
         bench_record(h, kind, slot, sel, lines)
-    finally:
-        sys.stdout.close()
-        sys.stdout = real
 
 
 # -- bench sweep ----------------------------------------------------------------------
