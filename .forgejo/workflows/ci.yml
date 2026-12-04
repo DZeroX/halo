@@ -96,4 +96,13 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           QT_QPA_PLATFORM: offscreen
-        run: python tests/test_gui_smoke.py
+        run: python tests/test_gui_smoke.py 2>&1 | tee gui-checks.log; exit "${PIPESTATUS[0]}"
+        shell: bash
+
+      # The run's output where the API can fetch it (Forgejo serves job logs only in the web UI).
+      - name: Keep the output of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v3
+        with:
+          name: gui-checks-log
+          path: gui-checks.log
