@@ -13,6 +13,17 @@ deleted, and they covered no feature the other suites miss (the inventory
 cites none). `run_all.sh` runs about a third faster, and an output change no
 longer means re-recording a hundred files.
 
+**Fixes from a project sweep.**
+- An image or video job started in the app keeps its model marked busy while the model loads; before, `halo guard` could unload a model whose cold load took longer than 30 s.
+- The app's config.env editor reads `export X=1`, `'quoted'` values and trailing comments as halo does.
+- `halo export mcp --write` works from an install path that contains spaces.
+- `halo export` reports an error instead of crashing on a non-numeric ctx override.
+- `halo apikey` and `halo expose` clear the unit's start limit before restarting, as `halo restart` does.
+- `halo unload` reports an error instead of crashing on a malformed router reply.
+- `halo mcp` runs the server under the system Python in isolated mode, as the `halo` launcher does.
+- The app's speculative-decoding dialog offers `ngram-map-k`, and takes its list of modes from halo.
+- halo-metrics reads config.env by the same rules as halo.
+
 **Video.** A new slot kind, `video`, served by the same stable-diffusion.cpp
 server as images, with sound. `halo video "prompt"` saves a clip (AVI with
 sound, or WebM with `--no-audio`) to `~/Videos/halo`; `--image` animates a

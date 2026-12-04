@@ -543,6 +543,13 @@ try:
     with open(os.path.join(root, "cfg", "halo", "apikeys.env"), "w") as fh:
         fh.write("# keys\nHALO_KEY_laptop=sk-first\nHALO_KEY_phone=sk-second\n")
     t("the first API key", hm.api_key(), "sk-first")
+
+    # config.env is read by the same rules as halo's envfile.py.
+    sys.path.insert(0, os.path.join(REPO, "src"))
+    from halo import envfile
+    t("config.env line pattern matches envfile's", hm.ENV_ASSIGN.pattern, envfile.ASSIGN.pattern)
+    for raw in ['a b', '"a b" # x', "'a b'", 'x\\ y', '"q\\"x"', 'v # c', '', "'open", 'a"b c"d', '1\t# tab']:
+        t("config.env value %r reads as halo reads it" % raw, hm.parse_env_value(raw), envfile._value(raw))
 finally:
     shutil.rmtree(root, ignore_errors=True)
 

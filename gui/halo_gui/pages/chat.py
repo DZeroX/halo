@@ -938,6 +938,13 @@ class GenTab(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.poll)
+        # Keeps the job's busy marker fresh from submit to finish: the first
+        # request waits for the model to load, which may take minutes, and
+        # the guard treats a marker older than 30 s as stale (gen.keep_busy
+        # does the same for the CLI).
+        self.heartbeat = QTimer(self)
+        self.heartbeat.setInterval(10000)
+        self.heartbeat.timeout.connect(self.beat)
         self.polling = False         # a poll is on its way
         self.poll_seq = 0
         self.fails = 0
@@ -1135,6 +1142,7 @@ class GenTab(QWidget):
         self.job_key = key
         self.job_token = "gui-%d-%d" % (os.getpid(), id(self))
         gen.mark_busy(key, self.job_token)
+        self.heartbeat.start()
         self.base = "/upstream/%s/sdcpp/v1" % key
         endpoint = "vid_gen" if self.KIND == "video" else "img_gen"
 
@@ -1228,8 +1236,6 @@ class GenTab(QWidget):
             if not isinstance(st, dict) or self.job != jid or st.get("id", jid) != jid:
                 return
             self.fails = 0
-            # Only a job that answered is kept marked busy.
-            gen.mark_busy(self.job_key, self.job_token)
             s = st.get("status")
             if s == "completed":
                 self.timer.stop()
@@ -1312,8 +1318,14 @@ class GenTab(QWidget):
 
             self.ctx.router.get("/running", maybe_cancel, cancel_failed, timeout=10000)
 
+    def beat(self):
+        if getattr(self, "job_key", None) and self.job is not None:
+            from halo import gen
+            gen.mark_busy(self.job_key, self.job_token)
+
     def finish(self, text):
         self.timer.stop()
+        self.heartbeat.stop()
         self.polling = False
         self.poll_seq += 1          # late poll answers no longer count
         if getattr(self, "job_key", None):

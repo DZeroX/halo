@@ -463,15 +463,44 @@ def cmd_history(args):
 
 # --- guard -----------------------------------------------------------------
 
+# A copy of halo's envfile.py rules (halo-metrics runs on its own, without
+# the package); tests/test_metrics.py checks that the two agree.
+ENV_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+
+
 def parse_env_value(raw):
-    """A config.env value the way halo's envfile.py reads it: optional
-    'export ', single or double quotes, and a trailing comment."""
-    v = raw.strip()
-    if v[:1] in ("'", '"'):
-        q = v[0]
-        end = v.find(q, 1)
-        return v[1:end] if end > 0 else v[1:]
-    return v.split(" #", 1)[0].split("\t#", 1)[0].strip()
+    """A config.env value the way halo's envfile.py reads it: single quotes
+    literal, double quotes with backslash escapes, an unquoted value ending
+    at whitespace (a comment may follow)."""
+    raw = raw.strip()
+    out = []
+    i = 0
+    while i < len(raw):
+        c = raw[i]
+        if c == "'":
+            j = raw.find("'", i + 1)
+            if j < 0:
+                out.append(raw[i + 1:])
+                break
+            out.append(raw[i + 1:j])
+            i = j + 1
+        elif c == '"':
+            i += 1
+            while i < len(raw) and raw[i] != '"':
+                if raw[i] == "\\" and i + 1 < len(raw) and raw[i + 1] in '"\\$`':
+                    i += 1
+                out.append(raw[i])
+                i += 1
+            i += 1
+        elif c.isspace():
+            break
+        elif c == "\\" and i + 1 < len(raw):
+            out.append(raw[i + 1])
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def halo_config():
@@ -482,13 +511,11 @@ def halo_config():
     try:
         with open(os.path.join(base, "halo", "config.env"), encoding="utf-8") as fh:
             for line in fh:
-                line = line.strip()
-                if line.startswith("export "):
-                    line = line[7:].strip()
-                if not line or line.startswith("#") or "=" not in line:
+                if line.lstrip().startswith("#"):
                     continue
-                key, _, value = line.partition("=")
-                values[key.strip()] = parse_env_value(value)
+                m = ENV_ASSIGN.match(line)
+                if m:
+                    values[m.group(1)] = parse_env_value(m.group(2))
     except OSError:
         pass
     for key, value in os.environ.items():

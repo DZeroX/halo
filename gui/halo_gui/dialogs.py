@@ -12,15 +12,25 @@ from PyQt6.QtWidgets import (
 )
 
 from . import widgets as W
+from .core import core
 
-SPEC_MODES = [
-    ("auto", "Automatic: MTP when the model ships MTP layers"),
-    ("mtp", "MTP: the model's own draft layers"),
-    ("ngram-mod", "n-gram: reuse text already in the context (no extra memory)"),
-    ("ngram-cache", "n-gram cache"),
-    ("ngram-simple", "n-gram, simple"),
-    ("none", "Off"),
-]
+SPEC_LABELS = {
+    "auto": "Automatic: MTP when the model ships MTP layers",
+    "mtp": "MTP: the model's own draft layers",
+    "ngram-mod": "n-gram: reuse text already in the context (no extra memory)",
+    "ngram-cache": "n-gram cache",
+    "ngram-simple": "n-gram, simple",
+    "ngram-map-k": "n-gram, key map",
+    "none": "Off",
+}
+
+
+def spec_modes():
+    """(mode, label) for every mode halo models spec takes, from halo's own
+    list so the two cannot drift; draft models are listed separately."""
+    c = core()
+    modes = [m for m in c[1].SPEC_MODES if not m.startswith("draft:")] if c else list(SPEC_LABELS)
+    return [(m, SPEC_LABELS.get(m, m)) for m in sorted(modes, key=lambda m: m == "none")]  # Off last
 
 
 class SpecDialog(W.Dialog):
@@ -34,7 +44,7 @@ class SpecDialog(W.Dialog):
             "A cheap guess of the next tokens that the model then checks in one pass: faster decoding with the "
             "same output. A draft model must share the main model's tokenizer."))
         self.mode = QComboBox()
-        for value, label in SPEC_MODES:
+        for value, label in spec_modes():
             self.mode.addItem(label, value)
         for m in models:
             self.mode.addItem("Draft model: %s" % m["id"], "draft:" + m["id"])

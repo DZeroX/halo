@@ -325,7 +325,7 @@ def cmd_unload(h: Halo, args: list[str]) -> None:
     if target == "all":
         try:
             status, _ = router.request(host, port, "GET", "/unload", router.auth_headers(h), timeout=30)
-        except OSError:
+        except (OSError, ValueError):
             status = 0
         if not 200 <= status < 400:
             raise o.die("unload failed")
@@ -335,7 +335,7 @@ def cmd_unload(h: Halo, args: list[str]) -> None:
     key = S.swap_key(h, target)
     try:
         status, _ = router.request(host, port, "POST", "/api/models/unload/%s" % key, router.auth_headers(h), timeout=30)
-    except OSError:
+    except (OSError, ValueError):
         status = 0
     if not 200 <= status < 400:
         raise o.die("could not unload %s" % key)

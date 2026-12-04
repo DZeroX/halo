@@ -14,7 +14,30 @@ from PyQt6.QtWidgets import (
 )
 
 from .. import widgets as W
+from ..core import core
 from . import Page
+
+
+def _envfile():
+    """halo's own KEY=VALUE reader (export, quotes, comments), so the editor
+    reads config.env exactly as halo does."""
+    if core() is None:
+        return None
+    try:
+        from halo import envfile
+        return envfile
+    except Exception:
+        return None
+
+
+def _assignment(line):
+    """(key, value) for one config.env line, or None when it is not one."""
+    ef = _envfile()
+    if ef is not None:
+        m = ef.ASSIGN.match(line)
+        return (m.group(1), ef._value(m.group(2))) if m else None
+    m = re.match(r'^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$', line)
+    return (m.group(1), m.group(2).strip().strip('"')) if m else None
 
 GROUP_TITLES = {
     "context": "Context", "server": "llama-server", "service": "Service", "models": "Models and quants",
@@ -258,7 +281,8 @@ class ConfigPage(Page):
                 text = fh.read()
         except OSError:
             return {}
-        return {k: v.strip().strip('"') for k, v in re.findall(r'^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$', text, re.M)}
+        pairs = (_assignment(line) for line in text.splitlines() if not line.lstrip().startswith("#"))
+        return dict(p for p in pairs if p)
 
     def save_raw(self):
         known = set(self.fields)
@@ -267,11 +291,11 @@ class ConfigPage(Page):
             s = line.strip()
             if not s or s.startswith("#"):
                 continue
-            m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*)=(.*)$', s)
-            if not m:
+            pair = _assignment(s)
+            if not pair:
                 bad.append("line %d: %s" % (n, s))
                 continue
-            key, value = m.group(1), m.group(2).strip().strip('"')
+            key, value = pair
             if key not in known and not self.PER_SLOT.match(key):
                 bad.append("line %d: unknown setting %s" % (n, key))
                 continue

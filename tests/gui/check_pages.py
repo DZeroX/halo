@@ -515,3 +515,19 @@ ctx.quitting = False
 tray.hint_once = real_hint
 
 # --- core fixes ---
+
+# config.env lines are read as halo's envfile.py reads them.
+from halo_gui.pages import config as _cfgmod
+
+for _line, _want in [("export HALO_PORT=1", ("HALO_PORT", "1")), ("HALO_X='a b'", ("HALO_X", "a b")),
+                     ("HALO_X=1  # note", ("HALO_X", "1")), ("echo hi", None)]:
+    _got = _cfgmod._assignment(_line)
+    t("config editor reads %r as halo does" % _line, _got == _want, _got)
+
+# The spec dialog offers every mode halo models spec takes.
+from halo_gui import dialogs as _dlg
+
+from halo.views import SPEC_MODES as _SM
+
+_modes = sorted(m for m, _l in _dlg.spec_modes())
+t("spec dialog lists every spec mode", _modes == sorted(m for m in _SM if not m.startswith("draft:")), _modes)

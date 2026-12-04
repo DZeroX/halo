@@ -39,7 +39,7 @@ def export_rows(h: Halo) -> list[tuple[str, str, str, str]]:
         ctx = h.var("HALO_CTX_FAST") if g == "fast" else "8192" if g == "aux" else h.var("HALO_CTX_HEAVY")
         sel = S.selected_for_slot(h, sid)
         o = S.model_override(h, sel, "ctx")
-        if o:
+        if o.isdigit():
             ctx = o
         label = model_label(h, sid)
         quant = S.resolved_get(h, sel, "quant") or ""
@@ -395,7 +395,9 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
             o.note("kept")
             return
         sys.stdout.flush()
-        if subprocess.run(command.split()).returncode != 0:
+        # An argument list, not command.split(): the path may hold spaces.
+        argv = ["claude", "mcp", "add", "--scope", "user", "halo", "--", h.self_path, "mcp"]
+        if subprocess.run(argv).returncode != 0:
             raise o.die("claude mcp add failed")
         o.ok("registered halo as an MCP server for Claude Code")
         return
@@ -625,6 +627,11 @@ def cmd_mcp(h: Halo, args: list[str]) -> None:
         raise o.die("halo-mcp not found beside halo. Re-run install.sh")
     env = dict(os.environ)
     env["HALO_BIN"] = h.self_path
-    py = shutil.which("python3", path=h.environ.get("PATH")) or "python3"
+    # The system interpreter in isolated mode, as the halo launcher runs:
+    # nothing in the working directory or PYTHON* settings can shadow the
+    # standard library.
+    py = "/usr/bin/python3"
+    if not os.access(py, os.X_OK):
+        py = shutil.which("python3", path=h.environ.get("PATH")) or "python3"
     sys.stdout.flush()
-    os.execve(py, [py, mcp, *args], env)
+    os.execve(py, [py, "-I", mcp, *args], env)

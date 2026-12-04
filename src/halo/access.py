@@ -16,11 +16,14 @@ from .swapconfig import add_api_key, created_key_note, ensure_api_key, write_swa
 
 
 def apply_access_change(h: Halo) -> None:
-    from .service import is_active, setup_service, systemctl
+    from .service import clear_start_limit, is_active, setup_service, systemctl
     o = h.out
     write_swap_config(h)
     setup_service(h, quiet=True)
     if is_active(h):
+        # As halo restart does: repeated restarts would hit the unit's start
+        # limit and leave it failed.
+        clear_start_limit(h)
         if systemctl("restart", h.service, quiet=False) != 0:
             raise o.die("failed to restart. Check: halo logs")
         o.ok("router restarted with the new settings")
