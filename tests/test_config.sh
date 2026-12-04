@@ -7,34 +7,15 @@
 # halo runs under `env -i`, so your own config.env cannot leak in.
 #
 #   bash tests/test_config.sh            run every case
-#   bash tests/test_config.sh --update   rewrite the golden files
+#   bash tests/test_config.sh --update   rewrite the golden files (or UPDATE=1, as the other suites take)
 #   HALO_BIN=/path/to/halo bash tests/test_config.sh   test another copy
 set -uo pipefail
 
-here="$(cd "$(dirname "$0")" && pwd)"
-repo="$(dirname "$here")"
-halo="${HALO_BIN:-$repo/halo}"
+# shellcheck source=tests/lib.sh
+. "$(dirname "$0")/lib.sh"
 golden="$here/golden"
 update=0
-[ "${1:-}" = "--update" ] && update=1
-
-sb=$(mktemp -d)
-trap 'rm -rf "$sb"' EXIT
-pass=0 fail=0
-
-# stage <slots.conf body> <file>...   (files relative to the models dir)
-stage() {
-  rm -rf "${sb:?}/cfg" "${sb:?}/data" "${sb:?}/home"
-  mkdir -p "$sb/cfg/halo" "$sb/data/halo/models" "$sb/home"
-  cp "$repo/models.json" "$sb/cfg/halo/models.json"
-  printf '%s\n' "$1" >"$sb/cfg/halo/slots.conf"
-  shift
-  local f
-  for f in "$@"; do
-    mkdir -p "$(dirname "$sb/data/halo/models/$f")"
-    : >"$sb/data/halo/models/$f"
-  done
-}
+[ "${1:-}" = "--update" ] || [ "${UPDATE:-0}" = "1" ] && update=1
 
 # render [VAR=value ...] -> generated config on stdout, sandbox path as SB.
 # HALO_PRELOAD=1 so the golden files keep their startup hook; the case
@@ -63,7 +44,6 @@ check() {
 
 mkdir -p "$golden"
 
-SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
 
 # One model per slot, none with profiles: the layout every earlier release
 # generated. Its golden file is the long-standing output, so this case proves
@@ -299,6 +279,4 @@ else
   echo "  FAIL  config --edit applies the edited values"; fail=$(( fail + 1 ))
 fi
 
-echo
-echo "passed=$pass failed=$fail"
-[ "$fail" -eq 0 ]
+finish

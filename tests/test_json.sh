@@ -10,9 +10,7 @@ set -uo pipefail
 # shellcheck source=tests/lib.sh
 . "$(dirname "$0")/lib.sh"
 
-SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
 
-jqe() { jq -e "$1" >/dev/null 2>&1 <<<"$2"; }
 # one_doc <json>: exactly one JSON document, with no terminal escapes in it
 one_doc() { [ "$(jq -s length <<<"$1" 2>/dev/null)" = "1" ] && ! grep -q $'\033' <<<"$1"; }
 # stream_ok <jsonl>: every line parses and the last event is done
@@ -97,10 +95,11 @@ check "rm --yes deletes" test ! -e "$sb/data/halo/models/coder"
 echo "Locking"
 stage "$SHARED" coder/q.gguf
 # An interactive select waiting on its first answer holds the lock.
-( sleep 3 | env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
+( sleep 2 | env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" \
     HALO_GTT_GIB=112 bash "$halo" models select coder >/dev/null 2>&1 ) &
 holder=$!
-sleep 1
+# Until it holds the lock, rather than a fixed wait.
+for _ in $(seq 50); do [ "$(run state --json | jq -r '.lock.held')" = true ] && break; sleep 0.1; done
 run models select --set coder=granite-4-small >/dev/null; rc=$?
 expect "busy lock exits 75" "$rc" "75"
 check "busy message names the holder" grep -q 'models select coder' "$sb/stderr"
@@ -130,9 +129,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 mkdir -p "$dir/.cache/huggingface/download"
+n=0
 for f in "${files[@]}"; do
   inc="$dir/.cache/huggingface/download/$f.x.incomplete"
-  for _ in 1 2 3; do head -c 70000 /dev/zero >>"$inc"; sleep 1; done
+  # The first file takes longer than one 2 s progress poll; the rest are instant.
+  n=$((n + 1))
+  for _ in 1 2 3; do head -c 70000 /dev/zero >>"$inc"; [ "$n" = 1 ] && sleep 1; done
   mv "$inc" "$dir/$f"
 done
 echo "$dir"

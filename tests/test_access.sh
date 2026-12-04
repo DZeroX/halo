@@ -14,7 +14,6 @@ set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 
 SWAP_BIN="${SWAP_BIN:-$HOME/.local/share/halo/bin/llama-swap}"
-SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
 swap_pid=""
 cleanup() {
   [ -n "$swap_pid" ] && kill -INT "$swap_pid" 2>/dev/null && wait "$swap_pid" 2>/dev/null
@@ -22,12 +21,6 @@ cleanup() {
   rm -rf "$sb"
 }
 trap cleanup EXIT
-cfg() { cat "$sb/cfg/halo/llama-swap.yaml"; }
-# jqe <filter> <json> [jq args...]: passes when the filter is truthy for that JSON
-jqe() { local f="$1" j="$2"; shift 2; jq -e "$@" "$f" >/dev/null 2>&1 <<<"$j"; }
-has() { grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
-lacks() { ! grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 # Every model command in the config ends with halo's own address and port.
 address_last() {
   python3 - "$sb/cfg/halo/llama-swap.yaml" <<'PY'

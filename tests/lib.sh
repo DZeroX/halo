@@ -12,6 +12,26 @@ sb=$(mktemp -d)
 trap 'rm -rf "$sb"' EXIT
 pass=0 fail=0
 
+# Three slots sharing one model: the layout most cases start from.
+# shellcheck disable=SC2034  # used by the suites that source this file
+SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
+
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+
+# wait_http <url>: until something answers there (5 s at most), instead of a fixed sleep
+wait_http() {
+  local _
+  for _ in $(seq 50); do curl -s -o /dev/null "$1" 2>/dev/null && return 0; sleep 0.1; done
+  return 1
+}
+
+# The router config halo generated, and checks on it.
+cfg() { cat "$sb/cfg/halo/llama-swap.yaml"; }
+has() { grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
+lacks() { ! grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
+# jqe <filter> <json> [jq args...]: passes when the filter is truthy for that JSON
+jqe() { local f="$1" j="$2"; shift 2; jq -e "$@" "$f" >/dev/null 2>&1 <<<"$j"; }
+
 # stage <slots.conf body> <file>...   (files relative to the models dir)
 stage() {
   rm -rf "${sb:?}/cfg" "${sb:?}/data" "${sb:?}/home"

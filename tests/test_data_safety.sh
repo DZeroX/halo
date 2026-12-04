@@ -16,11 +16,9 @@ set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 export PYTHONDONTWRITEBYTECODE=1
 fixtures="$here/fixtures"
-SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
 M="$sb/data/halo/models"
 P="$sb/cfg/halo/profiles"
 
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
 port=$(free_port)
 state="$sb/state" stub="$sb/stub"
 mkdir -p "$state" "$stub"

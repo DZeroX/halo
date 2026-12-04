@@ -14,12 +14,7 @@ set -uo pipefail
 . "$(dirname "$0")/lib.sh"
 
 SWAP_BIN="${SWAP_BIN:-$HOME/.local/share/halo/bin/llama-swap}"
-SHARED=$'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"'
 CODER_ONLY=$'SLOT_coder="qwen3-coder-next"\nSLOT_fast="none-fast"\nSLOT_reason="none"'
-cfg() { cat "$sb/cfg/halo/llama-swap.yaml"; }
-# jqe <filter> <json>: passes when the filter is truthy for that JSON
-jqe() { jq -e "$1" >/dev/null 2>&1 <<<"$2"; }
-has() { grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
 validate() {
   [ -x "$SWAP_BIN" ] || return 0
   env HALO_KEY_test=sk-x HALO_KEY_second=sk-y HALO_KEY_local=sk-z "$SWAP_BIN" -validate --config "$sb/cfg/halo/llama-swap.yaml" >/dev/null 2>&1
@@ -892,19 +887,19 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_GET(self): self.send({"running": []})
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length") or 0)); time.sleep(3)
+        self.rfile.read(int(self.headers.get("Content-Length") or 0)); time.sleep(1.5)
         self.send({"model": "coder", "choices": [{"message": {"content": "slow"}, "finish_reason": "stop"}]})
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
-sport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+sport=$(free_port)
 python3 "$sb/slow_router.py" "$sport" & spid=$!
-sleep 0.5
+wait_http "http://127.0.0.1:$sport/running"
 smcp() {
   env -i PATH="$PATH" HOME="$sb/home" XDG_CONFIG_HOME="$sb/cfg" XDG_DATA_HOME="$sb/data" HALO_GTT_GIB=112 \
     HALO_PORT="$sport" bash "$halo" mcp 2>/dev/null
 }
 out=$( { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask_slot","arguments":{"slot":"coder","prompt":"hi"}}}' \
-           '{"jsonrpc":"2.0","id":2,"method":"ping"}'; sleep 4; } | smcp)
+           '{"jsonrpc":"2.0","id":2,"method":"ping"}'; sleep 2.5; } | smcp)
 expect "ping answers while ask_slot is still waiting" "$(jq -r '.id' <<<"$out" | tr '\n' ',')" "2,1,"
 check "and the answer still arrives" jqe 'select(.id == 1) | .result.content[0].text | fromjson | .content == "slow"' "$out"
 start=$(date +%s)
@@ -931,7 +926,7 @@ expect "a client's reply is not answered" "$(jq -s 'map(.id) | join(",")' <<<"$o
 out=$(printf '%s\n' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | mcp --allow-mutations)
 check "--allow-mutations lists them" jqe '.result.tools | map(.name) | index("stop_router")' "$out"
 
-echo "Review fixes"
+echo "Tailscale address, a loaded model, key names"
 # A fake router: GET /running and a non-streamed chat answer, on any address.
 cat >"$sb/fake_router.py" <<'PY'
 import http.server, json, sys
@@ -948,7 +943,7 @@ class H(http.server.BaseHTTPRequestHandler):
                    "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
 http.server.HTTPServer((sys.argv[1], int(sys.argv[2])), H).serve_forever()
 PY
-fport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+fport=$(free_port)
 
 # expose tailscale: halo must talk to the router where it listens. Any 127.x
 # address works locally, so a stub `ip` reports 127.0.0.2 for tailscale0.
@@ -963,7 +958,7 @@ TEST_PATH="$sb/tsbin:$PATH" run expose tailscale >/dev/null; rc=$?
 expect "expose tailscale" "$rc" "0"
 check "unit listens on the tailscale address" grep -q -- "--listen 127.0.0.2:$fport" "$sb/cfg/systemd/user/halo-swap.service"
 python3 "$sb/fake_router.py" 127.0.0.2 "$fport" & fake_pid=$!
-sleep 0.5
+wait_http "http://127.0.0.2:$fport/running"
 out=$(run status --json)
 expect "status reaches a router on the tailscale address" "$(jq -r '.running.running[0].model' <<<"$out")" "coder"
 out=$(run ask coder "ping" 2>/dev/null); rc=$?
@@ -990,7 +985,7 @@ class H(http.server.BaseHTTPRequestHandler):
 http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 python3 "$sb/loaded_router.py" "$fport" & lr_pid=$!
-sleep 0.5
+wait_http "http://127.0.0.1:$fport/running"
 out=$(TEST_PORT="$fport" run bench coder); rc=$?
 expect "bench refuses a model the router has loaded" "$rc" "1"
 check "and says to unload it" grep -q "halo unload coder" <<<"$out"
