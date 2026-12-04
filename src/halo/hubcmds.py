@@ -40,6 +40,29 @@ def hubcall(h: Halo, argv: list[str], env: dict[str, str] | None = None, merge: 
     return r.returncode, out, err
 
 
+def infos(h: Halo, repos: list[str], budget: Any) -> dict[str, tuple[int, str, str]]:
+    """`halo-resolve info` for several repos at once: each is a process and two
+    Hub requests, so they run side by side; results are keyed by repo."""
+    from concurrent.futures import ThreadPoolExecutor
+    todo = list(dict.fromkeys(repos))
+    if not todo:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(8, len(todo))) as pool:
+        got = list(pool.map(lambda r: hubcall(h, ["info", r, str(budget)]), todo))
+    return dict(zip(todo, got, strict=True))
+
+
+def slot_repos(h: Halo) -> list[str]:
+    """The Hub repos of the models the slots have selected."""
+    out = []
+    for slot in h.slots:
+        sel = S.selected_for_slot(h, slot)
+        repo = "" if S.is_none(sel) else S.model_field(h, sel, "repo") or ""
+        if repo and repo != "null":
+            out.append(repo)
+    return out
+
+
 def rows(text: str) -> list[list[str]]:
     return [line.split("\t") for line in text.split("\n") if line]
 
@@ -398,6 +421,8 @@ def models_search(h: Halo, args: list[str]) -> None:
     except ValueError:
         max_detail = 8
     rc, out, _ = hubcall(h, ["discover", *args])
+    found = [r for r in (ifs_read(line, 4)[1] for line in bash_capture(out).split("\n")) if r]
+    detail = infos(h, found[:max(max_detail, 0)], budget)
     repos = []
     i = 1
     for line in bash_capture(out).split("\n"):
@@ -408,7 +433,7 @@ def models_search(h: Halo, args: list[str]) -> None:
         mark = (" %s(in catalog)%s" % (o.DIM, o.RESET)) if repo in known else ""
         o.line("  %s%2d)%s %s%s" % (o.CYAN, i, o.RESET, repo, mark))
         if i <= max_detail:
-            _rc, info, _ = hubcall(h, ["info", repo, str(budget)])
+            _rc, info, _ = detail[repo]
             info = bash_capture(info)
             if info:
                 params, arch, ctx = awk_field(info, "PARAMS"), awk_field(info, "ARCH"), awk_field(info, "CONTEXT")
@@ -473,10 +498,11 @@ def models_search_json(h: Halo, terms: list[str]) -> None:
     rc, out, _ = hubcall(h, ["discover", *terms])
     repos = discover_to_json(bash_capture(out), known)
     details: dict[str, Any] = {}
+    fetched = infos(h, [r["repo"] for r in repos[:max(max_detail, 0)]], budget)
     for n, r in enumerate(repos, 1):
         if n > max_detail:
             break
-        _rc, info, _ = hubcall(h, ["info", r["repo"], str(budget)])
+        _rc, info, _ = fetched[r["repo"]]
         info = bash_capture(info)
         if info:
             details[r["repo"]] = info_to_json(info)
@@ -512,6 +538,7 @@ def models_upgrades(h: Halo, args: list[str]) -> None:
     o.say("Checking for newer releases and what fits %s GiB" % budget)
     o.blank()
     known = known_repos(h)
+    fetched = infos(h, slot_repos(h), budget)
     o.line("  %sYour slots%s" % (o.BOLD, o.RESET))
     for slot in h.slots:
         sel = S.selected_for_slot(h, slot)
@@ -521,7 +548,7 @@ def models_upgrades(h: Halo, args: list[str]) -> None:
         repo = S.model_field(h, sel, "repo") or ""
         if not repo or repo == "null":
             continue
-        _rc, info, err = hubcall(h, ["info", repo, str(budget)])
+        _rc, info, err = fetched[repo]
         info = bash_capture(info)
         if not info:
             o.warn("%s (%s): %s" % (slot, sel, hub_reason(err)))
@@ -569,6 +596,7 @@ def models_upgrades(h: Halo, args: list[str]) -> None:
 def models_upgrades_json(h: Halo, args: list[str]) -> None:
     budget = S.quant_budget_gib(h)
     known = known_repos(h)
+    fetched = infos(h, slot_repos(h), budget)
     fit = []
     for slot in h.slots:
         sel = S.selected_for_slot(h, slot)
@@ -577,7 +605,7 @@ def models_upgrades_json(h: Halo, args: list[str]) -> None:
         repo = S.model_field(h, sel, "repo") or ""
         if not repo or repo == "null":
             continue
-        _rc, info, err = hubcall(h, ["info", repo, str(budget)])
+        _rc, info, err = fetched[repo]
         info = bash_capture(info)
         if not info:
             fit.append({"slot": slot, "model": sel, "repo": repo, "error": hub_reason(err)})

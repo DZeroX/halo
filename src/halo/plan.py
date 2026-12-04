@@ -20,30 +20,29 @@ NOTE = ("One mode runs at a time: text (one heavy model, one fast model and ever
 
 
 def du_bytes(path: str) -> int:
-    """du -sbL: apparent size, following symlinks."""
+    """du -sbL: apparent size, following symlinks; each file once, plus the
+    folders themselves, in one walk."""
     total = 0
     seen = set()
-    for root, _dirs, files in os.walk(path, followlinks=True):
-        for n in files:
-            p = os.path.join(root, n)
+    try:
+        total += os.stat(path).st_size
+    except OSError:
+        pass
+    for root, dirs, files in os.walk(path, followlinks=True):
+        for d in dirs:
             try:
-                st = os.stat(p)
+                total += os.stat(os.path.join(root, d)).st_size
+            except OSError:
+                pass
+        for n in files:
+            try:
+                st = os.stat(os.path.join(root, n))
             except OSError:
                 continue
             if (st.st_dev, st.st_ino) in seen:
                 continue
             seen.add((st.st_dev, st.st_ino))
             total += st.st_size
-    try:
-        total += os.stat(path).st_size
-    except OSError:
-        pass
-    for root, dirs, _files in os.walk(path, followlinks=True):
-        for d in dirs:
-            try:
-                total += os.stat(os.path.join(root, d)).st_size
-            except OSError:
-                pass
     return total
 
 
@@ -62,14 +61,19 @@ def gguf_info(h: Halo, path: str) -> dict[str, Any]:
     # The suffix is the reader's version: entries from an older reader (no
     # sliding-window or loop counts) are read again.
     ident = "%s|%d|%d|%s" % (path, st.st_size, st.st_mtime_ns, GGUFINFO_VERSION)
-    cache: dict[str, Any] = {}
-    try:
-        with open(cache_file) as fh:
-            cache = jsonfmt.load(fh)
-        if isinstance(cache, dict) and isinstance(cache.get(ident), dict):
-            return cache[ident]
-    except (OSError, ValueError):
-        cache = {}
+    # The file is read once per halo run, not once per model.
+    cache = h.__dict__.get("_ggufinfo_cache")
+    if cache is None:
+        try:
+            with open(cache_file) as fh:
+                cache = jsonfmt.load(fh)
+        except (OSError, ValueError):
+            cache = {}
+        if not isinstance(cache, dict):
+            cache = {}
+        h.__dict__["_ggufinfo_cache"] = cache
+    if isinstance(cache.get(ident), dict):
+        return cache[ident]
     from .settings import resolver
     r = resolver(h)
     try:
@@ -85,11 +89,10 @@ def gguf_info(h: Halo, path: str) -> dict[str, Any]:
     if not isinstance(info, dict):
         return {}
     # Keep entries for files that still exist; add this one.
-    if not isinstance(cache, dict):
-        cache = {}
     cache = {k: v for k, v in cache.items()
              if k.endswith("|" + GGUFINFO_VERSION) and os.path.exists(k.split("|", 1)[0])}
     cache[ident] = info
+    h.__dict__["_ggufinfo_cache"] = cache
     try:
         os.makedirs(os.path.dirname(cache_file), exist_ok=True)
         tmp = cache_file + ".%d.tmp" % os.getpid()
@@ -195,15 +198,15 @@ def plan_doc(h: Halo, ctx_override: str, only_keys: set[str] | None = None) -> d
         path = S.slot_model_path(h, slot)
         from_du = False
         if path is not None:
-            nbytes: Any = du_bytes(os.path.dirname(path))
-            from_du = True
+            # The resolved size when there is one; walking the folder only otherwise.
             rb = S.resolved_get(h, sel, "bytes")
             try:
-                if rb and int(rb) > 0:
-                    nbytes = int(rb)
-                    from_du = False
+                nbytes: Any = int(rb) if rb and int(rb) > 0 else None
             except ValueError:
-                pass
+                nbytes = None
+            from_du = nbytes is None
+            if from_du:
+                nbytes = du_bytes(os.path.dirname(path))
             if kind != "stt":
                 info = gguf_info(h, path)
         else:

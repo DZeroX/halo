@@ -34,8 +34,11 @@ def _launch(missing):
 
         @staticmethod
         def run(cmd, *a, **kw):
-            if cmd[-1].startswith("import ") and any(m in cmd[-1] for m in missing):
-                return _sp.CompletedProcess(cmd, 1)
+            # The launcher's probe: 1 without PyQt6, 10 without QtSvg.
+            if cmd[-1].startswith("import PyQt6.QtWidgets"):
+                if "PyQt6.QtWidgets" in missing:
+                    return _sp.CompletedProcess(cmd, 1)
+                return _sp.CompletedProcess(cmd, 10 if "PyQt6.QtSvg" in missing else 0)
             return real_sub.run(cmd, *a, **kw)
 
     class Os:

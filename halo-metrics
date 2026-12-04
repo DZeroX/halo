@@ -503,21 +503,37 @@ def parse_env_value(raw):
     return "".join(out)
 
 
+_config_cache = (None, {})
+
+
 def halo_config():
     """Settings from halo's config.env (KEY=value lines; nothing is executed).
     The environment wins, as it does for halo itself."""
+    global _config_cache
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    values = {}
+    path = os.path.join(base, "halo", "config.env")
+    # Every router request asks for the host and port: parse the file again
+    # only when it changed (same path, inode, size and modification time).
     try:
-        with open(os.path.join(base, "halo", "config.env"), encoding="utf-8") as fh:
-            for line in fh:
-                if line.lstrip().startswith("#"):
-                    continue
-                m = ENV_ASSIGN.match(line)
-                if m:
-                    values[m.group(1)] = parse_env_value(m.group(2))
+        st = os.stat(path)
+        ident = (path, st.st_ino, st.st_size, st.st_mtime_ns)
     except OSError:
-        pass
+        ident = None
+    if ident is not None and _config_cache[0] == ident:
+        values = dict(_config_cache[1])
+    else:
+        values = {}
+        try:
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    if line.lstrip().startswith("#"):
+                        continue
+                    m = ENV_ASSIGN.match(line)
+                    if m:
+                        values[m.group(1)] = parse_env_value(m.group(2))
+        except OSError:
+            ident = None
+        _config_cache = (ident, dict(values))
     for key, value in os.environ.items():
         if key.startswith(("HALO_GUARD_", "HALO_PROFILE_ON_", "HALO_PORT", "HALO_LISTEN")):
             values[key] = value
@@ -803,7 +819,8 @@ class Guard:
             if self.acted_battery:
                 return []
             loaded = self.running()
-            targets = loaded if action == "unload-all" else [m for m in loaded if m in self.heavy_models()]
+            heavy = set(self.heavy_models())
+            targets = loaded if action == "unload-all" else [m for m in loaded if m in heavy]
             # Nothing to unload yet stays armed: a heavy model may load later.
             if targets and not self.busy(targets):
                 done = self.unload(targets, "on battery at %s%%" % pct)

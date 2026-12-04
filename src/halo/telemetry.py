@@ -267,17 +267,20 @@ def cmd_gui(h: Halo, args: list[str]) -> None:
     gui_dir = os.path.join(h.home_dir, "gui")
     if not os.path.isdir(os.path.join(gui_dir, "halo_gui")):
         raise o.die("GUI files not found at %s. Re-run install.sh" % gui_dir)
-    def has(module):
-        return subprocess.run([py, "-c", "import " + module], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL).returncode == 0
-    if not has("PyQt6.QtWidgets"):
+    # One probe for both: 1 without PyQt6, 10 without QtSvg (each start of
+    # Python and Qt costs a fraction of a second).
+    probe = ("import PyQt6.QtWidgets, sys, importlib.util\n"
+             "sys.exit(0 if importlib.util.find_spec('PyQt6.QtSvg') else 10)")
+    rc = subprocess.run([py, "-c", probe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL).returncode
+    if rc not in (0, 10):
         o.warn("PyQt6 is not installed. Install it yourself when you are ready:")
         o.write("\n    sudo pacman -S --needed python-pyqt6 qt6-svg\n\n")
         raise o.die("cannot start the GUI without PyQt6")
     # QtSvg is optional in Arch's python-pyqt6 (qt6-svg). halo's own look
     # draws its icons, check marks and arrows from SVG; without it the app
     # uses the desktop's style.
-    if not has("PyQt6.QtSvg"):
+    if rc == 10:
         o.warn("qt6-svg is not installed, so the app uses the desktop's style. For halo's own look:")
         o.write("\n    sudo pacman -S --needed qt6-svg\n\n")
     env = dict(os.environ)

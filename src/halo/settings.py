@@ -296,16 +296,23 @@ def config_valid(h: Halo, key: str, v: str) -> str | None:
 
 
 def regen_fresh(h: Halo) -> None:
-    """Regenerate the router config in a fresh process, which re-reads
-    config.env, so a deleted line really reverts to its default."""
-    import subprocess
+    """Regenerate the router config from a fresh read of config.env, so a
+    deleted line really reverts to its default. A new Halo in this process
+    does that; its output goes where the halo _regen child's used to (stdout
+    discarded, warnings on stderr)."""
+    import contextlib
+    import io
+
+    from .output import HaloExit
+    from .swapconfig import write_swap_config
     env = dict(os.environ)
     env["HALO_JSON"] = "0"
-    import sys
     sys.stdout.flush()
-    r = subprocess.run(["bash", h.self_path, "_regen"], stdout=subprocess.DEVNULL, env=env)
-    if r.returncode != 0:
-        raise h.out.die("could not regenerate the router config")
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            write_swap_config(Halo({}, env))
+    except (HaloExit, OSError):
+        raise h.out.die("could not regenerate the router config") from None
 
 
 def config_set(h: Halo, args: list[str]) -> None:

@@ -24,6 +24,15 @@ longer means re-recording a hundred files.
 - The app's speculative-decoding dialog offers `ngram-map-k`, and takes its list of modes from halo.
 - halo-metrics reads config.env by the same rules as halo.
 
+**Faster.**
+- `halo state` takes 94 ms, down from 158: network modules load only when halo fetches something, and one `systemctl show` replaces three systemctl calls. The app reads the state through the same code.
+- `halo config --schema` takes 56 ms, down from 91.
+- `halo config --set` regenerates the router config in-process instead of starting a second halo.
+- `models search` and `models upgrades` look up their repos side by side.
+- The planner reads its GGUF cache once per run, and walks a model folder only when no resolved size is known.
+- halo-metrics parses config.env again only when the file has changed.
+- `halo gui` checks for PyQt6 and QtSvg with one Python start instead of two.
+
 **Video.** A new slot kind, `video`, served by the same stable-diffusion.cpp
 server as images, with sound. `halo video "prompt"` saves a clip (AVI with
 sound, or WebM with `--no-audio`) to `~/Videos/halo`; `--image` animates a

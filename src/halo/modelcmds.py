@@ -146,8 +146,7 @@ def models_spec_set(h: Halo, slot: str, mode: str) -> None:
     if mode == "mtp" and not re.match(r"^[1-9]", S.model_field(h, S.selected_for_slot(h, slot), "mtp") or ""):
         o.warn("%s ships no MTP layers in the catalog; mtp will do nothing" % S.selected_for_slot(h, slot))
     h.vars["SPEC_" + slot] = mode
-    key = S.swap_key(h, slot)
-    others = [x for x in S.active_slots(h) if x != slot and S.swap_key(h, x) == key]
+    others = [x for x in S.process_slots(h, slot) if x != slot]
     if others:
         o.warn("%s shares one process with %s; the first explicit choice among them applies to all"
                % (slot, " ".join(others)))

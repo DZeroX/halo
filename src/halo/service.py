@@ -340,6 +340,6 @@ def cmd_unload(h: Halo, args: list[str]) -> None:
     if not 200 <= status < 400:
         raise o.die("could not unload %s" % key)
     o.ok("unloaded %s" % key)
-    others = [s for s in S.active_slots(h) if s != target and S.swap_key(h, s) == key]
+    others = [s for s in S.process_slots(h, target) if s != target]
     if others:
         o.note("the same process also served: %s" % " ".join(others))
