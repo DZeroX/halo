@@ -170,7 +170,8 @@ class ResultsTab(QWidget):
         budget = (self.page.ctx.store.state or {}).get("quant_budget_gib")
         html = "<h3>%s</h3>" % r["repo"]
         if i.get("gated"):
-            html += "<p style='color:#f39c12'>Gated: accept its terms on the Hub first, and set HF_TOKEN.</p>"
+            html += ("<p style='color:%s'>Gated: accept its terms on the Hub first, and set HF_TOKEN.</p>"
+                     % W.tone("orange"))
         html += "<p>%s params · %s · %s context · %s · %s downloads · updated %s</p>" % (
             i.get("params") or "?", i.get("arch") or "?", "{:,}".format(i.get("context") or 0),
             i.get("license") or "?", W.human_count(i.get("downloads")), i.get("modified") or "?")
@@ -180,7 +181,7 @@ class ResultsTab(QWidget):
             html += "<table cellspacing=3><tr><th align=left>Quant</th><th align=right>Size</th><th>Fits %s GiB</th></tr>" % (
                 budget or "?")
             for q in i["quants"]:
-                fit = {True: "<span style='color:#27ae60'>yes</span>", False: "<span style='color:gray'>no</span>"}.get(
+                fit = {True: "<span style='color:%s'>yes</span>" % W.tone("green"), False: "<span style='color:gray'>no</span>"}.get(
                     q.get("fits"), "")
                 html += "<tr><td>%s</td><td align=right>%s</td><td align=center>%s</td></tr>" % (
                     q["name"], W.human_bytes(q["bytes"]), fit)

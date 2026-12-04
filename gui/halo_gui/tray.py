@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
 
 from . import paths
 from . import widgets as W
+from .theme import NATIVE_STATUS
 
 
 def app_icon():
@@ -52,7 +53,7 @@ class Tray:
         self.available = QSystemTrayIcon.isSystemTrayAvailable()
         self.icon = None
         self.hinted = False
-        self.look = ("#7f8c8d", False)      # (colour, busy) the icon shows
+        self.look = (NATIVE_STATUS["grey"], False)      # (colour, busy) the icon shows
         self.tip = "halo"
         self.last_failed = False
         if not self.available:
@@ -93,11 +94,11 @@ class Tray:
         busy = bool((st.get("lock") or {}).get("held")) or self.ctx.cli.running_job() is not None
         loaded = bool(self.ctx.router.loaded_keys())
         if svc.get("failed"):
-            color = "#da4453"
+            color = NATIVE_STATUS["red"]
         elif svc.get("active"):
-            color = "#27ae60" if loaded else "#3daee9"
+            color = NATIVE_STATUS["green"] if loaded else NATIVE_STATUS["blue"]
         else:
-            color = "#7f8c8d"
+            color = NATIVE_STATUS["grey"]
         # Most refreshes change nothing; a new icon only when the look does.
         if (color, busy) != self.look:
             self.look = (color, busy)

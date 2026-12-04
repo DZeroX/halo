@@ -97,7 +97,7 @@ class IntegrationsPage(Page):
             self.text.setPlainText(doc.get("content") or "")
             self.hint.setText(doc.get("hint") or "")
             if doc.get("file"):
-                state = ("<span style='color:#f39c12'>exists</span>" if doc.get("exists")
+                state = ("<span style='color:%s'>exists</span>" % W.tone("orange") if doc.get("exists")
                          else "<span style='color:gray'>does not exist yet</span>")
                 self.dest.setText("<b>%s</b> &nbsp; %s" % (html.escape(doc["file"]), state))
             else:

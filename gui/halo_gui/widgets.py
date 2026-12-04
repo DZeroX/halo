@@ -164,6 +164,13 @@ def set_icon(w, name):
     w.setIcon(icon(name, icon_color(w)))
 
 
+def tone(name):
+    """A status colour (green, orange, red, blue, purple, grey) for rich text,
+    in the current theme's shade."""
+    from .theme import THEME
+    return THEME.status(name)
+
+
 def retint():
     """After a theme change: redraw named icons, badges and dim labels in the
     new colours (the stylesheet colours dim labels; the native look reads

@@ -56,7 +56,8 @@ def model_card_html(m, extra=""):
                                                                  len(res.get("files") or []))))
     html = "<h3>%s</h3>" % m.get("id")
     if m.get("needs_fork"):
-        html += "<p style='color:#da4453'><b>Needs poolside's llama.cpp fork; the stock build will not load it.</b></p>"
+        html += ("<p style='color:%s'><b>Needs poolside's llama.cpp fork; the stock build will not load it.</b></p>"
+                 % W.tone("red"))
     html += "<table cellspacing=4>" + "".join(
         "<tr><td style='color:gray'>%s</td><td>%s</td></tr>" % (k, v) for k, v in rows) + "</table>"
     if m.get("note"):

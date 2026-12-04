@@ -204,6 +204,21 @@ def render(h: Halo) -> str:
         for s in slots:
             w('      - "%s"\n' % s)
 
+    def head(key: str, binary: str) -> None:
+        w('  "%s":\n' % key)
+        w("    cmd: >\n")
+        w("      %s\n" % binary)
+
+    def tail(host_flag: str = "--host", port_flag: str = "--port", check: bool = False) -> None:
+        # halo's own address and port come after every flag a user or catalog
+        # can add, so they always win.
+        w("      %s 127.0.0.1\n" % host_flag)
+        w("      %s ${PORT}\n" % port_flag)
+        w('    proxy: "http://127.0.0.1:${PORT}"\n')
+        if check:
+            w('    checkEndpoint: "/"\n')
+        w("    ttl: %s\n" % ttl)
+
     for key in keys:
         slot = key_slot0[key]
         sel = S.selected_for_slot(h, slot)
@@ -225,20 +240,12 @@ def render(h: Halo) -> str:
         e_ubatch = ("\n      --ubatch-size " + o_ub) if o_ub else ubatch_flag
         e_extra = ("\n      " + o_extra) if o_extra else ""
 
-        # halo's own address and port come after every flag a user or catalog
-        # can add, so they always win.
         if kind == "stt":
-            w('  "%s":\n' % key)
-            w("    cmd: >\n")
-            w("      '%s'\n" % S.sq(os.path.join(h.bin_dir, "whisper-server")))
+            head(key, "'%s'" % S.sq(os.path.join(h.bin_dir, "whisper-server")))
             w("      --model '%s'\n" % path)
             w("      --inference-path /v1/audio/transcriptions\n")
             w("      --threads %s%s\n" % (o_thr or threads, e_extra))
-            w("      --host 127.0.0.1\n")
-            w("      --port ${PORT}\n")
-            w('    proxy: "http://127.0.0.1:${PORT}"\n')
-            w('    checkEndpoint: "/"\n')
-            w("    ttl: %s\n" % ttl)
+            tail(check=True)
             if key != slot:
                 plain_aliases(key_slots[key])
             continue
@@ -256,9 +263,7 @@ def render(h: Halo) -> str:
                     if pp is None or flag is None:
                         continue
                     m_model += "\n      %s '%s'" % (flag, S.sq(pp))
-            w('  "%s":\n' % key)
-            w("    cmd: >\n")
-            w("      '%s'\n" % S.sq(os.path.join(h.bin_dir, "sd-server")))
+            head(key, "'%s'" % S.sq(os.path.join(h.bin_dir, "sd-server")))
             w("      %s\n" % m_model)
             w("      --lora-model-dir '%s'\n" % S.sq(S.lora_dir(h, slot)))
             w("      --threads %s%s%s\n" % (o_thr or threads, m_flags, e_extra))
@@ -270,19 +275,13 @@ def render(h: Halo) -> str:
             w("      --model-dir '%s'\n" % S.sq(os.path.join(h.sd_work_dir, "models")))
             w("      --no-media-view\n")
             w("      --api-key-file '%s'\n" % S.sq(h.upstream_keys_file))
-            w("      --listen-ip 127.0.0.1\n")
-            w("      --listen-port ${PORT}\n")
-            w('    proxy: "http://127.0.0.1:${PORT}"\n')
-            w('    checkEndpoint: "/"\n')
-            w("    ttl: %s\n" % ttl)
+            tail("--listen-ip", "--listen-port", check=True)
             if key != slot:
                 plain_aliases(key_slots[key])
             continue
         if kind in ("embedding", "rerank"):
             kind_flag = "--rerank" if kind == "rerank" else "--embeddings"
-            w('  "%s":\n' % key)
-            w("    cmd: >\n")
-            w("      %s\n" % server)
+            head(key, server)
             w("      --model '%s'\n" % path)
             w("      --n-gpu-layers 99\n")
             w("      %s\n" % kind_flag)
@@ -290,10 +289,7 @@ def render(h: Halo) -> str:
             w("      --parallel %s\n" % (o_par or "4"))
             w("      --threads %s%s%s%s\n" % (o_thr or threads, e_ubatch, metrics_flag, e_extra))
             w("      --api-key-file '%s'\n" % S.sq(h.upstream_keys_file))
-            w("      --host 127.0.0.1\n")
-            w("      --port ${PORT}\n")
-            w('    proxy: "http://127.0.0.1:${PORT}"\n')
-            w("    ttl: %s\n" % ttl)
+            tail()
             if key != slot:
                 plain_aliases(key_slots[key])
             continue
@@ -306,9 +302,7 @@ def render(h: Halo) -> str:
             tb = S.slot_think_budget(h, slot)
             if tb:
                 think_flag = "\n      --reasoning-budget " + tb
-        w('  "%s":\n' % key)
-        w("    cmd: >\n")
-        w("      %s\n" % server)
+        head(key, server)
         w("      --model '%s'\n" % path)
         proj = vision_projector(h, slot, sel)
         if proj:
@@ -325,10 +319,7 @@ def render(h: Halo) -> str:
         # The router's keys: llama-server answers any web origin (CORS *),
         # so without them a page could use the model on its own port.
         w("      --api-key-file '%s'\n" % S.sq(h.upstream_keys_file))
-        w("      --host 127.0.0.1\n")
-        w("      --port ${PORT}\n")
-        w('    proxy: "http://127.0.0.1:${PORT}"\n')
-        w("    ttl: %s\n" % ttl)
+        tail()
         # What /v1/models advertises. llama-swap would read it from the
         # server's /props, which the server's key now keeps from it. The
         # context is per request: --ctx-size split over --parallel, unless
