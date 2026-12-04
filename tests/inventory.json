@@ -2,7 +2,7 @@
  "note": "Every user-facing surface of halo and the tests that cover it. Checked by tests/test_inventory.py: items are read from the code; add evidence here when adding a command, topic, setting or MCP tool.",
  "features": {
   "command --help": [
-   "snapshots/help-long.txt",
+   "test_commands.sh: expect \"--help is -h\"",
    "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*\\-\\-help\\b"
   ],
   "command --version": [
@@ -68,7 +68,7 @@
    "gui/check_basics.py: PARITY"
   ],
   "command help": [
-   "snapshots/help-add.txt",
+   "snapshots/help-models-add.txt",
    "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*help\\b"
   ],
   "command history": [
@@ -84,7 +84,7 @@
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*load\\b"
   ],
   "command logs": [
-   "snapshots/help-flag-logs.txt",
+   "snapshots/help-logs.txt",
    "test_sweep.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*logs\\b"
   ],
   "command mcp": [
@@ -107,7 +107,7 @@
    "test_features.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*plan\\b"
   ],
   "command profile": [
-   "snapshots/help-flag-profile.txt",
+   "snapshots/help-profile.txt",
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*profile\\b"
   ],
   "command restart": [
@@ -115,7 +115,7 @@
    "test_commands.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*restart\\b"
   ],
   "command setup": [
-   "snapshots/help-flag-setup.txt",
+   "snapshots/help-setup.txt",
    "test_e2e.sh: (run|run_halo|upd|h|mcp)\\s+(--json\\s+|--yes\\s+)*setup\\b"
   ],
   "command slots": [
@@ -202,7 +202,7 @@
    "test_commands.sh: qwen-code keeps your other settings"
   ],
   "help add": [
-   "snapshots/help-add.txt"
+   "snapshots/help-models-add.txt"
   ],
   "help apikey": [
    "snapshots/help-apikey.txt"
@@ -217,7 +217,7 @@
    "snapshots/help-bench-ctx.txt"
   ],
   "help clean": [
-   "snapshots/help-clean.txt"
+   "snapshots/help-models-clean.txt"
   ],
   "help completions": [
    "snapshots/help-completions.txt"
@@ -229,13 +229,13 @@
    "snapshots/help-pi-config.txt"
   ],
   "help disable": [
-   "snapshots/help-disable.txt"
+   "snapshots/help-enable.txt"
   ],
   "help discover": [
-   "snapshots/help-discover.txt"
+   "snapshots/help-models-discover.txt"
   ],
   "help disk": [
-   "snapshots/help-disk.txt"
+   "snapshots/help-models-disk.txt"
   ],
   "help doctor": [
    "snapshots/help-doctor.txt"
@@ -247,16 +247,16 @@
    "snapshots/help-export.txt"
   ],
   "help expose": [
-   "snapshots/help-expose.txt"
+   "snapshots/help-apikey.txt"
   ],
   "help flags": [
-   "snapshots/help-flags.txt"
+   "snapshots/help-models-flags.txt"
   ],
   "help forget": [
-   "snapshots/help-forget.txt"
+   "snapshots/help-models-forget.txt"
   ],
   "help guard": [
-   "snapshots/help-guard.txt"
+   "snapshots/help-monitor.txt"
   ],
   "help gui": [
    "snapshots/help-gui.txt"
@@ -265,19 +265,19 @@
    "snapshots/help-help.txt"
   ],
   "help history": [
-   "snapshots/help-history.txt"
+   "snapshots/help-monitor.txt"
   ],
   "help image": [
    "snapshots/help-image.txt"
   ],
   "help info": [
-   "snapshots/help-info.txt"
+   "snapshots/help-models-info.txt"
   ],
   "help json": [
    "snapshots/help-json.txt"
   ],
   "help list": [
-   "snapshots/help-list.txt"
+   "snapshots/help-models-list.txt"
   ],
   "help load": [
    "snapshots/help-load.txt"
@@ -328,7 +328,7 @@
    "snapshots/help-models-quants.txt"
   ],
   "help models-readme": [
-   "snapshots/help-models-readme.txt"
+   "snapshots/help-models-info.txt"
   ],
   "help models-refresh": [
    "snapshots/help-models-refresh.txt"
@@ -352,7 +352,7 @@
    "snapshots/help-monitor.txt"
   ],
   "help options": [
-   "snapshots/help-options.txt"
+   "snapshots/help-models-options.txt"
   ],
   "help plan": [
    "snapshots/help-plan.txt"
@@ -361,28 +361,28 @@
    "snapshots/help-profile.txt"
   ],
   "help pull": [
-   "snapshots/help-pull.txt"
+   "snapshots/help-models-pull.txt"
   ],
   "help quants": [
-   "snapshots/help-quants.txt"
+   "snapshots/help-models-quants.txt"
   ],
   "help readme": [
-   "snapshots/help-readme.txt"
+   "snapshots/help-models-info.txt"
   ],
   "help refresh": [
-   "snapshots/help-refresh.txt"
+   "snapshots/help-models-refresh.txt"
   ],
   "help restart": [
-   "snapshots/help-restart.txt"
+   "snapshots/help-start.txt"
   ],
   "help rm": [
-   "snapshots/help-rm.txt"
+   "snapshots/help-models-rm.txt"
   ],
   "help search": [
-   "snapshots/help-search.txt"
+   "snapshots/help-models-search.txt"
   ],
   "help select": [
-   "snapshots/help-select.txt"
+   "snapshots/help-models-select.txt"
   ],
   "help setup": [
    "snapshots/help-setup.txt"
@@ -391,7 +391,7 @@
    "snapshots/help-slots.txt"
   ],
   "help spec": [
-   "snapshots/help-spec.txt"
+   "snapshots/help-models-spec.txt"
   ],
   "help start": [
    "snapshots/help-start.txt"
@@ -403,13 +403,13 @@
    "snapshots/help-status.txt"
   ],
   "help stop": [
-   "snapshots/help-stop.txt"
+   "snapshots/help-start.txt"
   ],
   "help telemetry": [
    "snapshots/help-telemetry.txt"
   ],
   "help top": [
-   "snapshots/help-top.txt"
+   "snapshots/help-telemetry.txt"
   ],
   "help tune": [
    "snapshots/help-tune.txt"
@@ -418,13 +418,13 @@
    "snapshots/help-uninstall.txt"
   ],
   "help unload": [
-   "snapshots/help-unload.txt"
+   "snapshots/help-load.txt"
   ],
   "help update": [
    "snapshots/help-update.txt"
   ],
   "help upgrades": [
-   "snapshots/help-upgrades.txt"
+   "snapshots/help-models-upgrades.txt"
   ],
   "help usage": [
    "snapshots/help-usage.txt"

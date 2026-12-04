@@ -152,6 +152,9 @@ chat.chat.input.setPlainText("with a key")
 chat.chat.send()
 wait_for(lambda: chat.chat.stream is None and seen_requests, 10000)
 t("the GUI authenticates to the router", seen_requests and (seen_requests[-1]["auth"] or "").startswith("Bearer sk-"))
+# The page must know it is on lan now (its read is asynchronous), or
+# choosing local again looks like no change; a slow machine shows the race.
+wait_for(lambda: access.current_mode() == "lan", 10000)
 access.group.button(0).setChecked(True)
 access.apply()
 idle(ctx)

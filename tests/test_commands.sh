@@ -380,16 +380,23 @@ snap setup-unknown setup --frobnicate
 echo "Help and version"
 snap version version
 snap help help
-# Every topic name and alias that help_topic answers to.
-topics=$(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from halo.helptext import TOPICS
-print("\n".join(sorted({n for k in TOPICS for n in k.split("|")} | {"readme", "models-readme"})))' "$repo/src")
-for t in $topics; do snap "help-$t" help "$t"; done
+# Every topic is recorded once, under its first name; each other name it
+# answers to must print exactly the same.
+while IFS='|' read -r primary aliases; do
+  snap "help-$primary" help "$primary"
+  for a in ${aliases//|/ }; do
+    expect "help $a is help $primary" "$(run help "$a")" "$(run help "$primary")"
+  done
+done < <(PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from halo.helptext import TOPICS
+print("\n".join(sorted(TOPICS)))' "$repo/src")
 snap help-unknown help nosuchtopic
-for c in setup models bench export profile logs; do snap "help-flag-$c" "$c" --help; done
+for c in setup models bench export profile logs; do
+  expect "$c --help is help $c" "$(run "$c" --help)" "$(run help "$c")"
+done
 
 snap version-flag --version
 snap help-short -h
-snap help-long --help
+expect "--help is -h" "$(run --help)" "$(run -h)"
 
 echo "GUI entry point"
 if /usr/bin/python3 -c 'import PyQt6.QtWidgets' 2>/dev/null; then
