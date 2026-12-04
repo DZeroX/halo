@@ -3,6 +3,7 @@ rc=0
 isError=false
 --- result
 {
+  "engine": "stable-diffusion.cpp",
   "files": [
     "SB/home/mcp/STAMP-a-lighthouse.png"
   ],

@@ -677,6 +677,9 @@
   ],
   "setting HALO_SWARM_PORT": [
    "test_studio.py: HALO_SWARM_PORT"
+  ],
+  "setting HALO_GEN_BACKEND": [
+   "test_studio.py: HALO_GEN_BACKEND"
   ]
  }
 }

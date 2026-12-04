@@ -26,7 +26,22 @@ def check(ok, detail=None, line=0):
         print("  FAIL  line %d: %s" % (line, detail if detail is not None else "assertion failed"))
 
 
+def isolate_systemd(sb):
+    """A systemctl that answers "inactive" and does nothing, first on PATH, and
+    no route to the user bus: halo calls here restart the service when it is
+    active, and must never reach the real one."""
+    stub = os.path.join(sb, "stub-systemctl")
+    os.makedirs(stub, exist_ok=True)
+    with open(os.path.join(stub, "systemctl"), "w") as fh:
+        fh.write('#!/bin/sh\ncase " $* " in *" is-active "*|*" is-enabled "*|*" show "*) exit 3 ;; esac\nexit 0\n')
+    os.chmod(os.path.join(stub, "systemctl"), 0o755)
+    os.environ["PATH"] = stub + os.pathsep + os.environ.get("PATH", "")
+    for var in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
+        os.environ.pop(var, None)
+
+
 sys.argv[1:] = [REPO, tempfile.mkdtemp(prefix="halo-upstream.")]
+isolate_systemd(sys.argv[2])
 try:
     import contextlib
     import io

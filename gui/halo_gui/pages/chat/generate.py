@@ -220,9 +220,6 @@ class GenTab(QWidget):
         slot = self.slot.currentText()
         if not prompt or not slot or self.job:
             return
-        if self.missing_server():
-            self.check_server()
-            return
         h, gen = self.halo()
         if not h:
             self.status.setText("error: this halo is too old for generation; update it")
@@ -240,8 +237,14 @@ class GenTab(QWidget):
             opts["image"] = self.input_path
         try:
             self.body = gen.build_body(h, slot, opts)
+            engine = gen.choose_engine(h, slot, self.body)
         except gen.GenError as e:
             self.status.setText("error: %s" % e)
+            return
+        if engine == "comfyui":
+            return self.run_comfy(h, gen, slot)
+        if self.missing_server():
+            self.check_server()
             return
         self.cancelled = False
         self.job_slot = slot
@@ -307,7 +310,53 @@ class GenTab(QWidget):
         return any(isinstance(r, dict) and r.get("model") == self.job_key and r.get("state", "ready") in states
                    for r in running)
 
+    def run_comfy(self, h, gen, slot):
+        """The job on ComfyUI (faster here), through halo's own runner on a
+        worker thread: the timer shows its progress, Stop sets the flag it
+        checks."""
+        from ...core import run_async
+        self.cancelled = False
+        self.job, self.job_slot, self.job_key = "comfy", slot, None
+        self.comfy_text = "loading ComfyUI (the other modes unload first)"
+        self.go.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.started = time.time()
+        self.status.setText("Starting… %s" % self.comfy_text)
+        body = self.body
+
+        def progress(st):
+            self.comfy_text = gen.progress_text(st)
+
+        def work():
+            try:
+                job = gen.run_job(h, slot, body, "comfyui", progress, lambda: self.cancelled)
+                return True, gen.save(h, slot, body, job)
+            except (gen.GenError, OSError) as e:
+                return False, str(e)
+
+        def done(result):
+            if self.job != "comfy":
+                return
+            ok, value = result
+            if not ok:
+                return self.finish("cancelled" if self.cancelled else "error: %s" % value)
+            self.files = value
+            self.show_result(value)
+            self.finish("%d file(s) in %.0fs with ComfyUI, seed %s: %s" % (
+                len(value), time.time() - self.started, body["seed"], os.path.dirname(value[0])))
+
+        def crashed(text):
+            if self.job == "comfy":
+                self.finish("error: %s" % (text.strip().splitlines() or ["generation failed"])[-1])
+
+        self.timer.start()
+        run_async(work, done, crashed)
+
     def poll(self):
+        if self.job == "comfy":
+            self.status.setText("%s%s  (%.0fs)" % ("cancelling… " if self.cancelled else "", self.comfy_text,
+                                                   time.time() - self.started))
+            return
         # "saving": the finished job's files are being written off the UI thread.
         if not self.job or self.job in ("pending", "saving") or self.polling:
             return
@@ -408,6 +457,8 @@ class GenTab(QWidget):
         if self.job == "saving":
             return                  # finished already; only the files are being written
         self.cancelled = True
+        if self.job == "comfy":
+            return                  # the runner sees the flag and cancels the queued prompts
         jid = self.job
         self.status.setText("cancelling…")
         if jid == "pending":

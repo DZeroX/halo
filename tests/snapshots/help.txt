@@ -53,7 +53,7 @@ halo 3.2 - local LLM stack for AMD Strix Halo on CachyOS
   Using it
     ask <slot> [prompt]  Ask a local model; the prompt can come on stdin
     image <prompt>       Make a picture (PNG in ~/Pictures/halo)
-    video <prompt>       Make a clip with sound (AVI in ~/Videos/halo)
+    video <prompt>       Make a clip with sound (in ~/Videos/halo)
     mode [text|image|video]   Which mode is loaded; switch ahead of time
     swarm                The image and video studio: SwarmUI on ComfyUI
     export <client>      Config for pi, opencode, aider, continue, openwebui,

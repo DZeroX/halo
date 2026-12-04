@@ -916,7 +916,7 @@
       "swebench": null,
       "swebench_source": null,
       "needs_fork": false,
-      "note": "MiniMax-H3-Image (pruned, Unsloth Q8_0), second among open-weights models on Artificial Analysis's text-to-image board and the fastest of six benchmarked here: 21 s per 1024x1024 image in 6 steps, against 36 s for Z-Image-Turbo, 45 s for Qwen-Image-2.1-Turbo, 55 s for FLUX.3 Image Klein and 66 s for Krea 2 Turbo (Q4 is no faster than Q8 on this GPU). Text encoder: the Ultra-Heretic abliteration of MiniMax-H3's Qwen3-VL-32B encoder (Q6_K), so prompts are not softened; its pictures stay closest to the stock encoder's of the abliterations tried. The diffusion weights are not abliterated: content the model never learned needs a LoRA. Three parts, each from its repo. Needs halo setup --sd-only and a slot of kind image.",
+      "note": "MiniMax-H3-Image (pruned, Unsloth Q8_0), second among open-weights models on Artificial Analysis's text-to-image board and the fastest of six benchmarked here on stable-diffusion.cpp: 21 s per 1024x1024 image in 6 steps, against 36 s for Z-Image-Turbo, 45 s for Qwen-Image-2.1-Turbo, 55 s for FLUX.3 Image Klein and 66 s for Krea 2 Turbo (Q4 is no faster than Q8 on this GPU). On the studio's ComfyUI, which halo image uses when installed: 16 s (11 s when the prompt repeats), against 19 s on stable-diffusion.cpp, both measured at full power on 2026-12-04. Text encoder: the Ultra-Heretic abliteration of MiniMax-H3's Qwen3-VL-32B encoder (Q6_K), so prompts are not softened; its pictures stay closest to the stock encoder's of the abliterations tried. The diffusion weights are not abliterated: content the model never learned needs a LoRA. Three parts, each from its repo. Needs halo setup --sd-only and a slot of kind image.",
       "discover": [
         "MiniMax-H3-Image"
       ],
@@ -936,7 +936,7 @@
       "bytes": 43840184320,
       "quant": "Q8_0",
       "args": "--steps 6 --cfg-scale 1.0 --sampling-method euler --sigmas minimax-h3-image",
-      "measured_s": 21.1,
+      "measured_s": 16,
       "peak_gib": 41.2,
       "uncensored": true,
       "gen_defaults": {
@@ -955,7 +955,7 @@
       "swebench": null,
       "swebench_source": null,
       "needs_fork": false,
-      "note": "HyperFlow H3 Flash: MiniMax-H3 (first among open-weights models on Artificial Analysis's text-to-video board) distilled to a 14B model that samples in 4 steps. Video and stereo sound together; describe the sound in the prompt. Measured here: 5.5 minutes per 5 s clip at 768x432 (24 fps, with sound), against 27 minutes for the full MiniMax-H3 and 3.4 minutes for LTX-2.5 distilled; 4 steps look as good as 6 and are 27% faster. Same Ultra-Heretic abliterated text encoder as minimax-h3-image. Four parts, each from its repo. Needs halo setup --sd-only and a slot of kind video.",
+      "note": "HyperFlow H3 Flash: MiniMax-H3 (first among open-weights models on Artificial Analysis's text-to-video board) distilled to a 14B model that samples in 4 steps. Video and stereo sound together; describe the sound in the prompt. Measured here: 2.8 minutes per 5 s clip at 768x432 (24 fps, with sound) on the studio's ComfyUI, which halo video uses when installed, and 5.8 minutes on stable-diffusion.cpp (2026-12-04, full power), against 27 minutes for the full MiniMax-H3 and 3.4 minutes for LTX-2.5 distilled on stable-diffusion.cpp; 4 steps look as good as 6 and are 27% faster. Same Ultra-Heretic abliterated text encoder as minimax-h3-image. Four parts, each from its repo. Needs halo setup --sd-only and a slot of kind video.",
       "discover": [
         "hyperflow-h3-flash"
       ],
@@ -979,7 +979,7 @@
       "bytes": 41387671080,
       "quant": "Q8_0",
       "args": "--sampling-method euler --cfg-scale 1 --sigmas hyperflow-h3-flash-4",
-      "measured_s": 330,
+      "measured_s": 167,
       "peak_gib": 42.1,
       "uncensored": true,
       "gen_defaults": {
@@ -1001,7 +1001,7 @@
       "swebench": null,
       "swebench_source": null,
       "needs_fork": false,
-      "note": "LTX-2.5 distilled (Lightricks, Unsloth Q8_0): the fastest video model here, about 3.4 minutes per 5 s clip at 768x432 with sound, at some cost in prompt following against hyperflow-h3-flash. Its Gemma 4 text encoder has no abliterated build. The VAE decodes in tiles: decoded whole, a 5 s clip runs one GPU dispatch past the kernel's compute timeout and the GPU resets. Four parts. Needs halo setup --sd-only and a slot of kind video.",
+      "note": "LTX-2.5 distilled (Lightricks, Unsloth Q8_0): the fastest video model on stable-diffusion.cpp (HyperFlow on ComfyUI is faster), about 3.4 minutes per 5 s clip at 768x432 with sound, at some cost in prompt following against hyperflow-h3-flash. Its Gemma 4 text encoder has no abliterated build. The VAE decodes in tiles: decoded whole, a 5 s clip runs one GPU dispatch past the kernel's compute timeout and the GPU resets. Four parts. Needs halo setup --sd-only and a slot of kind video.",
       "discover": [
         "LTX-2.5"
       ],

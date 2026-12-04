@@ -45,6 +45,9 @@ KEYS = [
      "address the endpoint binds (halo expose); every request needs an API key"),
     ("HALO_UPSTREAM_PORT", "portopt", "service", False,
      "first port for model processes (llama-swap's startPort; default 5800); change it to run a second router"),
+    ("HALO_GEN_BACKEND", "enum:auto|comfyui|sdcpp", "studio", False,
+     "engine for halo image and video: auto (ComfyUI when the studio is installed and knows the model; faster "
+     "here), comfyui, or sdcpp (stable-diffusion.cpp)"),
     ("HALO_COMFY_PORT", "portopt", "studio", False,
      "port of the studio's ComfyUI (halo swarm; default 8188); SwarmUI connects to it directly"),
     ("HALO_SWARM_PORT", "portopt", "studio", False, "port SwarmUI serves on (halo swarm; default 7801), on loopback only"),

@@ -33,7 +33,7 @@ class Unloaded(GenError):
     """The job's model was unloaded under it."""
 
 
-EXT = {"png": "png", "jpeg": "jpg", "webp": "webp", "webm": "webm", "avi": "avi"}
+EXT = {"png": "png", "jpeg": "jpg", "webp": "webp", "webm": "webm", "avi": "avi", "mp4": "mp4"}
 
 
 def gen_slots(h: Halo, kind: str) -> list[str]:
@@ -309,6 +309,11 @@ def loaded(h: Halo, slot: str) -> bool | None:
     """Whether the router still has the slot's process; None when it cannot
     say. A request through /upstream would load it again, so a job whose
     model was unloaded must not be polled there."""
+    return loaded_key(h, S.swap_key(h, slot))
+
+
+def loaded_key(h: Halo, key: str) -> bool | None:
+    """loaded() for a router process by its id."""
     try:
         doc = _call(h, "GET", "/running", timeout=10)
     except GenError:
@@ -316,7 +321,6 @@ def loaded(h: Halo, slot: str) -> bool | None:
     running = doc.get("running")
     if not isinstance(running, list):
         return None
-    key = S.swap_key(h, slot)
     # A process that is stopping is on its way out; asking it anything through
     # /upstream would start it again.
     return any(isinstance(r, dict) and r.get("model") == key and r.get("state", "ready") in ("ready", "starting")
@@ -536,16 +540,19 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
     images = res.get("images") if isinstance(res.get("images"), list) else []
     blobs = [res.get("b64_json")] if kind == "video" else [i.get("b64_json") if isinstance(i, dict) else None
                                                           for i in images]
-    if not blobs or not all(isinstance(b, str) and b for b in blobs):
+    datas = []
+    if isinstance(job.get("_data"), list) and job["_data"]:
+        datas = list(job["_data"])        # ComfyUI's files, read already (comfy.run)
+    elif not blobs or not all(isinstance(b, str) and b for b in blobs):
         # Every entry or none: a dropped one would shift the seeds the
         # sidecars record (image i is seed + i).
         raise GenError("the job finished without usable output")
-    datas = []
-    for b in blobs:   # all decoded before anything is written: never half a batch
-        try:
-            datas.append(base64.b64decode(re.sub(r"\s+", "", b), validate=True))
-        except (ValueError, TypeError):
-            raise GenError("the server's output is not valid base64") from None
+    else:
+        for b in blobs:   # all decoded before anything is written: never half a batch
+            try:
+                datas.append(base64.b64decode(re.sub(r"\s+", "", b), validate=True))
+            except (ValueError, TypeError):
+                raise GenError("the server's output is not valid base64") from None
     # Only a known format becomes a file extension (a name from the server
     # with a slash would leave the folder); an unknown one falls back to what
     # halo asked for, so a finished job is never thrown away.
@@ -561,7 +568,7 @@ def save(h: Halo, slot: str, body: dict[str, Any], job: dict[str, Any], out: str
             # named after what halo asked for, so say what it really holds.
             **({"server_format": str(server_fmt)[:40]}
                if server_fmt and not (isinstance(server_fmt, str) and server_fmt in EXT) else {}),
-            "seconds": _elapsed(job),
+            "seconds": _elapsed(job), "engine": job.get("engine") or "stable-diffusion.cpp",
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     paths: list[str] = []
     try:
@@ -626,12 +633,48 @@ def generate(h: Halo, kind: str, opts: dict[str, Any], slot: str = "", out: str 
     slot = pick_slot(h, kind, slot)
     if S.slot_model_path(h, slot) is None:
         raise GenError("%s's model is not downloaded. Get it with: halo models pull %s" % (slot, slot))
-    miss = S.slot_server_missing(h, slot)
-    if miss:
-        raise GenError("%s needs %s, which is not built yet. Build it with: %s" % (slot, miss, S.server_build_hint(miss)))
     body = build_body(h, slot, opts)
+    engine = choose_engine(h, slot, body)
+    if engine == "sdcpp":
+        miss = S.slot_server_missing(h, slot)
+        if miss:
+            raise GenError("%s needs %s, which is not built yet. Build it with: %s"
+                           % (slot, miss, S.server_build_hint(miss)))
     check_out(out, body, True, h, S.slot_kind(h, slot))
-    job = run(h, slot, body, on_progress, should_cancel)
+    job = run_job(h, slot, body, engine, on_progress, should_cancel)
     files = save(h, slot, body, job, out)
     return {"slot": slot, "model": S.selected_for_slot(h, slot), "files": files, "seed": body["seed"],
-            "seconds": _elapsed(job)}
+            "seconds": _elapsed(job), "engine": job.get("engine") or "stable-diffusion.cpp"}
+
+
+def choose_engine(h: Halo, slot: str, body: dict[str, Any]) -> str:
+    """"comfyui" or "sdcpp" for a request, by HALO_GEN_BACKEND: auto (the
+    default) takes ComfyUI, faster here, when it is installed and has a
+    workflow for the model and options; comfyui insists; sdcpp never uses
+    it. A video for ComfyUI is saved as MP4 (with sound unless --no-audio)."""
+    from . import comfy
+    want = h.var("HALO_GEN_BACKEND", "auto") or "auto"
+    if want == "sdcpp":
+        return "sdcpp"
+    why = comfy.unsupported(h, slot, body)
+    if why:
+        if want == "comfyui":
+            raise GenError("HALO_GEN_BACKEND=comfyui, but %s" % why)
+        return "sdcpp"
+    if S.slot_kind(h, slot) == "video":
+        # One container either way on ComfyUI: MP4, silent with --no-audio.
+        body["audio"] = body.get("output_format") != "webm"
+        body["output_format"] = "mp4"
+    return "comfyui"
+
+
+def run_job(h: Halo, slot: str, body: dict[str, Any], engine: str,
+            on_progress: Callable[[dict[str, Any]], None] | None = None,
+            should_cancel: Callable[[], bool] | None = None) -> dict[str, Any]:
+    """run() on the chosen engine; the job document says which made it."""
+    if engine == "comfyui":
+        from . import comfy
+        job = comfy.run(h, slot, body, on_progress, should_cancel)
+        job["engine"] = "ComfyUI"
+        return job
+    return run(h, slot, body, on_progress, should_cancel)

@@ -795,7 +795,7 @@ halo slots add video --kind video     && halo models select video hyperflow-h3-f
 halo models pull image video && halo restart
 
 halo image "a lighthouse in a storm, oil painting"          # ~/Pictures/halo/*.png
-halo video "a corgi surfing at sunset, waves and gulls"     # ~/Videos/halo/*.avi, with sound
+halo video "a corgi surfing at sunset, waves and gulls"     # ~/Videos/halo/, with sound
 halo mode                                                   # text, image, video or idle
 ```
 
@@ -814,8 +814,11 @@ recording the prompt, seed, model and settings. They never replace a file:
 default to the model's own settings from the catalog. `--seed` repeats a
 result, `--image` starts from a picture (for video, the first frame) and
 `--ref` gives an editing model reference pictures. See `halo help image` and
-`halo help video`. Clips with sound are AVI, because sd-server's WebM encoder
-is silent; `--no-audio` writes WebM.
+`halo help video`. With the studio installed (below), both run on its ComfyUI,
+which is faster here, and clips are MP4. On stable-diffusion.cpp, clips with
+sound are AVI, because sd-server's WebM encoder is silent, and `--no-audio`
+writes WebM. `HALO_GEN_BACKEND` picks the engine: `auto` (the default),
+`comfyui` or `sdcpp`.
 
 Clients can call the same server directly. `/v1/images/generations` is the
 OpenAI-style route for images, using the slot name as the model. Both kinds
@@ -871,8 +874,12 @@ halo swarm                  # opens http://127.0.0.1:7801
 halo swarm stop             # frees the GPU for text again
 ```
 
-`halo image` and `halo video` are for prompts and scripts; the studio is for
-working by hand: SwarmUI's Generate tab for pictures, and ComfyUI's node editor
+Once installed, the studio's ComfyUI also runs `halo image`, `halo video`, the
+app's Images and Video tabs and the MCP tools, because it is faster here (below).
+stable-diffusion.cpp stays for other models, for `--ref`, for video from a
+first or last frame (ComfyUI would read those pictures with the text encoder's
+vision part, which the uncensored encoder lacks), and when
+`HALO_GEN_BACKEND=sdcpp`. The studio itself is for working by hand: SwarmUI's Generate tab for pictures, and ComfyUI's node editor
 (SwarmUI's Comfy Workflow tab) for video and anything else, such as editing,
 inpainting, upscaling and control. It uses the same weights as your image and
 video slots, linked under `~/.local/share/halo/studio/models` rather than
@@ -885,14 +892,14 @@ text, image and video models, and asking for any of them unloads ComfyUI.
 SwarmUI connects to ComfyUI directly (`HALO_COMFY_PORT`, 8188), so ComfyUI has
 no idle timeout; `halo swarm stop` or another mode unloads it.
 
-Measured on this machine, warm:
+Measured on this machine at full power (on AC, performance profile), warm:
 
-| | stable-diffusion.cpp, Vulkan (`halo image`, `halo video`) | ComfyUI, ROCm 10.2 (the studio) |
+| | stable-diffusion.cpp, Vulkan | ComfyUI, ROCm 10.2 |
 |---|---|---|
-| MiniMax-H3-Image, 1024×1024, 6 steps | 21 s | 29 s |
-| HyperFlow H3 Flash, 5 s at 768×432 with sound | 5.5 min | 6.5 min |
+| MiniMax-H3-Image, 1024×1024, 6 steps | 19 s | 16 s (11 s when the prompt repeats) |
+| HyperFlow H3 Flash, 5 s at 768×432 with sound | 5.8 min | 2.8 min |
 
-That is why halo's own commands stay on stable-diffusion.cpp. ComfyUI runs
+ComfyUI runs
 halo's GGUF weights with a few patches of halo's (`comfyui_nodes/halo_nodes.py`):
 it recognises the text-only uncensored encoder, supplies the image model's
 sampling config that the GGUF lacks, and dequantises the diffusion model once

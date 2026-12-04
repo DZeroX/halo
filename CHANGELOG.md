@@ -24,12 +24,22 @@ at http://127.0.0.1:7801. Pictures come from SwarmUI's Generate tab, with
 halo's uncensored text encoder (SwarmUI downloads nothing); video from the
 HyperFlow workflows under `halo/` in its Comfy Workflow tab. `halo swarm stop`
 frees the GPU again. The app's Images and Video tabs have an Open SwarmUI
-button. `halo image`, `halo video` and MCP stay on stable-diffusion.cpp, which
-is faster here (21 s against 29 s per 1024x1024 picture, 5.5 against 6.5
-minutes per 5 s clip). halo patches ComfyUI to run halo's GGUF weights
+button. halo patches ComfyUI to run halo's GGUF weights
 (`comfyui_nodes/halo_nodes.py`); without its dequantise-once patch a picture
 took 37 s. New settings: `HALO_COMFY_PORT` (8188) and `HALO_SWARM_PORT`
 (7801). The uninstaller removes the studio and its unit.
+
+**halo image and halo video run on ComfyUI when the studio is installed.**
+Measured at full power, it is faster here: 16 s against 19 s per 1024x1024
+MiniMax-H3 picture (11 s when the prompt repeats), 2.8 against 5.8 minutes per
+5 s HyperFlow clip. The request, the files, their names and sidecars stay as
+before (the sidecar now names the `engine`); clips from ComfyUI are MP4, silent
+with `--no-audio`. The app's Images and Video tabs, `halo mode image|video` and
+the MCP tools follow. stable-diffusion.cpp still serves models without a
+ComfyUI workflow (LTX-2.5), `--ref`, video from `--image`/`--end-image`, and everything with
+`HALO_GEN_BACKEND=sdcpp` (`comfyui` insists on ComfyUI; `auto` is the default).
+Earlier comparisons that favoured stable-diffusion.cpp were taken while the GPU
+was power-capped after several suspends.
 
 **Fixes from a project sweep.**
 - An image or video job started in the app keeps its model marked busy while the model loads; before, `halo guard` could unload a model whose cold load took longer than 30 s.

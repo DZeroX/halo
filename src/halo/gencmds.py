@@ -212,6 +212,20 @@ def cmd_mode(h: Halo, args: list[str]) -> None:
         raise o.die("no downloaded %s slot to load" % ("chat" if want == "text" else want))
     if state[0] and state[0] != [want]:
         o.note("leaving %s mode: its models unload first" % " and ".join(state[0]))
+    if want in S.GEN_KINDS:
+        from . import gen
+        from .studio import load_comfy
+        try:
+            engines = {gen.choose_engine(h, s, {}) for s in slots}
+        except gen.GenError as e:
+            raise o.die(str(e)) from None
+        if engines == {"comfyui"}:
+            # halo image and video run on ComfyUI here: load that.
+            o.say("Loading ComfyUI (it runs %s here)" % want)
+            load_comfy(h)
+            if not h.json:
+                o.ok("%s mode (ComfyUI)" % want)
+            return
     for s in slots:
         cmd_load(h, [s])
     if not h.json:

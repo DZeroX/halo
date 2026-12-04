@@ -56,7 +56,7 @@ OVERVIEW = """\
   {B}Using it{R}
     ask <slot> [prompt]  Ask a local model; the prompt can come on stdin
     image <prompt>       Make a picture (PNG in ~/Pictures/halo)
-    video <prompt>       Make a clip with sound (AVI in ~/Videos/halo)
+    video <prompt>       Make a clip with sound (in ~/Videos/halo)
     mode [text|image|video]   Which mode is loaded; switch ahead of time
     swarm                The image and video studio: SwarmUI on ComfyUI
     export <client>      Config for pi, opencode, aider, continue, openwebui,
@@ -290,6 +290,7 @@ limit on how much context is useful.
   HALO_PRELOAD           1 loads chat models at start       (0)
   HALO_LISTEN            bind address; see 'halo expose'    (127.0.0.1)
   HALO_UPSTREAM_PORT     first port for model processes     (5800)
+  HALO_GEN_BACKEND       image/video engine: auto|comfyui|sdcpp  (auto)
   HALO_COMFY_PORT        the studio's ComfyUI port          (8188)
   HALO_SWARM_PORT        the studio's SwarmUI port          (7801)
   HALO_GUARD_TEMP_C      guard: unload above this GPU temp  (off)
@@ -905,8 +906,12 @@ slot's model.
 {B}           [--end-image LAST] [--no-audio] [--lora NAME[:WEIGHT]] [-o PATH]{R}
 
 Makes a clip with your video slot's model, with a soundtrack when the model
-makes one (describe the sound in the prompt). Clips with sound are AVI;
---no-audio writes a silent WebM. Files go to ~/Videos/halo with a JSON file
+makes one (describe the sound in the prompt). On ComfyUI (the studio's
+engine, used when installed; see HALO_GEN_BACKEND) clips are MP4, silent with
+--no-audio; on stable-diffusion.cpp clips with sound are AVI and --no-audio
+writes a silent WebM. --image and --end-image always run on
+stable-diffusion.cpp (ComfyUI would need the encoder's vision part, which the
+uncensored one lacks). Files go to ~/Videos/halo with a JSON file
 beside each, unless -o names a file or a directory (never replacing a file,
 its .json included). --image animates a
 picture (the first frame); --end-image sets the last one. --lora works as
@@ -1184,10 +1189,12 @@ never changes power profiles or anything system-wide.
     'swarm': """\
 {B}halo swarm [open|start|stop|status] [--no-browser]{R}
 
-The image and video studio: SwarmUI on ComfyUI, for working by hand. halo's
-own path (halo image, halo video, the app's tabs, MCP) stays on
-stable-diffusion.cpp, which is faster here; the studio adds editing,
-inpainting, upscaling, control and ComfyUI's whole node editor.
+The image and video studio: SwarmUI on ComfyUI, for working by hand. Once it
+is installed, halo image, halo video, the app's tabs and MCP run on its
+ComfyUI too, which is faster here than stable-diffusion.cpp (that stays for
+other models, --ref, and video from a first or last frame; HALO_GEN_BACKEND
+chooses). The studio adds
+editing, inpainting, upscaling, control and ComfyUI's whole node editor.
 
   open    (the default) get it ready and open it in the browser
   start   the same, without the browser
@@ -1215,9 +1222,9 @@ http://127.0.0.1:7801.
   ComfyUI stays loaded until another mode is asked for or you stop it; it
   has no idle timeout, as SwarmUI talks to it directly (on HALO_COMFY_PORT,
   8188), not through the router.
-  On this machine a 1024x1024 MiniMax-H3 picture takes about 29 s in the
-  studio and 21 s with halo image; a 5 s HyperFlow clip about 6.5 and 5.5
-  minutes.
+  On this machine, at full power: a 1024x1024 MiniMax-H3 picture takes
+  about 16 s on ComfyUI (11 s when the prompt repeats) against 19 s on
+  stable-diffusion.cpp; a 5 s HyperFlow clip about 2.8 against 5.8 minutes.
   halo patches ComfyUI to read halo's GGUF weights (comfyui_nodes/halo_nodes.py).
   SwarmUI's settings are its own: change them in its Server tab.
 """,

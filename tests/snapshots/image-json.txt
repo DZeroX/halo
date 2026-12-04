@@ -8,7 +8,8 @@ rc=0
     "SB/out/cat.png"
   ],
   "seed":N,
-  "seconds": 1.5
+  "seconds": 1.5,
+  "engine": "stable-diffusion.cpp"
 }
 --- stderr
 

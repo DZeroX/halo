@@ -29,7 +29,22 @@ def t(name, ok, detail=""):
         print("  FAIL  %s  %s" % (name, detail))
 
 
+def isolate_systemd(sb):
+    """A systemctl that answers "inactive" and does nothing, first on PATH, and
+    no route to the user bus: halo calls here restart the service when it is
+    active, and must never reach the real one."""
+    stub = os.path.join(sb, "stub-systemctl")
+    os.makedirs(stub, exist_ok=True)
+    with open(os.path.join(stub, "systemctl"), "w") as fh:
+        fh.write('#!/bin/sh\ncase " $* " in *" is-active "*|*" is-enabled "*|*" show "*) exit 3 ;; esac\nexit 0\n')
+    os.chmod(os.path.join(stub, "systemctl"), 0o755)
+    os.environ["PATH"] = stub + os.pathsep + os.environ.get("PATH", "")
+    for var in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"):
+        os.environ.pop(var, None)
+
+
 sb = tempfile.mkdtemp(prefix="halo-studio.")
+isolate_systemd(sb)
 for var in [v for v in os.environ if v.startswith("HALO_")]:
     os.environ.pop(var)
 os.environ.update({"HOME": sb + "/home", "XDG_CONFIG_HOME": sb + "/cfg", "XDG_DATA_HOME": sb + "/data",
@@ -221,6 +236,130 @@ try:
     except studio.StudioFailed:
         refused = True
     t("a folder with other files is refused, not overwritten", refused and os.path.isfile(other + "/something"))
+
+    # 9. halo image and video on ComfyUI, through a fake router that answers
+    # like ComfyUI behind /upstream/comfyui: it records each workflow and
+    # "renders" a file into the studio's output folder.
+    import http.server
+    import threading
+
+    from halo import gen
+    upstream.shipped = lambda _h: {}
+    seen, fail = [], {"next": False}
+
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def send(self, obj, status=200):
+            b = json.dumps(obj).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            if self.path == "/running":
+                return self.send({"running": [{"model": "comfyui", "state": "ready"}]})
+            pid = self.path.rsplit("/", 1)[-1]
+            wf = next((w for p, w in seen if p == pid), None)
+            if wf is None:
+                return self.send({})
+            if fail["next"]:
+                return self.send({pid: {"status": {"status_str": "error", "messages": [
+                    ["execution_error", {"node_type": "KSampler", "exception_message": "out of memory"}]]}}})
+            save = next(n for n in wf.values() if n["class_type"] in ("SaveImage", "SaveVideo"))
+            sub, base = save["inputs"]["filename_prefix"].rsplit("/", 1)
+            name = "%s_00001_.%s" % (base, "png" if save["class_type"] == "SaveImage" else "mp4")
+            write("%s/studio/output/%s/%s" % (data, sub, name), "media-" + pid)
+            self.send({pid: {"status": {"status_str": "success"},
+                             "outputs": {"save": {"images": [{"filename": name, "subfolder": sub, "type": "output"}]}}}})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            if self.path.endswith("/prompt"):
+                pid = "p%d" % len(seen)
+                seen.append((pid, body["prompt"]))
+                return self.send({"prompt_id": pid})
+            self.send({})
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    os.environ["HALO_PORT"] = str(srv.server_address[1])
+    write(cfg + "/slots.conf", 'SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"\n'
+          'SLOT_image="minimax-h3-image"\nSLOT_video="hyperflow-h3-flash"\n')
+    out = sb + "/out"
+    os.makedirs(out)
+    h = Halo({})
+    res = gen.generate(h, "image", {"prompt": "a fox", "seed": 10, "n": 2}, out=out)
+    t("a picture runs on ComfyUI when the studio has its model", res["engine"] == "ComfyUI", res)
+    t("one workflow per picture, seeds counted on", [w["sample"]["inputs"]["seed"] for _p, w in seen] == [10, 11])
+    wf = seen[0][1]
+    t("the catalog's steps and guidance", wf["sample"]["inputs"]["steps"] == 6 and wf["sample"]["inputs"]["cfg"] == 1.0)
+    t("halo's GGUF files, the uncensored encoder by its own name",
+      wf["unet"]["inputs"]["unet_name"] == "minimax_h3_image_pruned-Q8_0.gguf"
+      and wf["clip"]["inputs"]["clip_name"] == enc and wf["clip"]["class_type"] == "CLIPLoaderGGUF")
+    t("the VAE from the shared folder", wf["vae"]["inputs"]["vae_name"] == "MiniMaxH3/minimax_h3_image_vae_fp16.safetensors")
+    t("saved as halo saves, with sidecars naming the engine", len(res["files"]) == 2 and all(
+        json.load(open(os.path.splitext(f)[0] + ".json"))["engine"] == "ComfyUI" for f in res["files"]))
+    t("the file holds ComfyUI's output", open(res["files"][1]).read() == "media-p1")
+    t("ComfyUI's copies are removed", not any(files for _d, _s, files in os.walk(data + "/studio/output")))
+
+    seen.clear()
+    pic = sb + "/start.png"
+    write(pic, "png")
+    res = gen.generate(h, "image", {"prompt": "a fox", "seed": 1, "image": pic, "strength": 0.5}, out=out)
+    wf = seen[0][1]
+    t("--image starts from the picture at --strength", wf["sample"]["inputs"]["denoise"] == 0.5
+      and wf["sample"]["inputs"]["latent_image"] == ["enc", 0] and wf["init"]["class_type"] == "LoadImage")
+    t("and the copy for ComfyUI is cleaned up", not os.path.exists(
+        "%s/studio/ComfyUI/input/%s" % (data, wf["init"]["inputs"]["image"])))
+
+    seen.clear()
+    res = gen.generate(h, "video", {"prompt": "waves", "seed": 3, "frames": 121}, out=out)
+    wf = seen[0][1]
+    t("a clip runs HyperFlow's workflow", res["engine"] == "ComfyUI" and wf["unet"]["class_type"] == "HyperFlowLoader"
+      and wf["sigmas"]["inputs"]["steps"] == 4)
+    t("decoded in tiles (no GPU timeout), with sound", wf["decode"]["class_type"] == "VAEDecodeTiled"
+      and "audio" in wf["video"]["inputs"])
+    t("saved as MP4", res["files"][0].endswith(".mp4"), res["files"])
+    seen.clear()
+    res = gen.generate(h, "video", {"prompt": "waves", "seed": 3, "audio": False}, out=out + "/quiet.mp4")
+    wf = seen[0][1]
+    t("--no-audio leaves the sound out", "audio" not in wf["video"]["inputs"] and "adecode" not in wf)
+    t("and is still an MP4 (-o x.mp4 is accepted)", res["files"] == [out + "/quiet.mp4"], res["files"])
+    vbody = gen.build_body(h, "video", {"prompt": "waves", "image": pic})
+    t("a first frame (it needs the encoder's vision part) goes to stable-diffusion.cpp",
+      gen.choose_engine(h, "video", vbody) == "sdcpp")
+
+    fail["next"] = True
+    try:
+        gen.generate(h, "image", {"prompt": "a fox", "seed": 1}, out=out)
+        why = ""
+    except gen.GenError as e:
+        why = str(e)
+    fail["next"] = False
+    t("a failed prompt says why", "KSampler: out of memory" in why, why)
+
+    # Which engine: HALO_GEN_BACKEND, and what ComfyUI has no workflow for.
+    body = gen.build_body(h, "image", {"prompt": "x"})
+    t("auto takes ComfyUI here", gen.choose_engine(Halo({}), "image", dict(body)) == "comfyui")
+    os.environ["HALO_GEN_BACKEND"] = "sdcpp"
+    t("HALO_GEN_BACKEND=sdcpp keeps stable-diffusion.cpp", gen.choose_engine(Halo({}), "image", dict(body)) == "sdcpp")
+    os.environ["HALO_GEN_BACKEND"] = "auto"
+    t("--ref goes to stable-diffusion.cpp", gen.choose_engine(Halo({}), "image", dict(body, ref_images=["x"])) == "sdcpp")
+    os.unlink(data + "/studio/ComfyUI/main.py")
+    t("without the studio, stable-diffusion.cpp", gen.choose_engine(Halo({}), "image", dict(body)) == "sdcpp")
+    os.environ["HALO_GEN_BACKEND"] = "comfyui"
+    try:
+        gen.choose_engine(Halo({}), "image", dict(body))
+        refused = False
+    except gen.GenError:
+        refused = True
+    t("HALO_GEN_BACKEND=comfyui without the studio is an error", refused)
+    os.environ.pop("HALO_GEN_BACKEND")
+    srv.shutdown()
 finally:
     shutil.rmtree(sb, ignore_errors=True)
 
