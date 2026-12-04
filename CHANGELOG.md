@@ -13,6 +13,24 @@ deleted, and they covered no feature the other suites miss (the inventory
 cites none). `run_all.sh` runs about a third faster, and an output change no
 longer means re-recording a hundred files.
 
+**The image and video studio: SwarmUI on ComfyUI.** `halo setup --swarm-only`
+(or `--with-swarm`) installs ComfyUI with AMD's ROCm 10.2 PyTorch for gfx1151
+and SwarmUI on top of it, all under `~/.local/share/halo/studio` (private
+venv and .NET; nothing system-wide), at versions pinned in
+`upstream.lock.json`. `halo swarm` opens it: it links your image and video
+weights in (nothing is copied), loads ComfyUI through the router as a mode of
+its own (the text, image and video models unload first), and starts SwarmUI
+at http://127.0.0.1:7801. Pictures come from SwarmUI's Generate tab, with
+halo's uncensored text encoder (SwarmUI downloads nothing); video from the
+HyperFlow workflows under `halo/` in its Comfy Workflow tab. `halo swarm stop`
+frees the GPU again. The app's Images and Video tabs have an Open SwarmUI
+button. `halo image`, `halo video` and MCP stay on stable-diffusion.cpp, which
+is faster here (21 s against 29 s per 1024x1024 picture, 5.5 against 6.5
+minutes per 5 s clip). halo patches ComfyUI to run halo's GGUF weights
+(`comfyui_nodes/halo_nodes.py`); without its dequantise-once patch a picture
+took 37 s. New settings: `HALO_COMFY_PORT` (8188) and `HALO_SWARM_PORT`
+(7801). The uninstaller removes the studio and its unit.
+
 **Fixes from a project sweep.**
 - An image or video job started in the app keeps its model marked busy while the model loads; before, `halo guard` could unload a model whose cold load took longer than 30 s.
 - The app's config.env editor reads `export X=1`, `'quoted'` values and trailing comments as halo does.

@@ -33,6 +33,7 @@ PARITY = {
     "image": ("chat", "Images tab"),
     "video": ("chat", "Video tab"),
     "mode": ("chat", "Mode buttons"),
+    "swarm": ("chat", "Images and Video: Open SwarmUI"),
     "apikey": ("access", "API keys: new, copy, revoke"),
     "expose": ("access", "Who can reach the router"),
     "plan": ("slots", "Memory plan line and dialog"),

@@ -11,6 +11,7 @@ OVERVIEW = """\
     setup --with-hf      Same, plus the Hugging Face CLI in a private venv
     setup --whisper-only Build whisper.cpp for speech-to-text slots
     setup --sd-only      Build stable-diffusion.cpp for image and video slots
+    setup --swarm-only   Install the studio (SwarmUI on ComfyUI, ROCm)
     doctor               Read-only report on this machine
     version              halo's version; --json adds llama.cpp and llama-swap
     tune                 Print optional system tuning; applies nothing
@@ -57,6 +58,7 @@ OVERVIEW = """\
     image <prompt>       Make a picture (PNG in ~/Pictures/halo)
     video <prompt>       Make a clip with sound (AVI in ~/Videos/halo)
     mode [text|image|video]   Which mode is loaded; switch ahead of time
+    swarm                The image and video studio: SwarmUI on ComfyUI
     export <client>      Config for pi, opencode, aider, continue, openwebui,
                          litellm, codex, qwen-code, claude-code, env, fish or
                          mcp; --write puts it in place
@@ -101,7 +103,7 @@ OVERVIEW = """\
 
 TOPICS = {
     'setup': """\
-{B}halo setup [--with-hf] [--with-whisper|--whisper-only] [--with-sd|--sd-only]{R}
+{B}halo setup [--with-hf] [--with-whisper|--whisper-only] [--with-sd|--sd-only] [--with-swarm|--swarm-only]{R}
 
 Prepares everything under $HOME. Never calls sudo, never writes outside your
 home directory, never installs packages.
@@ -114,7 +116,8 @@ What it does, in order:
   3. Downloads the pinned llama-swap release and checks its sha256.
   4. Writes the systemd {B}user{R} unit (~/.config/systemd/user).
   5. Installs the model catalog and generates the router config.
-  6. Optionally builds whisper.cpp and stable-diffusion.cpp (below).
+  6. Optionally builds whisper.cpp and stable-diffusion.cpp, and installs
+     the image and video studio (below).
 
 {B}Options{R}
   --with-hf   Also create a private venv at ~/.local/share/halo/venv and
@@ -129,12 +132,18 @@ What it does, in order:
               Also (or only) build stable-diffusion.cpp's server with Vulkan,
               for image and video slots (halo slots add <name> --kind image
               or --kind video).
+  --with-swarm, --swarm-only
+              Also (or only) install the image and video studio: ComfyUI with
+              AMD's ROCm PyTorch for gfx1151, and SwarmUI on top of it (with a
+              private .NET). About 9 GB under ~/.local/share/halo/studio, at
+              the versions pinned in upstream.lock.json. See: halo help swarm
 
 {B}Examples{R}
   halo setup                 {D}# build only; you supply the HF CLI{R}
   halo setup --with-hf       {D}# build and install the downloader too{R}
   halo setup --whisper-only  {D}# add speech to text later, no llama.cpp rebuild{R}
   halo setup --sd-only       {D}# add image and video generation later{R}
+  halo setup --swarm-only    {D}# add the studio (SwarmUI on ComfyUI){R}
 
 {B}Notes{R}
   Idempotent: safe to re-run after installing missing packages.
@@ -281,6 +290,8 @@ limit on how much context is useful.
   HALO_PRELOAD           1 loads chat models at start       (0)
   HALO_LISTEN            bind address; see 'halo expose'    (127.0.0.1)
   HALO_UPSTREAM_PORT     first port for model processes     (5800)
+  HALO_COMFY_PORT        the studio's ComfyUI port          (8188)
+  HALO_SWARM_PORT        the studio's SwarmUI port          (7801)
   HALO_GUARD_TEMP_C      guard: unload above this GPU temp  (off)
   HALO_GUARD_SUSTAIN_S   guard: for this long               (30)
   HALO_GUARD_ON_BATTERY  guard: none|unload-heavy|unload-all (none)
@@ -1168,6 +1179,46 @@ never changes power profiles or anything system-wide.
   halo monitor enable
   halo history --since 86400
   halo guard --once              {D}# check right now{R}
+""",
+    'swarm': """\
+{B}halo swarm [open|start|stop|status] [--no-browser]{R}
+
+The image and video studio: SwarmUI on ComfyUI, for working by hand. halo's
+own path (halo image, halo video, the app's tabs, MCP) stays on
+stable-diffusion.cpp, which is faster here; the studio adds editing,
+inpainting, upscaling, control and ComfyUI's whole node editor.
+
+  open    (the default) get it ready and open it in the browser
+  start   the same, without the browser
+  stop    stop SwarmUI and unload ComfyUI
+  status  what is installed and running (--json for scripts)
+
+Opening it links your image and video weights into the studio (nothing is
+copied), loads ComfyUI through the router, which unloads the text, image and
+video models first (it is a mode of its own), then starts SwarmUI at
+http://127.0.0.1:7801.
+
+{B}In SwarmUI{R}
+  Pictures: the Generate tab, with your image model. It uses halo's
+  uncensored text encoder; SwarmUI downloads nothing.
+  Video: the Comfy Workflow tab, workflows under halo/ (HyperFlow text,
+  picture, and first-and-last-frame to video, at halo's 4 steps).
+  Pictures are saved to ~/Pictures/halo/swarmui.
+
+{B}Examples{R}
+  halo setup --swarm-only    {D}# install it (about 9 GB){R}
+  halo swarm                 {D}# open it{R}
+  halo swarm stop            {D}# free the GPU for text again{R}
+
+{B}Notes{R}
+  ComfyUI stays loaded until another mode is asked for or you stop it; it
+  has no idle timeout, as SwarmUI talks to it directly (on HALO_COMFY_PORT,
+  8188), not through the router.
+  On this machine a 1024x1024 MiniMax-H3 picture takes about 29 s in the
+  studio and 21 s with halo image; a 5 s HyperFlow clip about 6.5 and 5.5
+  minutes.
+  halo patches ComfyUI to read halo's GGUF weights (comfyui_nodes/halo_nodes.py).
+  SwarmUI's settings are its own: change them in its Server tab.
 """,
     'gui': """\
 {B}halo gui [--tray] [--page PAGE] [--install-desktop] [--autostart on|off] [--quit]{R}

@@ -47,6 +47,8 @@ Settings
   HALO_PRELOAD           1 loads chat models at start       (0)
   HALO_LISTEN            bind address; see 'halo expose'    (127.0.0.1)
   HALO_UPSTREAM_PORT     first port for model processes     (5800)
+  HALO_COMFY_PORT        the studio's ComfyUI port          (8188)
+  HALO_SWARM_PORT        the studio's SwarmUI port          (7801)
   HALO_GUARD_TEMP_C      guard: unload above this GPU temp  (off)
   HALO_GUARD_SUSTAIN_S   guard: for this long               (30)
   HALO_GUARD_ON_BATTERY  guard: none|unload-heavy|unload-all (none)

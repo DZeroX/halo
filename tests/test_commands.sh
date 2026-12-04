@@ -318,6 +318,12 @@ snap telemetry-text telemetry
 # top redraws a terminal; without one it says what to use instead.
 snap top-no-terminal top
 snap top-bad-interval top soon
+# The studio (SwarmUI on ComfyUI) is not installed in the sandbox: status says
+# so, and opening it says how to install it, before touching the router.
+snap swarm-status swarm status
+snap swarm-status-json swarm status --json
+snap swarm-not-installed swarm --no-browser
+snap swarm-bad-sub swarm frobnicate
 snap history-empty history
 snap history-json --json history --since 600 --points 10
 snap history-bad history --since x

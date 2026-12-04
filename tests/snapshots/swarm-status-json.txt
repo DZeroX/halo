@@ -1,0 +1,18 @@
+$ halo swarm status --json
+rc=0
+--- stdout
+{
+  "comfyui_installed": false,
+  "swarmui_installed": false,
+  "comfyui_loaded": false,
+  "swarmui_active": false,
+  "url": "http://127.0.0.1:7801",
+  "comfyui_port": 8188,
+  "models": "SB/data/halo/studio/models"
+}
+--- stderr
+
+--- calls
+systemctl --user is-active --quiet halo-swarm.service
+--- router
+GET /running

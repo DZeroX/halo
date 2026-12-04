@@ -1,0 +1,6 @@
+$ halo swarm --no-browser
+rc=1
+--- stdout
+
+--- stderr
+error: the studio is not installed. Install it with: halo setup --swarm-only

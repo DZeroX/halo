@@ -1,0 +1,11 @@
+$ halo swarm status
+rc=0
+--- stdout
+ComfyUI   not installed
+SwarmUI   not installed
+--- stderr
+
+--- calls
+systemctl --user is-active --quiet halo-swarm.service
+--- router
+GET /running

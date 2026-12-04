@@ -1,0 +1,6 @@
+$ halo swarm frobnicate
+rc=2
+--- stdout
+
+--- stderr
+error: usage: halo swarm [open|start|stop|status] [--no-browser]

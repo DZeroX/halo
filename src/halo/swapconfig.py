@@ -193,7 +193,10 @@ def render(h: Halo) -> str:
     if any(k != key_slot0[k] for k in keys):
         w("includeAliasesInList: true\n")
     w("\n")
-    w("models: {}\n" if not keys else "models:\n")
+    # The image and video studio (halo setup --with-swarm): ComfyUI, one more mode.
+    from . import studio
+    comfy = studio.comfy_installed(h)
+    w("models: {}\n" if not keys and not comfy else "models:\n")
 
     heavy: list[str] = []
     fast: list[str] = []
@@ -348,8 +351,11 @@ def render(h: Halo) -> str:
             for s, p in with_params:
                 w('        "%s": %s\n' % (s, p))
 
+    if comfy:
+        w(studio.router_entry(h))
+
     w("\n")
-    w(render_routing(h, keys, key_slots, heavy, fast, aux))
+    w(render_routing(h, keys, key_slots, heavy, fast, aux, studio.ROUTER_KEY if comfy else ""))
 
     preload = preload_keys(h, keys, key_slots, key_group)
     if preload:
@@ -407,14 +413,15 @@ def mode_of(h: Halo, slots: list[str]) -> str:
 
 
 def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], heavy: list[str], fast: list[str],
-                   aux: list[str]) -> str:
+                   aux: list[str], studio_key: str = "") -> str:
     """llama-swap's matrix router: one mode at a time. Text is one heavy
     model plus one fast model; image and video each run on their own and
-    take the whole machine. The small aux models (embedding, rerank, speech)
-    may stay loaded in every mode."""
-    if not keys:
+    take the whole machine; so does the studio's ComfyUI (studio_key). The
+    small aux models (embedding, rerank, speech) may stay loaded in every
+    mode."""
+    if not keys and not studio_key:
         return ""
-    names = {k: "m%d" % (i + 1) for i, k in enumerate(keys)}
+    names = {k: "m%d" % (i + 1) for i, k in enumerate(keys + ([studio_key] if studio_key else []))}
     gen: dict[str, list[str]] = {m: [k for k in keys if mode_of(h, key_slots[k]) == m] for m in S.GEN_KINDS}
     in_gen = {k for m in S.GEN_KINDS for k in gen[m]}
     # Only the small helper kinds stay loaded in every mode; a chat model in
@@ -436,6 +443,8 @@ def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], he
     for m in S.GEN_KINDS:
         if gen[m]:
             sets.append((m, expr(alt_any(gen[m], names))))
+    if studio_key:
+        sets.append(("studio", expr([names[studio_key]])))
     out: list[str] = []
     w = out.append
     w("routing:\n")
@@ -446,11 +455,12 @@ def render_routing(h: Halo, keys: list[str], key_slots: dict[str, list[str]], he
     w("      # Asking for a model of another mode unloads the current one.\n")
     # halo guard's 'unload-heavy' reads this line: the heavy chat models and
     # the image and video models.
-    big = [k for k in heavy if k not in in_gen] + [k for m in S.GEN_KINDS for k in gen[m]]
+    big = [k for k in heavy if k not in in_gen] + [k for m in S.GEN_KINDS for k in gen[m]] + \
+        ([studio_key] if studio_key else [])
     w("      # heavy:%s\n" % "".join(' "%s"' % k for k in big))
     w("      matrix:\n")
     w("        vars:\n")
-    for k in keys:
+    for k in names:
         w('          %s: "%s"\n' % (names[k], k))
     w("        sets:\n")
     for name, e in sets:

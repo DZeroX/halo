@@ -21,7 +21,8 @@ What it does:
   changing the model never breaks a client's config.
 - **Makes pictures and video**: `halo image` and `halo video`, with an
   uncensored text encoder and LoRAs. The router runs text, image or video,
-  one at a time, so each gets the whole machine.
+  one at a time, so each gets the whole machine. For working by hand, `halo
+  swarm` opens SwarmUI on ComfyUI (ROCm) with the same weights.
 - **Tunes them**: speculative decoding (MTP, n-gram, draft models), per-model
   server flags, a memory planner, benchmarks with history.
 - **Connects clients**: config for Pi, OpenCode, Aider, Continue, Open
@@ -48,6 +49,7 @@ What it does:
 - [Getting more out of the hardware](#getting-more-out-of-the-hardware)
 - [More kinds of model](#more-kinds-of-model)
 - [Images and video](#images-and-video)
+  - [The studio: SwarmUI on ComfyUI](#the-studio-swarmui-on-comfyui)
 - [Profiles](#profiles)
 - [Watching the machine](#watching-the-machine)
 - [Configuring](#configuring)
@@ -861,6 +863,44 @@ clip did, so its catalog entry decodes in tiles (`--vae-tiling
 probably needs the same.
 
 
+### The studio: SwarmUI on ComfyUI
+
+```bash
+halo setup --swarm-only     # ComfyUI with ROCm PyTorch, and SwarmUI (about 9 GB)
+halo swarm                  # opens http://127.0.0.1:7801
+halo swarm stop             # frees the GPU for text again
+```
+
+`halo image` and `halo video` are for prompts and scripts; the studio is for
+working by hand: SwarmUI's Generate tab for pictures, and ComfyUI's node editor
+(SwarmUI's Comfy Workflow tab) for video and anything else, such as editing,
+inpainting, upscaling and control. It uses the same weights as your image and
+video slots, linked under `~/.local/share/halo/studio/models` rather than
+copied, with the uncensored text encoder: SwarmUI downloads nothing. Video
+starts from the HyperFlow workflows under `halo/` in the workflow list, set to
+halo's 4 steps.
+
+ComfyUI is a mode of its own in the router: opening the studio unloads the
+text, image and video models, and asking for any of them unloads ComfyUI.
+SwarmUI connects to ComfyUI directly (`HALO_COMFY_PORT`, 8188), so ComfyUI has
+no idle timeout; `halo swarm stop` or another mode unloads it.
+
+Measured on this machine, warm:
+
+| | stable-diffusion.cpp, Vulkan (`halo image`, `halo video`) | ComfyUI, ROCm 10.2 (the studio) |
+|---|---|---|
+| MiniMax-H3-Image, 1024×1024, 6 steps | 21 s | 29 s |
+| HyperFlow H3 Flash, 5 s at 768×432 with sound | 5.5 min | 6.5 min |
+
+That is why halo's own commands stay on stable-diffusion.cpp. ComfyUI runs
+halo's GGUF weights with a few patches of halo's (`comfyui_nodes/halo_nodes.py`):
+it recognises the text-only uncensored encoder, supplies the image model's
+sampling config that the GGUF lacks, and dequantises the diffusion model once
+instead of on every step (37 s per picture without that). PyTorch comes from
+AMD's ROCm 10.2 wheels for gfx1151 in a private venv, so nothing is installed
+system-wide; .NET for SwarmUI is private too. Versions are pinned in
+`upstream.lock.json`.
+
 ## Profiles
 
 ```bash
@@ -1238,6 +1278,7 @@ HALO_E2E=1 bash tests/test_sweep.sh           # nearly every command and subcomm
 | `test_metrics.py` | telemetry, the recorder and the guard, on a fake sysfs |
 | `test_access.sh` | the extra-flag allowlist (including imported profiles and image models), halo's address last, the router's API key always set, paths with spaces, and the app's private single-instance socket; with llama-swap installed, a generated config served on loopback refuses requests without the key |
 | `test_upstream.py` | how halo judges its llama.cpp clone and pin: doctor's pin note, setup and `update --check`, rollback records, clone detection (worktrees, bare and nested repositories, `GIT_DIR`, unreadable folders) and the git errors it quotes |
+| `test_studio.py` | the image and video studio without installing it: the router entry and its mode, the model links SwarmUI and ComfyUI share (the encoder under the name SwarmUI asks for, so it downloads nothing), the HyperFlow workflows, SwarmUI's settings and unit |
 | `test_gui_smoke.py` | every page of the desktop app, headless, with clicks going through the real CLI and a fake router (with sd-server's job API for the Images and Video tabs); it runs the files in `tests/gui/`: `harness.py` (sandbox, fake router, app) and one `check_*.py` per area (basics, each page's features, chat, page fixes, core, appearance, launcher), in order, in one app |
 | `test_e2e.sh` | chat, draft speculative decoding, embeddings, rerank, speech, images, switching modes, API keys, the GUI's chat client, MCP, the guard and a non-loopback router, on real hardware |
 | `test_e2e_rollback.sh` | `update`, `update --check` and `update --rollback` with real builds |

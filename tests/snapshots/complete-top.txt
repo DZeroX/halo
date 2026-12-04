@@ -29,6 +29,7 @@ mode
 export
 pi-config
 mcp
+swarm
 bench
 bench-ctx
 profile

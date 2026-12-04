@@ -239,6 +239,7 @@ COMMANDS: dict[str, Handler] = {
     "export": _module_cmd("clients", "export"),
     "pi-config": _module_cmd("clients", "pi_config"),
     "mcp": _module_cmd("clients", "mcp"),
+    "swarm": _module_cmd("studio", "swarm"),
     "bench": _module_cmd("bench", "bench"),
     "bench-ctx": _bench_ctx,
     "profile": _module_cmd("profiles", "profile"),

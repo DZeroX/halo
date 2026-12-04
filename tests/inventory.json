@@ -663,6 +663,20 @@
   ],
   "mcp generate_video": [
    "snapshots/mcp-video-no-slot.txt"
+  ],
+  "command swarm": [
+   "snapshots/swarm-status.txt",
+   "snapshots/swarm-not-installed.txt",
+   "test_studio.py: studio\\.link_models"
+  ],
+  "help swarm": [
+   "snapshots/help-swarm.txt"
+  ],
+  "setting HALO_COMFY_PORT": [
+   "test_studio.py: HALO_COMFY_PORT"
+  ],
+  "setting HALO_SWARM_PORT": [
+   "test_studio.py: HALO_SWARM_PORT"
   ]
  }
 }

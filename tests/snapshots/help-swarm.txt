@@ -1,0 +1,42 @@
+$ halo help swarm
+rc=0
+--- stdout
+halo swarm [open|start|stop|status] [--no-browser]
+
+The image and video studio: SwarmUI on ComfyUI, for working by hand. halo's
+own path (halo image, halo video, the app's tabs, MCP) stays on
+stable-diffusion.cpp, which is faster here; the studio adds editing,
+inpainting, upscaling, control and ComfyUI's whole node editor.
+
+  open    (the default) get it ready and open it in the browser
+  start   the same, without the browser
+  stop    stop SwarmUI and unload ComfyUI
+  status  what is installed and running (--json for scripts)
+
+Opening it links your image and video weights into the studio (nothing is
+copied), loads ComfyUI through the router, which unloads the text, image and
+video models first (it is a mode of its own), then starts SwarmUI at
+http://127.0.0.1:7801.
+
+In SwarmUI
+  Pictures: the Generate tab, with your image model. It uses halo's
+  uncensored text encoder; SwarmUI downloads nothing.
+  Video: the Comfy Workflow tab, workflows under halo/ (HyperFlow text,
+  picture, and first-and-last-frame to video, at halo's 4 steps).
+  Pictures are saved to ~/Pictures/halo/swarmui.
+
+Examples
+  halo setup --swarm-only    # install it (about 9 GB)
+  halo swarm                 # open it
+  halo swarm stop            # free the GPU for text again
+
+Notes
+  ComfyUI stays loaded until another mode is asked for or you stop it; it
+  has no idle timeout, as SwarmUI talks to it directly (on HALO_COMFY_PORT,
+  8188), not through the router.
+  On this machine a 1024x1024 MiniMax-H3 picture takes about 29 s in the
+  studio and 21 s with halo image; a 5 s HyperFlow clip about 6.5 and 5.5
+  minutes.
+  halo patches ComfyUI to read halo's GGUF weights (comfyui_nodes/halo_nodes.py).
+  SwarmUI's settings are its own: change them in its Server tab.
+--- stderr

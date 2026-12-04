@@ -84,7 +84,13 @@ class GenTab(QWidget):
         self.setup_btn = W.button("Open Setup", lambda: self.ctx.go("setup"), "system-software-update")
         self.setup_btn.setVisible(False)
         self.folder_btn = W.button("Open folder", self.open_folder, "folder-open")
-        lay.addLayout(W.hbox(self.go, self.stop_btn, self.input_btn, self.folder_btn, self.setup_btn))
+        # The studio (SwarmUI on ComfyUI) for working by hand; halo swarm
+        # says how to install it when it is not.
+        self.studio_btn = W.button("Open SwarmUI", self.open_studio, "internet-web-browser")
+        self.studio_btn.setToolTip("SwarmUI on ComfyUI, with the same models: editing, inpainting, upscaling and "
+                                   "ComfyUI's node editor. Opening it unloads the other modes.")
+        lay.addLayout(W.hbox(self.go, self.stop_btn, self.input_btn, self.folder_btn, self.studio_btn,
+                             self.setup_btn))
         # Progress and results get a full-width line of their own: beside the
         # buttons they wrapped into a narrow column.
         self.status = W.dim_label("")
@@ -196,6 +202,9 @@ class GenTab(QWidget):
         if f:
             self.input_path = f
             self.input_btn.setText("✕ " + os.path.basename(f))
+
+    def open_studio(self):
+        self.ctx.run(["swarm"], "Open SwarmUI (unloads the other modes)")
 
     def open_folder(self):
         from PyQt6.QtCore import QUrl

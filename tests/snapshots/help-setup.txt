@@ -1,7 +1,7 @@
 $ halo help setup
 rc=0
 --- stdout
-halo setup [--with-hf] [--with-whisper|--whisper-only] [--with-sd|--sd-only]
+halo setup [--with-hf] [--with-whisper|--whisper-only] [--with-sd|--sd-only] [--with-swarm|--swarm-only]
 
 Prepares everything under $HOME. Never calls sudo, never writes outside your
 home directory, never installs packages.
@@ -14,7 +14,8 @@ What it does, in order:
   3. Downloads the pinned llama-swap release and checks its sha256.
   4. Writes the systemd user unit (~/.config/systemd/user).
   5. Installs the model catalog and generates the router config.
-  6. Optionally builds whisper.cpp and stable-diffusion.cpp (below).
+  6. Optionally builds whisper.cpp and stable-diffusion.cpp, and installs
+     the image and video studio (below).
 
 Options
   --with-hf   Also create a private venv at ~/.local/share/halo/venv and
@@ -29,12 +30,18 @@ Options
               Also (or only) build stable-diffusion.cpp's server with Vulkan,
               for image and video slots (halo slots add <name> --kind image
               or --kind video).
+  --with-swarm, --swarm-only
+              Also (or only) install the image and video studio: ComfyUI with
+              AMD's ROCm PyTorch for gfx1151, and SwarmUI on top of it (with a
+              private .NET). About 9 GB under ~/.local/share/halo/studio, at
+              the versions pinned in upstream.lock.json. See: halo help swarm
 
 Examples
   halo setup                 # build only; you supply the HF CLI
   halo setup --with-hf       # build and install the downloader too
   halo setup --whisper-only  # add speech to text later, no llama.cpp rebuild
   halo setup --sd-only       # add image and video generation later
+  halo setup --swarm-only    # add the studio (SwarmUI on ComfyUI)
 
 Notes
   Idempotent: safe to re-run after installing missing packages.

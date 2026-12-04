@@ -42,6 +42,7 @@ def _assignment(line):
 GROUP_TITLES = {
     "context": "Context", "server": "llama-server", "service": "Service", "models": "Models and quants",
     "system": "System", "bench": "Benchmarks", "guard": "Guard (thermal and battery)",
+    "studio": "Image and video studio (SwarmUI)",
 }
 SOURCE_COLOR = {"file": W.BLUE, "env": W.PURPLE, "default": W.GREY}
 

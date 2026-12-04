@@ -744,7 +744,7 @@ def cmd_setup(h: Halo, args: list[str]) -> None:
     from .service import setup_service
     o = h.out
     with_hf = False
-    whisper = sd = 0
+    whisper = sd = swarm = 0
     for a in args:
         if a == "--with-hf":
             with_hf = True
@@ -756,18 +756,27 @@ def cmd_setup(h: Halo, args: list[str]) -> None:
             sd = 1
         elif a == "--sd-only":
             sd = 2
+        elif a == "--with-swarm":
+            swarm = 1
+        elif a == "--swarm-only":
+            swarm = 2
         else:
             raise o.usage("unknown option: %s  (try: halo help setup)" % a)
-    if whisper == 2 or sd == 2:
-        if with_hf or whisper == 1 or sd == 1:
-            raise o.usage("--whisper-only and --sd-only build just those; run a full setup for --with-* options")
-        for t in ("git", "cmake", "ninja", "cc"):
-            if not which(h, t):
-                raise o.die("%s is required to build it" % t)
+    if whisper == 2 or sd == 2 or swarm == 2:
+        if with_hf or whisper == 1 or sd == 1 or swarm == 1:
+            raise o.usage("--whisper-only, --sd-only and --swarm-only install just those; run a full setup for "
+                          "--with-* options")
+        if whisper == 2 or sd == 2:
+            for t in ("git", "cmake", "ninja", "cc"):
+                if not which(h, t):
+                    raise o.die("%s is required to build it" % t)
         if whisper == 2:
             setup_whisper(h)
         if sd == 2:
             setup_sd(h)
+        if swarm == 2:
+            from .studio import setup_studio
+            setup_studio(h)
         write_swap_config(h)
         return
     o.say("halo %s - setting up (nothing outside $HOME is touched)" % h.version)
@@ -782,6 +791,9 @@ def cmd_setup(h: Halo, args: list[str]) -> None:
         setup_whisper(h)
     if sd == 1:
         setup_sd(h)
+    if swarm == 1:
+        from .studio import setup_studio
+        setup_studio(h)
     write_swap_config(h)
     o.blank()
     o.say("Setup complete.")

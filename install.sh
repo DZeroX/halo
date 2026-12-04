@@ -84,6 +84,9 @@ install -m 0755 "$here/halo"         "$dest/halo"
 install -m 0755 "$here/halo-resolve" "$dest/halo-resolve"
 install -m 0755 "$here/halo-metrics" "$dest/halo-metrics"
 install -m 0755 "$here/halo-mcp"     "$dest/halo-mcp"
+# halo's ComfyUI patches; the studio (halo setup --with-swarm) links them in.
+[ ! -f "$here/comfyui_nodes/halo_nodes.py" ] || \
+  install -D -m 0644 "$here/comfyui_nodes/halo_nodes.py" "$dest/comfyui_nodes/halo_nodes.py"
 # The bash implementation halo was ported from; gone since 3.0.
 rm -rf "$dest/libexec"
 # Both copied: swap them in, a rename each.

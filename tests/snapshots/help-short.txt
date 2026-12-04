@@ -8,6 +8,7 @@ halo 3.2 - local LLM stack for AMD Strix Halo on CachyOS
     setup --with-hf      Same, plus the Hugging Face CLI in a private venv
     setup --whisper-only Build whisper.cpp for speech-to-text slots
     setup --sd-only      Build stable-diffusion.cpp for image and video slots
+    setup --swarm-only   Install the studio (SwarmUI on ComfyUI, ROCm)
     doctor               Read-only report on this machine
     version              halo's version; --json adds llama.cpp and llama-swap
     tune                 Print optional system tuning; applies nothing
@@ -54,6 +55,7 @@ halo 3.2 - local LLM stack for AMD Strix Halo on CachyOS
     image <prompt>       Make a picture (PNG in ~/Pictures/halo)
     video <prompt>       Make a clip with sound (AVI in ~/Videos/halo)
     mode [text|image|video]   Which mode is loaded; switch ahead of time
+    swarm                The image and video studio: SwarmUI on ComfyUI
     export <client>      Config for pi, opencode, aider, continue, openwebui,
                          litellm, codex, qwen-code, claude-code, env, fish or
                          mcp; --write puts it in place
