@@ -368,9 +368,12 @@ def _git_pinned(h: Halo, name: str, d: str) -> None:
         raise StudioFailed("%s exists and is not a clone; move it away, then try again" % d)
     else:
         os.makedirs(d, exist_ok=True)
-        if git("-C", d, "init", "-q") != 0 or git("-C", d, "remote", "add", "origin", repo) != 0:
+        # init names the folder itself: git() pins a work tree on -C calls,
+        # which init refuses without a git dir.
+        if git("init", "-q", d) != 0 or git("-C", d, "remote", "add", "origin", repo) != 0:
             raise StudioFailed("could not start a clone of %s" % name)
-    if git("-C", d, "fetch", "--depth", "1", "origin", commit) != 0 or git("-C", d, "reset", "-q", "--hard", commit) != 0:
+    if git("-C", d, "fetch", "-q", "--depth", "1", "origin", commit) != 0 or \
+            git("-C", d, "reset", "-q", "--hard", commit) != 0:
         raise StudioFailed("could not fetch %s at the tested commit %s" % (name, commit[:12]))
     upstream.record(h, name, {"commit": commit})
     h.out.ok("%s at the tested commit %s" % (name, commit[:12]))

@@ -63,7 +63,8 @@ class ChatPage(Page):
     def current_mode(self):
         """text, image, video or idle, from what the router has loaded."""
         running = [r.get("model") for r in ((self.ctx.store.state or {}).get("running") or {}).get("running") or []]
-        modes = []
+        # halo swarm's ComfyUI is a mode of its own.
+        modes = ["studio"] if "comfyui" in running else []
         for s in self.ctx.store.slots():
             if s.get("swap_key") in running:
                 kind = s.get("kind") or "chat"

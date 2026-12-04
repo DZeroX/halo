@@ -181,6 +181,46 @@ try:
     t("HALO_SWARM_PORT moves it", "--port 7999" in studio.swarm_unit(Halo({}))
       and studio.swarm_url(Halo({})) == "http://127.0.0.1:7999")
     os.environ.pop("HALO_SWARM_PORT")
+
+    # 8. A pinned checkout: a fresh clone at the tested commit, moved to a
+    # new pin on the next setup, and a folder that is not its clone refused.
+    import subprocess
+
+    from halo import upstream
+    src = sb + "/upstream-src"
+    os.makedirs(src)
+    g = ["git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "init", "-q", src], check=True)
+    commits = []
+    for i in range(2):
+        write(src + "/f", str(i))
+        subprocess.run(g + ["add", "f"], check=True)
+        subprocess.run(g + ["commit", "-q", "-m", str(i)], check=True)
+        commits.append(subprocess.run(g + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip())
+    subprocess.run(g + ["config", "uploadpack.allowReachableSHA1InWant", "true"], check=True)
+    h = Halo({})
+    pins = {"ComfyUI": {"repo": "file://" + src, "commit": commits[0]}}
+    upstream.shipped = lambda _h: pins
+    dest = sb + "/clone"
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        studio._git_pinned(h, "ComfyUI", dest)
+    head = lambda: subprocess.run(["git", "-C", dest, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    t("a fresh clone is at the tested commit", head() == commits[0], head())
+    t("and recorded as installed", upstream.installed(h).get("ComfyUI", {}).get("commit") == commits[0])
+    pins["ComfyUI"]["commit"] = commits[1]
+    with contextlib.redirect_stdout(io.StringIO()):
+        studio._git_pinned(h, "ComfyUI", dest)
+    t("a new pin moves it", head() == commits[1], head())
+    other = sb + "/notaclone"
+    write(other + "/something", "x")
+    try:
+        studio._git_pinned(h, "ComfyUI", other)
+        refused = False
+    except studio.StudioFailed:
+        refused = True
+    t("a folder with other files is refused, not overwritten", refused and os.path.isfile(other + "/something"))
 finally:
     shutil.rmtree(sb, ignore_errors=True)
 

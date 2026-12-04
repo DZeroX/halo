@@ -7,8 +7,9 @@ The router runs one mode at a time and gives it the whole machine: text (your
 chat models, one heavy and one fast, beside the small embedding, rerank and
 speech models), image or video. A request for a model of another mode
 switches by itself, unloading the current mode first. With no argument, prints
-the loaded mode (or idle); with one, switches now, so the first request does
-not wait for the load. --json adds the loaded model ids.
+the loaded mode (or idle; studio while halo swarm's ComfyUI is loaded); with
+one, switches now, so the first request does not wait for the load. --json
+adds the loaded model ids.
 
 Examples
   halo mode

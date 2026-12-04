@@ -151,7 +151,12 @@ def running_modes(h: Halo) -> tuple[list[str], list[str]] | None:
     for s in S.active_slots(h):
         by_key.setdefault(S.swap_key(h, s), []).append(s)
     modes: list[str] = []
+    from .studio import ROUTER_KEY
     for k in keys:
+        if k == ROUTER_KEY:
+            if "studio" not in modes:
+                modes.append("studio")  # halo swarm's ComfyUI, a mode of its own
+            continue
         slots = by_key.get(k)
         if not slots:
             continue
