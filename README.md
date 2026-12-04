@@ -462,61 +462,35 @@ entry in `models.user.json` yourself.
 
 ### Available options
 
-Run `halo models options` for the full, up-to-date list with parameters,
-speeds, and scores. A summary:
+Run `halo models options` for the full, up-to-date list with sizes, measured
+speeds, context and scores; `models.json` holds the same facts. Every shipped
+chat option takes at least a 256K context; `halo models add` brings back any
+model the catalog dropped (CHANGELOG.md says what was dropped and why).
 
-Every shipped chat option takes at least a 256K context. Entries that could
-not (gpt-oss, GLM-4.7-Flash, Qwen3-14B) or that newer releases superseded
-(Qwen3-Coder-30B, Qwen3-30B-2507, Qwen3-Next-80B) were removed in September
-2026; `halo models add` brings any of them back. In November 2026,
-Xing4.0-29B-A4B was tested and left out: on this hardware it hung the GPU's
-compute queue (amdgpu fence timeouts) and slowed to about 11 t/s at 64K
-context. Since 2026-11-12 the chat options are Unsloth's quants plus
-abliterated builds of them; Laguna-XS (AtomicChat) and the ISTA GSQ build of
-Qwen3.8-Flash-Next were dropped.
+**coder** — `qwen3-coder-next` · `flint` · `laguna-s` · `qwen3.8-27b` ·
+`devstral-small-2` · `seed-oss-36b`
 
-**coder** — `qwen3-coder-next` (55G, ~47 t/s) · `flint` (40B-A3B, 30G, ~61
-t/s, no MTP, always thinks) · `laguna-s` (118B-A8B, 54G) ·
-`qwen3.8-27b` (dense, MTP, slow) · `devstral-small-2` (24B dense, 384K ctx) ·
-`seed-oss-36b` (36B dense, 512K ctx)
+**fast** — `qwen3.6-35b-opus-abliterated` (the fast and coder default) ·
+`qwen3.6-35b-abliterated` · `qwen3.6-35b-heretic` · `qwen3.6-35b` ·
+`nemotron-3.5-lightning` · `granite-4-small`
 
-**fast** — `qwen3.6-35b-opus-abliterated` (huihui-ai's abliteration of an
-Opus reasoning distill; 24G Q5_K, ~72 t/s, ~86 with MTP, short thinking; the
-fast and coder default) · `qwen3.6-35b-abliterated` (huihui-ai, 24G Q5_K, ~70
-t/s, ~81 with MTP; the default until 2026-11-17) · `qwen3.6-35b-heretic`
-(llmfan46's Heretic build, 24G Q5_K_M, ~70 t/s, ~79 with MTP) ·
-`qwen3.6-35b` (Unsloth, 26G, ~60 t/s, 79 with MTP) · `nemotron-3.5-lightning` (28G, 1M ctx, MTP) ·
-`granite-4-small` (32B, 9B active, Mamba, 1M ctx)
+**reason** — `inkling2-mini-unbound` (the reason default) · `qwen3.5-122b` ·
+`qwen3.8-flash-next` · `qwen3.8-27b-abliterated` · `qwen3.5-122b-heretic` ·
+`qwen3.8-flash-next-abliterated` · `qwen3.8-flash-next-abliterated-unsloth`
+(needs `HALO_QUANT_BUDGET_GIB=92`) · `gemma-4-26b` · `gemma-4-31b` · `none`.
+The 64 GiB and larger ones run alone.
 
-**reason** — `inkling2-mini-unbound` (nokeep's uncensored Inkling 2 Mini,
-26B-A3.4B, 19G Q5_K_M, ~34 t/s, ~32 served with DSpark, 1M ctx; the reason
-default) · `qwen3.5-122b` (58G, 10B active, ~25 t/s, 36 with MTP) ·
-`qwen3.8-flash-next` (125B-A6B, UD-IQ1_M 64 GiB; run it alone) ·
-`qwen3.8-27b-abliterated` (dense, 19 GiB, ~11 t/s, 24 with MTP 3) ·
-`qwen3.5-122b-heretic` (Q3_K_L 65 GiB, MTP; run it alone) ·
-`qwen3.8-flash-next-abliterated` (SC117, IQ2_XS 64 GiB plus a separate MTP
-head; run it alone) · `qwen3.8-flash-next-abliterated-unsloth` (huihui-ai,
-88 GiB UD-IQ4_XS; needs `HALO_QUANT_BUDGET_GIB=92`) · `gemma-4-26b` (14G, QAT) · `gemma-4-31b` (17G, dense, QAT) · `none`
+**For slots you add** — embeddings: `nomic-embed-1.5`, `qwen3-embedding-0.6b` ·
+rerank: `bge-reranker-v2-m3` · speech to text: `whisper-large-v3-turbo`,
+`whisper-base-en` (for testing) · images: `minimax-h3-image`, `sd-turbo` (for
+testing) · video: `hyperflow-h3-flash`, `ltx-2.5-distilled` · speculative
+decoding drafts: `qwen3-0.6b-draft` (for Qwen3-tokenizer models)
 
-**For slots you add** — embeddings: `nomic-embed-1.5` (768 dimensions, tiny),
-`qwen3-embedding-0.6b` (multilingual, 32K) · rerank: `bge-reranker-v2-m3` ·
-speech to text: `whisper-large-v3-turbo`, `whisper-base-en` (small, for
-testing) · images: `minimax-h3-image` (MiniMax-H3-Image, 1024×1024 in ~21 s,
-abliterated encoder; 44 GB in three parts), `sd-turbo` (512×512 in a few
-seconds, for testing) · video: `hyperflow-h3-flash` (MiniMax-H3 distilled to 4
-steps, 5 s with sound in ~5.5 min, abliterated encoder; 41 GB in four parts),
-`ltx-2.5-distilled` (~3.4 min per 5 s clip; 51 GB) · speculative decoding drafts:
-`qwen3-0.6b-draft` (for Qwen3-tokenizer models)
-
-Options marked "NEEDS FORK" will not load on the stock Vulkan build, and
-`halo` warns you when you pick one. None of the shipped options need a fork
-now: Laguna's base support is in upstream llama.cpp, and only its DFlash
-speculative decoding still requires poolside's fork.
-
-Speeds are decode tokens/sec measured on an ASUS ROG Flow Z13 (Strix Halo,
-128 GB, GTT raised to 112 GiB) with `llama-bench` tg128, plus end-to-end
-server numbers with MTP where a model has it. Models without a speed have not
-been run on it yet. A cooled mini-PC will be somewhat faster.
+An option marked "NEEDS FORK" will not load on the stock Vulkan build, and
+`halo` warns you when you pick one; none of the shipped options need one.
+Speeds in the catalog are decode tokens/sec on an ASUS ROG Flow Z13 (Strix
+Halo, 128 GB, GTT raised to 112 GiB): `llama-bench` tg128, plus end-to-end
+server numbers with MTP where a model has it.
 
 ## How model data is sourced
 
