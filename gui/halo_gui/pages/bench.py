@@ -1,7 +1,7 @@
 import time
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QLineEdit, QSplitter, QTabWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QLabel, QLineEdit, QSplitter, QTabWidget, QVBoxLayout, QWidget
 
 from .. import widgets as W
 from . import Page
@@ -23,9 +23,9 @@ class BenchPage(Page):
         self.save_pp.setToolTip("bench --save-pp: store the measured prefill speed as HALO_MEASURED_PP")
         self.sizes = QLineEdit()
         self.sizes.setPlaceholderText("32768 65536 131072 262144")
-        self.add(W.hbox(QLabelW("Slot"), self.slot,
+        self.add(W.hbox(QLabel("Slot"), self.slot,
                         W.button("Run bench", self.run_bench, "media-playback-start", variant="primary"), self.save_pp))
-        self.add(W.hbox(QLabelW("Context sizes"), self.sizes,
+        self.add(W.hbox(QLabel("Context sizes"), self.sizes,
                         W.button("Run bench-ctx", self.run_ctx, "media-playback-start"), stretch=False))
         tabs = QTabWidget()
         # Current run.
@@ -175,6 +175,3 @@ class BenchPage(Page):
                                                     (r.get("llama_cpp") or "")[:7]) for r in tg])
 
 
-def QLabelW(text):
-    from PyQt6.QtWidgets import QLabel
-    return QLabel(text)

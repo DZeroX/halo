@@ -34,17 +34,12 @@ class Telemetry(QObject):
         super().__init__(parent)
         self.metrics = load_metrics()
         self.samples = collections.deque(maxlen=self.HISTORY)
-        self.last = None
         self._busy = False
         self._timer = QTimer(self, interval=1000)
         self._timer.timeout.connect(self.tick)
         if self.metrics:
             self._timer.start()
             self.tick()
-
-    @property
-    def available(self):
-        return self.metrics is not None
 
     def set_interval(self, ms):
         # setInterval restarts a running timer: only on a real change, or
@@ -66,7 +61,6 @@ class Telemetry(QObject):
 
     def _got(self, s):
         self._busy = False
-        self.last = s
         self.samples.append(s)
         self.sampled.emit(s)
 

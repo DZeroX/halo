@@ -12,7 +12,6 @@ import base64
 import os
 import re
 import sys
-import tempfile
 
 from . import files, jsonfmt
 from . import slots as S
@@ -115,20 +114,9 @@ def write_swap_config(h: Halo) -> None:
     write_upstream_keys(h)
     for sub in ("output", "dgl", "models"):
         os.makedirs(os.path.join(h.sd_work_dir, sub), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".llama-swap.", dir=h.config_dir)
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-        umask = os.umask(0)
-        os.umask(umask)
-        os.chmod(tmp, 0o666 & ~umask)
-        os.replace(tmp, h.swap_config)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    umask = os.umask(0)
+    os.umask(umask)
+    files.atomic_write(h.swap_config, text, prefix=".llama-swap.", mode=0o666 & ~umask)
 
 
 

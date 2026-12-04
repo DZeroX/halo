@@ -26,7 +26,6 @@ from . import paths
 
 EXIT_BUSY = 75
 EXIT_CONFIRM = 3
-EXIT_USAGE = 2
 DEBUG = os.environ.get("HALO_GUI_DEBUG") == "1"
 
 
@@ -439,9 +438,6 @@ class HaloCli(QObject):
                 store.state_changed.disconnect(check)
             except TypeError:
                 pass
-
-    def waiting(self):
-        return list(self._waiting)
 
     def clear_finished(self):
         for j in self.jobs:

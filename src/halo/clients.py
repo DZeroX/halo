@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from . import jsonfmt, router
+from . import files, jsonfmt, router
 from . import slots as S
 from .context import Halo
 
@@ -383,8 +383,6 @@ def cmd_export(h: Halo, args: list[str]) -> None:
 
 def export_apply(h: Halo, target: str, mode: str, path: str, content: str, command: str, exists: bool,
                  key: str) -> None:
-    import tempfile
-
     from .modelcmds import confirm
     o = h.out
     o.stream = True
@@ -416,73 +414,59 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
     if exists:
         _backup(h, path)
     real = write_target(path)
-    os.makedirs(os.path.dirname(real), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".halo-export.", dir=os.path.dirname(real))
-    try:
-        if mode == "merge" and exists:
-            try:
-                with open(path) as fh:
-                    cur = jsonfmt.load(fh)
-                if cur is None or cur is False:
-                    raise ValueError
-            except ValueError:
-                raise o.die("%s is not plain JSON (comments?); add the halo provider yourself" % shown) from None
-            new = jsonfmt.loads(content)
-            try:
-                if target == "pi":
-                    if cur.get("providers") in (None, False):
-                        cur["providers"] = {}
-                    cur["providers"]["halo"] = new["providers"]["halo"]
-                    if cur.get("$schema") in (None, False):
-                        cur["$schema"] = new["$schema"]
-                elif target == "qwen-code":
-                    env = cur.get("env") if isinstance(cur.get("env"), dict) else {}
-                    env["HALO_API_KEY"] = new["env"]["HALO_API_KEY"]
-                    cur["env"] = env
-                    mp = cur.get("modelProviders") if isinstance(cur.get("modelProviders"), dict) else {}
-                    keep = [e for e in mp.get("openai") or [] if not (isinstance(e, dict) and
-                                                                    e.get("envKey") == "HALO_API_KEY")]
-                    mp["openai"] = keep + new["modelProviders"]["openai"]
-                    cur["modelProviders"] = mp
-                    sec = cur.get("security") if isinstance(cur.get("security"), dict) else {}
-                    auth = sec.get("auth") if isinstance(sec.get("auth"), dict) else {}
-                    auth.setdefault("selectedType", "openai")
-                    sec["auth"] = auth
-                    cur["security"] = sec
-                    model = cur.get("model") if isinstance(cur.get("model"), dict) else {}
-                    model.setdefault("name", new["model"]["name"])
-                    cur["model"] = model
-                elif target == "opencode":
-                    cur.setdefault("provider", {})
-                    if cur["provider"] is None:
-                        cur["provider"] = {}
-                    cur["provider"]["halo"] = new["provider"]["halo"]
-                    for f in ("model", "small_model", "$schema"):
-                        if cur.get(f) in (None, False):
-                            cur[f] = new[f]
-            except (TypeError, AttributeError, KeyError):
-                raise o.die("could not merge into %s" % path) from None
-            text = jsonfmt.pretty(cur) + "\n"
-        else:
-            text = content + "\n"
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-        fd = -1
-        os.chmod(tmp, 0o600 if key else 0o644)
-        if exists and not key:
-            try:
-                os.chmod(tmp, os.stat(real).st_mode & 0o7777)
-            except OSError:
-                pass
-        os.replace(tmp, real)
-    except BaseException:
-        if fd >= 0:
-            os.close(fd)
+    if mode == "merge" and exists:
         try:
-            os.unlink(tmp)
+            with open(path) as fh:
+                cur = jsonfmt.load(fh)
+            if cur is None or cur is False:
+                raise ValueError
+        except ValueError:
+            raise o.die("%s is not plain JSON (comments?); add the halo provider yourself" % shown) from None
+        new = jsonfmt.loads(content)
+        try:
+            if target == "pi":
+                if cur.get("providers") in (None, False):
+                    cur["providers"] = {}
+                cur["providers"]["halo"] = new["providers"]["halo"]
+                if cur.get("$schema") in (None, False):
+                    cur["$schema"] = new["$schema"]
+            elif target == "qwen-code":
+                env = cur.get("env") if isinstance(cur.get("env"), dict) else {}
+                env["HALO_API_KEY"] = new["env"]["HALO_API_KEY"]
+                cur["env"] = env
+                mp = cur.get("modelProviders") if isinstance(cur.get("modelProviders"), dict) else {}
+                keep = [e for e in mp.get("openai") or [] if not (isinstance(e, dict) and
+                                                                e.get("envKey") == "HALO_API_KEY")]
+                mp["openai"] = keep + new["modelProviders"]["openai"]
+                cur["modelProviders"] = mp
+                sec = cur.get("security") if isinstance(cur.get("security"), dict) else {}
+                auth = sec.get("auth") if isinstance(sec.get("auth"), dict) else {}
+                auth.setdefault("selectedType", "openai")
+                sec["auth"] = auth
+                cur["security"] = sec
+                model = cur.get("model") if isinstance(cur.get("model"), dict) else {}
+                model.setdefault("name", new["model"]["name"])
+                cur["model"] = model
+            elif target == "opencode":
+                cur.setdefault("provider", {})
+                if cur["provider"] is None:
+                    cur["provider"] = {}
+                cur["provider"]["halo"] = new["provider"]["halo"]
+                for f in ("model", "small_model", "$schema"):
+                    if cur.get(f) in (None, False):
+                        cur[f] = new[f]
+        except (TypeError, AttributeError, KeyError):
+            raise o.die("could not merge into %s" % path) from None
+        text = jsonfmt.pretty(cur) + "\n"
+    else:
+        text = content + "\n"
+    perm = 0o600 if key else 0o644
+    if exists and not key:
+        try:
+            perm = os.stat(real).st_mode & 0o7777
         except OSError:
             pass
-        raise
+    files.atomic_write(real, text, prefix=".halo-export.", mode=perm)
     o.ok("%s %s" % ("added halo to" if mode == "merge" and exists else "wrote", shown))
     if target == "pi":
         _pi_default_model(h, jsonfmt.loads(content)["providers"]["halo"]["models"][0]["id"])
@@ -498,24 +482,8 @@ def write_target(path: str) -> str:
 def _replace(path: str, text: str, mode: int) -> str:
     """Replace path's contents with text via a temp file beside the real file
     (through a symlink); returns the file written."""
-    import tempfile
     real = write_target(path)
-    os.makedirs(os.path.dirname(real) or ".", exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".halo-export.", dir=os.path.dirname(real) or ".")
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fd = -1
-            fh.write(text)
-        os.chmod(tmp, mode)
-        os.replace(tmp, real)
-    except BaseException:
-        if fd >= 0:
-            os.close(fd)
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    files.atomic_write(real, text, prefix=".halo-export.", mode=mode)
     return real
 
 

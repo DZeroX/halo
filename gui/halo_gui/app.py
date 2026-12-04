@@ -58,10 +58,6 @@ PAGES = [DashboardPage, SlotsPage, ChatPage, CatalogPage, HubPage, ActivityPage,
          HelpPage]
 
 
-def page_classes():
-    return PAGES
-
-
 def app_icon():
     path = paths.resource("halo.svg")
     return QIcon(path) if os.path.exists(path) else QIcon.fromTheme("applications-science")
@@ -240,7 +236,7 @@ class MainWindow(QMainWindow):
 
         self.pages = {}
         self.order = []
-        for cls in page_classes():
+        for cls in PAGES:
             page = cls(ctx)
             self.pages[cls.id] = page
             self.order.append(cls.id)

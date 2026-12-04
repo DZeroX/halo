@@ -17,6 +17,7 @@ from typing import Any
 from . import files, jsonfmt
 from . import slots as S
 from .context import Halo, truthy
+from .modelcmds import VALID_MODEL_ID
 from .output import read_answer
 
 
@@ -652,7 +653,7 @@ def models_add(h: Halo, args: list[str]) -> None:
     S.require_slot(h, slot)
     if not mid:
         mid = re.sub(r"[^a-z0-9._-]", "-", re.sub(r"-gguf$", "", repo.rsplit("/", 1)[-1].lower()))
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", mid):
+    if not VALID_MODEL_ID.fullmatch(mid):
         raise o.usage("model ids are letters, digits, '.', '_' and '-' (up to 64), got '%s'" % mid)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", repo):
         raise o.usage("not a Hugging Face repo name: '%s'" % repo)
