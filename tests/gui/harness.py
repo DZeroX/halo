@@ -195,8 +195,11 @@ for var in [v for v in os.environ if v.startswith("HALO_")]:
     os.environ.pop(var)       # your own settings must not change the test
 import subprocess
 
-_probe = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True,
-                        env=dict(os.environ, HOME=os.path.join(sb, "home")))
+try:
+    _probe = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True,
+                            env=dict(os.environ, HOME=os.path.join(sb, "home")))
+except FileNotFoundError:     # no systemd at all (a CI container): nothing to reach
+    _probe = subprocess.CompletedProcess([], 1, "", "")
 if _probe.returncode == 0 or _probe.stdout.strip() in ("running", "degraded", "starting"):
     sys.exit("refusing to run: this test can still reach your systemd user manager")
 os.environ.update({
