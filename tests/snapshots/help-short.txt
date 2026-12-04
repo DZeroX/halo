@@ -56,11 +56,11 @@ halo 3.2 - local LLM stack for AMD Strix Halo on CachyOS
     video <prompt>       Make a clip with sound (in ~/Videos/halo)
     mode [text|image|video]   Which mode is loaded; switch ahead of time
     swarm                The image and video studio: SwarmUI on ComfyUI
-    export <client>      Config for pi, opencode, aider, continue, openwebui,
+    export <client>      Config for opencode, aider, continue, openwebui,
                          litellm, codex, qwen-code, claude-code, env, fish or
                          mcp; --write puts it in place
     completions <shell>  Tab completion for fish, bash or zsh
-    pi-config            The Pi part of 'export pi', printed
+    opencode-config      The config 'export opencode' merges, printed
     mcp                  MCP server for Claude Code and other MCP clients
     expose [local|lan|tailscale]   Who can reach the router
     apikey new [name]    API keys, required on every request

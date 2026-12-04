@@ -22,8 +22,8 @@ Notes
   keeps your LoRAs with them.
   Pictures and clips in ~/Pictures/halo and ~/Videos/halo are yours: listed,
   never deleted.
-  Config that 'halo export --write' put into other programs (including Pi's
-  mcp.json) is listed at the end but left alone (except halo's own fish
+  Config that 'halo export --write' put into other programs (including
+  OpenCode's opencode.json) is listed at the end but left alone (except halo's own fish
   file, removed with the desktop entries); their .halo-backup-* files
   restore the old versions.
   If it finds /etc files from a pre-release build it reports them with revert

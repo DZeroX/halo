@@ -1,5 +1,5 @@
-"""Connecting clients: halo export <target> [--write], pi-config, and the
-MCP server's entry point."""
+"""Connecting clients: halo export <target> [--write], opencode-config, and
+the MCP server's entry point."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from . import files, jsonfmt, router
 from . import slots as S
 from .context import Halo
 
-EXPORT_TARGETS = "pi opencode aider continue openwebui litellm env fish mcp codex qwen-code claude-code"
+EXPORT_TARGETS = "opencode aider continue openwebui litellm env fish mcp codex qwen-code claude-code"
 
 
 def model_label(h: Halo, slot: str) -> str:
@@ -49,12 +49,18 @@ def export_rows(h: Halo) -> list[tuple[str, str, str, str]]:
     return rows
 
 
-def pi_agent_dir(h: Halo) -> str:
-    """Pi's agent directory: PI_CODING_AGENT_DIR, else ~/.pi/agent."""
-    d = h.environ.get("PI_CODING_AGENT_DIR") or ""
-    if d == "~" or d.startswith("~/"):
-        d = os.path.join(h.home, d[2:])
-    return d or os.path.join(h.home, ".pi/agent")
+def opencode_dir(h: Halo) -> str:
+    """OpenCode's global config folder: $XDG_CONFIG_HOME/opencode (the base
+    halo's own config and the fish target use)."""
+    return os.path.join(os.path.dirname(h.config_dir), "opencode")
+
+
+def opencode_path(h: Halo) -> str:
+    """OpenCode's global config file: opencode.jsonc when there is one, else
+    opencode.json."""
+    d = opencode_dir(h)
+    jsonc = os.path.join(d, "opencode.jsonc")
+    return jsonc if os.path.lexists(jsonc) else os.path.join(d, "opencode.json")
 
 
 def _thinking_switch(h: Halo, model_id: str) -> str:
@@ -77,15 +83,16 @@ def _thinking_switch(h: Halo, model_id: str) -> str:
 
 
 
-def pi_doc(h: Halo, url: str | None = None, key: str = "") -> tuple[dict, str, str] | None:
-    """Pi's models.json with a 'halo' provider, plus (first chat slot, live)
-    for the notes; None when no chat model is downloaded."""
+def opencode_doc(h: Halo, url: str | None = None, key: str = "") -> tuple[dict, str, str] | None:
+    """OpenCode's config with a 'halo' provider and halo's MCP server, plus
+    (first chat slot, live) for the notes; None when no chat model is
+    downloaded."""
     from .swapconfig import vision_projector
     live = router.get(h, "/v1/models", 3)
     ids = [sl for sl in S.active_slots(h) if S.slot_kind(h, sl) == "chat" and S.slot_model_path(h, sl) is not None]
     if not ids:
         return None
-    models = []
+    models = {}
     for sid in ids:
         sel = S.selected_for_slot(h, sid)
         ctx = h.var("HALO_CTX_FAST") if S.slot_group(h, sid) == "fast" else h.var("HALO_CTX_HEAVY")
@@ -99,37 +106,46 @@ def pi_doc(h: Halo, url: str | None = None, key: str = "") -> tuple[dict, str, s
         window = jsonfmt.loads(ctx)
         # A reply cannot be longer than the context it has to fit in.
         max_out = min(16384, window // 2) if isinstance(window, int) and window > 0 else 16384
-        m = {"id": sid, "name": "%s: %s" % (sid, label), "reasoning": False,
-             "input": ["text", "image"] if vision_projector(h, sid, sel) else ["text"],
-             "contextWindow": window, "maxTokens": max_out,
-             "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}
-        switch = _thinking_switch(h, sel)
-        if switch:
-            # Served under a slot name, the model needs its thinking switch
-            # named. A slot profile that pins it wins (llama-swap sets it
-            # last), so a slot pinned off is not a reasoning model to Pi.
-            # Models without a switch stay non-reasoning: Pi cannot turn
-            # their thinking on or off. Pi drives enable_thinking itself
-            # (qwen-chat-template). A reasoning_effort model (Inkling 2) thinks
-            # unless a profile pins it off. Pi sends its /thinking level as the
-            # OpenAI reasoning_effort field (low, medium, high), which
-            # llama-server hands to the template over the profile's value;
-            # /thinking off sends nothing, so the profile's effort applies.
-            params = S.slot_profile_params(h, sid) or {}
-            m["reasoning"] = not S.thinking_off(params)
-            if switch == "enable_thinking":
-                m["compat"] = {"thinkingFormat": "qwen-chat-template"}
-        models.append(m)
-    doc = {"$schema": "https://pi.dev/schemas/models.schema.json",
-           "providers": {"halo": {"name": "halo (local)", "baseUrl": url or router.endpoint_url(h) + "/v1",
-                                  "api": "openai-completions", "apiKey": key or "local", "models": models}}}
-    return doc, ids[0], live
+        m = {"name": "%s: %s" % (sid, label), "reasoning": False}
+        # A slot's profile pins thinking (llama-swap sets it last), so a
+        # slot pinned off is not a reasoning model; a model without a
+        # thinking switch never is. A reasoning_effort model (Inkling 2)
+        # thinks unless a profile pins it off.
+        if _thinking_switch(h, sel):
+            m["reasoning"] = not S.thinking_off(S.slot_profile_params(h, sid) or {})
+        if vision_projector(h, sid, sel):
+            m["attachment"] = True
+            m["modalities"] = {"input": ["text", "image"], "output": ["text"]}
+        m["limit"] = {"context": window, "output": max_out}
+        models[sid] = m
+    first = ids[0]
+    second = first
+    for s in ids[1:]:
+        if S.swap_key(h, s) == S.swap_key(h, first) and S.slot_group(h, s) == "fast":
+            second = s
+            break
+    doc = {"$schema": "https://opencode.ai/config.json",
+           "provider": {"halo": {"npm": "@ai-sdk/openai-compatible", "name": "halo (local)",
+                                 "options": {"baseURL": url or router.endpoint_url(h) + "/v1",
+                                             "apiKey": key or "local"},
+                                 "models": models}},
+           "model": "halo/%s" % first, "small_model": "halo/%s" % second,
+           "mcp": {"halo": opencode_mcp_entry(h)}}
+    return doc, first, live
 
 
-def cmd_pi_config(h: Halo, args: list[str]) -> None:
+def opencode_mcp_entry(h: Halo) -> dict:
+    """halo's MCP server for OpenCode: ask_slot, generate_image,
+    generate_video and the status tools. Generation takes minutes, far
+    longer than OpenCode's default 5 s request timeout (halo-mcp also sends
+    progress while it works)."""
+    return {"type": "local", "command": [h.self_path, "mcp"], "enabled": True, "timeout": 3600000}
+
+
+def cmd_opencode_config(h: Halo, args: list[str]) -> None:
     o = h.out
     h.require_catalog()
-    built = pi_doc(h)
+    built = opencode_doc(h)
     if built is None:
         raise o.die("no chat models downloaded. Run: halo models select, then halo models pull all")
     doc, first, live = built
@@ -139,8 +155,8 @@ def cmd_pi_config(h: Halo, args: list[str]) -> None:
 
         def notes():
             o.blank()
-            o.note("Merge it into %s (with a backup):  halo export pi --write" % tilde(h, os.path.join(pi_agent_dir(h), "models.json")))
-            o.note("That also makes halo/%s Pi's default model if you have none set." % first)
+            o.note("Merge it into %s (with a backup):  halo export opencode --write" % tilde(h, opencode_path(h)))
+            o.note("That also makes halo/%s OpenCode's default model if you have none set." % first)
             if not live:
                 o.note("Service not running; start it with: halo start")
         _to_stderr(o, notes)
@@ -204,32 +220,18 @@ def cmd_export(h: Halo, args: list[str]) -> None:
         "then run this again, or use --write.")
     k = key or "local"
     mode, command, steps, content, path = "write", "", [], "", ""
-    if target == "pi":
-        path, mode = os.path.join(pi_agent_dir(h), "models.json"), "merge"
-        built = pi_doc(h, url, key)
+    if target == "opencode":
+        path, mode = opencode_path(h), "merge"
+        built = opencode_doc(h, url, key)
         if built is None:
-            raise o.die("could not build the Pi config")
+            raise o.die("could not build the OpenCode config")
         content = jsonfmt.pretty(built[0])
-        settings = tilde(h, os.path.join(pi_agent_dir(h), "settings.json"))
-        steps = ["Pi reads custom providers from %s (PI_CODING_AGENT_DIR moves it)." % tilde(h, path),
-                 "Apply adds the 'halo (local)' provider to that file, keeping your other providers, and makes "
-                 "halo/%s the default model in %s only if you have none set." % (first, settings),
-                 "Apply also registers halo's MCP server in %s (unless one named halo is there), so Pi can "
-                 "make pictures and clips with generate_image and generate_video." % tilde(h, os.path.join(
-                     pi_agent_dir(h), "mcp.json")),
-                 "Run pi; switch between halo's slots with /model, or start on one with: pi --model halo/%s" % second]
-    elif target == "opencode":
-        path, mode = os.path.join(h.home, ".config/opencode/opencode.json"), "merge"
-        content = jsonfmt.pretty({
-            "$schema": "https://opencode.ai/config.json",
-            "provider": {"halo": {"npm": "@ai-sdk/openai-compatible", "name": "halo (local)",
-                                  "options": {"baseURL": url, "apiKey": k},
-                                  "models": {r[0]: {"name": r[1], "limit": {"context": jsonfmt.loads(r[2]), "output": 16384}}
-                                             for r in rows if r[3] == "chat"}}},
-            "model": "halo/%s" % first, "small_model": "halo/%s" % second})
-        steps = ["OpenCode reads its global settings from ~/.config/opencode/opencode.json (an opencode.json in a project adds to it).",
-                 "Apply adds the 'halo' provider to that file, keeping everything else; it makes halo the default model only if you have none set.",
-                 "Run opencode and pick a halo model with /models."]
+        steps = ["OpenCode reads its global settings from %s (an opencode.json in a project adds to it)." % tilde(h, path),
+                 "Apply adds the 'halo (local)' provider to that file, keeping everything else; it makes halo/%s the "
+                 "default model only if you have none set." % first,
+                 "Apply also registers halo's MCP server there (unless one named halo is there), so OpenCode can "
+                 "make pictures and clips with generate_image and generate_video.",
+                 "Run opencode; switch between halo's slots with /models, or start on one with: opencode -m halo/%s" % second]
     elif target == "aider":
         path, mode = os.path.join(h.home, ".aider.conf.yml"), "manual"
         content = ("# Aider settings for halo (%s)\nopenai-api-base: %s\nopenai-api-key: %s\nmodel: openai/%s\n"
@@ -343,7 +345,7 @@ def cmd_export(h: Halo, args: list[str]) -> None:
         content = jsonfmt.pretty({"mcpServers": {"halo": {"command": h.self_path, "args": ["mcp"]}}})
         hint = "Add --allow-mutations after 'mcp' to let the client start, stop and switch models."
         steps = ["Claude Code: Apply runs '%s' (or run it yourself). Restart Claude Code; /mcp lists halo." % command,
-                 "Pi: run 'pi mcp add halo -- %s mcp', then /reload in a running session." % h.self_path,
+                 "OpenCode: 'halo export opencode --write' registers it along with halo's models.",
                  "Other MCP clients (Cursor, ...): add the JSON below under their MCP servers setting.",
                  "Read-only by default; %s" % hint]
     exists = bool(path) and os.path.lexists(path) and os.path.exists(path)
@@ -409,6 +411,8 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
     elif not confirm(h, "%s %s?" % ("Update" if exists else "Create", shown)):
         o.note("kept")
         return
+    if exists and not os.access(path, os.R_OK):
+        raise o.die("could not read %s; check its permissions, then run this again" % shown)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if exists:
         _backup(h, path)
@@ -423,13 +427,7 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
             raise o.die("%s is not plain JSON (comments?); add the halo provider yourself" % shown) from None
         new = jsonfmt.loads(content)
         try:
-            if target == "pi":
-                if cur.get("providers") in (None, False):
-                    cur["providers"] = {}
-                cur["providers"]["halo"] = new["providers"]["halo"]
-                if cur.get("$schema") in (None, False):
-                    cur["$schema"] = new["$schema"]
-            elif target == "qwen-code":
+            if target == "qwen-code":
                 env = cur.get("env") if isinstance(cur.get("env"), dict) else {}
                 env["HALO_API_KEY"] = new["env"]["HALO_API_KEY"]
                 cur["env"] = env
@@ -454,6 +452,12 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
                 for f in ("model", "small_model", "$schema"):
                     if cur.get(f) in (None, False):
                         cur[f] = new[f]
+                mcp = cur.get("mcp") if isinstance(cur.get("mcp"), dict) else {}
+                if "halo" in mcp:
+                    o.note("kept the halo MCP server already in %s" % shown)
+                else:
+                    mcp["halo"] = new["mcp"]["halo"]
+                cur["mcp"] = mcp
         except (TypeError, AttributeError, KeyError):
             raise o.die("could not merge into %s" % path) from None
         text = jsonfmt.pretty(cur) + "\n"
@@ -467,23 +471,12 @@ def export_apply(h: Halo, target: str, mode: str, path: str, content: str, comma
             pass
     files.atomic_write(real, text, prefix=".halo-export.", mode=perm)
     o.ok("%s %s" % ("added halo to" if mode == "merge" and exists else "wrote", shown))
-    if target == "pi":
-        _pi_default_model(h, jsonfmt.loads(content)["providers"]["halo"]["models"][0]["id"])
-        _pi_mcp(h)
 
 
 def write_target(path: str) -> str:
     """Where writing path really lands. A config that is a symlink (dotfiles
     kept in git, GNU stow) is written through, so it stays a link."""
     return os.path.realpath(path) if os.path.islink(path) else path
-
-
-def _replace(path: str, text: str, mode: int) -> str:
-    """Replace path's contents with text via a temp file beside the real file
-    (through a symlink); returns the file written."""
-    real = write_target(path)
-    files.atomic_write(real, text, prefix=".halo-export.", mode=mode)
-    return real
 
 
 def _backup(h: Halo, path: str) -> None:
@@ -496,82 +489,6 @@ def _backup(h: Halo, path: str) -> None:
         n += 1
     shutil.copy2(path, backup)
     h.out.note("backup: %s" % tilde(h, backup))
-
-
-def _pi_default_model(h: Halo, model_id: str) -> None:
-    """Make halo/<model_id> Pi's startup model in settings.json, unless one
-    is already set there."""
-    o = h.out
-    path = os.path.join(pi_agent_dir(h), "settings.json")
-    shown = tilde(h, path)
-    exists = os.path.isfile(path)
-    cur: dict = {}
-    if exists:
-        try:
-            with open(path) as fh:
-                cur = jsonfmt.load(fh)
-            if not isinstance(cur, dict):
-                raise ValueError
-        except (ValueError, OSError) as e:
-            why = "is not plain JSON" if isinstance(e, ValueError) else "could not be read"
-            o.note("%s %s; pick halo/%s in pi with /model, then Ctrl+S" % (shown, why, model_id))
-            return
-    if cur.get("defaultProvider") or cur.get("defaultModel"):
-        o.note("kept Pi's default model (%s/%s)" % (cur.get("defaultProvider") or "?", cur.get("defaultModel") or "?"))
-        return
-    # models.json is already in place: a failure here is a note, not a crash.
-    try:
-        if exists:
-            _backup(h, path)
-        cur["defaultProvider"] = "halo"
-        cur["defaultModel"] = model_id
-        _replace(path, jsonfmt.pretty(cur) + "\n", os.stat(path).st_mode & 0o7777 if exists else 0o644)
-    except OSError as e:
-        o.note("could not update %s (%s); pick halo/%s in pi with /model, then Ctrl+S"
-               % (shown, e.strerror or e, model_id))
-        return
-    o.ok("made halo/%s Pi's default model in %s" % (model_id, shown))
-
-
-def pi_mcp_entry(h: Halo) -> dict:
-    """halo's MCP server for Pi: ask_slot, generate_image, generate_video and
-    the status tools. Generation takes minutes, longer than Pi's default
-    60 s request timeout (halo-mcp also sends progress while it works)."""
-    return {"command": h.self_path, "args": ["mcp"], "timeout": 3600,
-            "description": "the local halo stack: ask local models, generate images and videos, check status"}
-
-
-def _pi_mcp(h: Halo) -> None:
-    """Register halo's MCP server in Pi's mcp.json, unless a server named
-    halo is already there."""
-    o = h.out
-    path = os.path.join(pi_agent_dir(h), "mcp.json")
-    shown = tilde(h, path)
-    exists = os.path.isfile(path)
-    cur: dict = {}
-    if exists:
-        try:
-            with open(path) as fh:
-                cur = jsonfmt.load(fh)
-            if not isinstance(cur, dict):
-                raise ValueError
-        except (ValueError, OSError):
-            o.note("%s is not plain JSON; add halo yourself: pi mcp add halo -- %s mcp" % (shown, h.self_path))
-            return
-    servers = cur.get("mcpServers") if isinstance(cur.get("mcpServers"), dict) else {}
-    if "halo" in servers:
-        o.note("kept the halo MCP server already in %s" % shown)
-        return
-    try:
-        if exists:
-            _backup(h, path)
-        servers["halo"] = pi_mcp_entry(h)
-        cur["mcpServers"] = servers
-        _replace(path, jsonfmt.pretty(cur) + "\n", os.stat(path).st_mode & 0o7777 if exists else 0o644)
-    except OSError as e:
-        o.note("could not update %s (%s); run: pi mcp add halo -- %s mcp" % (shown, e.strerror or e, h.self_path))
-        return
-    o.ok("added halo's MCP server (generate_image, generate_video, ask_slot) to %s" % shown)
 
 
 def _written_by_halo(path: str) -> bool:

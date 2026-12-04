@@ -25,11 +25,11 @@ What it does:
   swarm` opens SwarmUI on ComfyUI (ROCm) with the same weights.
 - **Tunes them**: speculative decoding (MTP, n-gram, draft models), per-model
   server flags, a memory planner, benchmarks with history.
-- **Connects clients**: config for Pi, OpenCode, Aider, Continue, Open
-  WebUI, LiteLLM, Codex CLI, Qwen Code, Claude Code and your shell, put in
-  place on request; an MCP server; API keys and access from your network or
-  Tailscale; images to vision models (`HALO_VISION`); Pi and other agents
-  can make pictures and clips through the MCP server.
+- **Connects clients**: config for OpenCode, Aider, Continue, Open WebUI,
+  LiteLLM, Codex CLI, Qwen Code, Claude Code and your shell, put in place on
+  request; an MCP server; API keys and access from your network or
+  Tailscale; images to vision models (`HALO_VISION`); OpenCode and other
+  agents can make pictures and clips through the MCP server.
 - **Watches the machine**: GPU, power, temperatures and memory, a recorder,
   per-model request and token totals (`halo usage`), and a guard that unloads
   models when the tablet runs hot or on battery.
@@ -117,7 +117,7 @@ packages, does not write to `/etc`, and does not rebuild your initramfs.
 | `~/.config/autostart/halo.desktop` | only after `halo gui --autostart on` |
 | `~/Pictures/halo/`, `~/Videos/halo/` | what `halo image` and `halo video` (and the app, and the MCP tools) make, each with a JSON file recording how; `-o` puts them elsewhere. The uninstaller lists them and leaves them to you |
 | `~/.config/fish/completions/halo.fish` | only if fish is installed: tab completion, from `install.sh` |
-| other programs' config: `~/.pi/agent/models.json`, `settings.json` and `mcp.json`, `~/.config/opencode/opencode.json`, `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish`, `~/.codex/config.toml`, `~/.qwen/settings.json`, `~/.config/halo/claude-code.env` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
+| other programs' config: `~/.config/opencode/opencode.json` (or `opencode.jsonc`), `~/.aider.conf.yml`, `~/.continue/config.yaml`, `~/.config/litellm/halo.yaml`, `~/open-webui.env`, `~/.config/fish/conf.d/halo.fish`, `~/.codex/config.toml`, `~/.qwen/settings.json`, `~/.config/halo/claude-code.env` | only when you run `halo export <client> --write` (or press Apply in the app), after confirmation, with a `.halo-backup-<date>` copy of anything it changes |
 
 To remove it:
 
@@ -600,14 +600,13 @@ it there after asking:
 
 ```bash
 halo export opencode              # the config, where it goes, and the steps
-halo export opencode --write      # merge it into ~/.config/opencode/opencode.json
+halo export opencode --write      # merge it into ~/.config/opencode/opencode.json(c)
 halo export fish --write          # HALO_BASE_URL, HALO_API_KEY and HALO_MODEL for every new fish shell
 ```
 
 | Client | Goes in | `--write` |
 |---|---|---|
-| `pi` | `~/.pi/agent/models.json` (or `$PI_CODING_AGENT_DIR`) | merges the `halo` provider, keeping your other providers; makes halo's first chat slot Pi's default model in `settings.json` only if you have none; registers halo's MCP server in `mcp.json` (so Pi can make pictures and clips) unless one named halo is there |
-| `opencode` | `~/.config/opencode/opencode.json` | merges the `halo` provider; your default model is kept if you have one |
+| `opencode` | `~/.config/opencode/opencode.json` (`opencode.jsonc` when that is the one you have) | merges the `halo` provider, keeping your other providers; makes halo's first chat slot the default model (and its fast twin the small model) only if you have none; registers halo's MCP server (so OpenCode can make pictures and clips) unless one named halo is there |
 | `aider` | `~/.aider.conf.yml` | creates it; an existing one is never rewritten, add the printed lines yourself |
 | `continue` | `~/.continue/config.yaml` | creates it; an existing one is never rewritten |
 | `openwebui` | `~/open-webui.env` (for `docker run --env-file`) | writes it; or add the connection in Open WebUI's admin settings instead |
@@ -623,15 +622,12 @@ Anything `--write` changes is copied to `<file>.halo-backup-<date>` first, and
 a file holding an API key is made readable only by you. The app's
 Integrations page shows the same destination, steps and an Apply button for
 every target.
-`halo pi-config` still prints Pi's provider block on its own; don't redirect
-it over an existing `models.json`, which would replace your other providers.
-In Pi, each slot keeps the thinking its sampling profile gives it (`coder`
-and `reason` think, `fast` does not), and that wins over Pi's `/thinking`
-level: switch thinking by switching slot with `/model`. With
-`HALO_SLOT_PARAMS=0` the profiles are off and Pi's `/thinking` decides.
-Inkling 2 slots (`reason` by default) are the exception: Pi's `/thinking`
-low, medium and high set its `reasoning_effort` over the profile, and
-`/thinking off` leaves the profile's.
+`halo opencode-config` prints halo's part of the OpenCode config on its own;
+don't redirect it over an existing `opencode.json`, which would replace your
+other providers. In OpenCode, each slot keeps the thinking its sampling
+profile gives it (`coder` and `reason` think, `fast` does not): switch
+thinking by switching slot with `/models`. With `HALO_SLOT_PARAMS=0` the
+profiles are off and each model thinks as its template does by default.
 
 halo is also an MCP server, so Claude Code (or any MCP client) can check the
 stack and ask the local models:
@@ -639,7 +635,7 @@ stack and ask the local models:
 ```bash
 claude mcp add --scope user halo -- halo mcp                     # read-only tools, plus ask_slot
 claude mcp add --scope user halo -- halo mcp --allow-mutations   # also start/stop, switch, load/unload
-pi mcp add halo -- halo mcp                                      # the same for Pi
+halo export opencode --write                                     # the same for OpenCode, with halo's models
 halo mcp --print-config                             # print the Claude Code line and the JSON for other clients
 ```
 
@@ -826,7 +822,8 @@ also have sd-server's job API at
 `/upstream/<slot>/sdcpp/v1/img_gen` and `/vid_gen`, polled at
 `/upstream/<slot>/sdcpp/v1/jobs/<id>`, which is what halo uses. The desktop
 app's Chat page has Images and Video tabs, and halo's MCP server has
-`generate_image` and `generate_video` tools that Pi and other agents can use.
+`generate_image` and `generate_video` tools that OpenCode and other agents
+can use.
 
 **Which models, and why.** Every candidate was timed on this machine (Strix
 Halo, Vulkan/RADV, stable-diffusion.cpp), each with the whole machine:
@@ -1033,7 +1030,7 @@ halo config --set HALO_CTX_HEAVY=65536 --set HALO_IDLE_TTL=3600
 halo config --unset HALO_UBATCH
 halo models clean --yes
 halo models rm reason --dry-run          # then --yes
-halo export pi --write --yes
+halo export opencode --write --yes
 ```
 
 `config --set` checks every value against the setting's type before writing

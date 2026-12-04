@@ -27,7 +27,7 @@ image
 video
 mode
 export
-pi-config
+opencode-config
 mcp
 swarm
 bench

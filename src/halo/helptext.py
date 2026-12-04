@@ -59,11 +59,11 @@ OVERVIEW = """\
     video <prompt>       Make a clip with sound (in ~/Videos/halo)
     mode [text|image|video]   Which mode is loaded; switch ahead of time
     swarm                The image and video studio: SwarmUI on ComfyUI
-    export <client>      Config for pi, opencode, aider, continue, openwebui,
+    export <client>      Config for opencode, aider, continue, openwebui,
                          litellm, codex, qwen-code, claude-code, env, fish or
                          mcp; --write puts it in place
     completions <shell>  Tab completion for fish, bash or zsh
-    pi-config            The Pi part of 'export pi', printed
+    opencode-config      The config 'export opencode' merges, printed
     mcp                  MCP server for Claude Code and other MCP clients
     expose [local|lan|tailscale]   Who can reach the router
     apikey new [name]    API keys, required on every request
@@ -782,20 +782,21 @@ API keys); the launcher on your PATH.
   keeps your LoRAs with them.
   Pictures and clips in ~/Pictures/halo and ~/Videos/halo are yours: listed,
   never deleted.
-  Config that 'halo export --write' put into other programs (including Pi's
-  mcp.json) is listed at the end but left alone (except halo's own fish
+  Config that 'halo export --write' put into other programs (including
+  OpenCode's opencode.json) is listed at the end but left alone (except halo's own fish
   file, removed with the desktop entries); their .halo-backup-* files
   restore the old versions.
   If it finds /etc files from a pre-release build it reports them with revert
   commands and leaves them alone.
 """,
-    'pi-config': """\
-{B}halo pi-config{R}
+    'opencode-config': """\
+{B}halo opencode-config{R}
 
-Prints a Pi provider block for this endpoint, as JSON on stdout. The same as
-'halo export pi', which also says where it goes and can merge it into your
-~/.pi/agent/models.json for you (--write, with a backup). PI_CODING_AGENT_DIR
-moves that directory, as it does for Pi.
+Prints halo's part of an OpenCode config for this endpoint, as JSON on
+stdout: a 'halo' provider, the default models and halo's MCP server. The
+same as 'halo export opencode', which also says where it goes and can merge
+it into your ~/.config/opencode/opencode.json (or opencode.jsonc, when that
+is the one you have) for you (--write, with a backup).
 
 Model ids are your downloaded chat slots (embedding, rerank, speech, image
 and video slots are left out). Each entry carries that slot's real context
@@ -803,32 +804,32 @@ size, so the numbers cannot drift from HALO_CTX_HEAVY and HALO_CTX_FAST, and
 a reply is capped at half of it. Models with a thinking switch (their
 sampling profiles set enable_thinking; Qwen Coder has none) are marked as
 reasoning models. A slot's profile pins thinking on or off (coder and reason
-think, fast does not), and it wins over Pi's thinking level, so switch slots
-with /model to switch thinking; a slot pinned off is not a reasoning model
-to Pi. With HALO_SLOT_PARAMS=0, Pi's /thinking turns it on and off itself.
+think, fast does not), so switch slots with /models to switch thinking; a
+slot pinned off is not a reasoning model to OpenCode. With
+HALO_SLOT_PARAMS=0 each model thinks as its template does by default.
 Inkling 2 sets thinking with reasoning_effort instead: its slots think (and
-are reasoning models) unless a profile pins thinking off. Pi's /thinking
-low, medium and high set its effort (0.2, 0.7, 0.9), over the slot's
-profile; /thinking off sends nothing, so the profile's effort applies. With
+are reasoning models) unless a profile pins thinking off. With
 HALO_VISION=1, slots with a vision projector accept images.
 
 The id stays the slot name, because that is what llama-swap routes on. The
-display name shows which model is actually behind it, so Pi's /model picker
-reads "coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)" rather than just "coder".
+display name shows which model is actually behind it, so OpenCode's /models
+picker reads "coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)" rather than just
+"coder".
 
 {B}Examples{R}
-  halo pi-config | jq .providers.halo.models    {D}# just the model list{R}
-  halo export pi --write                        {D}# merge into your config{R}
-  pi --list-models halo                         {D}# what Pi sees{R}
+  halo opencode-config | jq .provider.halo.models   {D}# just the model list{R}
+  halo export opencode --write                      {D}# merge into your config{R}
+  opencode models halo                              {D}# what OpenCode sees{R}
 
 {B}Notes{R}
   Re-run after 'halo models select' or a context change to stay in sync.
-  'export pi --write' also makes the first chat slot Pi's default model in
-  settings.json, but only when no default is set there, and registers
-  halo's MCP server in mcp.json (unless one named halo is there already), so
-  Pi can call generate_image and generate_video.
-  Do not redirect it over an existing models.json: that replaces your other
-  providers. Use 'halo export pi --write', which merges.
+  'export opencode --write' makes the first chat slot OpenCode's default
+  model (and its fast twin the small model) only when none is set, and
+  registers halo's MCP server (unless one named halo is there already) with
+  a one-hour timeout, so OpenCode can call generate_image and
+  generate_video.
+  Do not redirect it over an existing opencode.json: that replaces your other
+  providers. Use 'halo export opencode --write', which merges.
 """,
     'help': """\
 {B}halo help [command]{R}
@@ -978,8 +979,8 @@ restart a running router so they apply at once.
 """,
     'export': """\
 {B}halo export <client> [--write]{R}
-  clients: pi opencode aider continue openwebui litellm env fish mcp
-           codex qwen-code claude-code
+  clients: opencode aider continue openwebui litellm env fish mcp codex
+           qwen-code claude-code
 
 Configuration for another program, built from your actual slots, contexts
 and API key. By default it is printed, followed (on a terminal) by where it
@@ -987,9 +988,9 @@ goes and what to do with it. --json returns {{target, file, path, exists,
 mode, command, steps, content, hint, apply}}.
 
 --write puts it there, after asking (scripts pass --yes):
-  pi, opencode,     merged into your existing JSON file: only halo's
-  qwen-code         provider is added (your default model is kept); pi
-                    also gets halo's MCP server in mcp.json
+  opencode,         merged into your existing JSON file: only halo's
+  qwen-code         provider is added (your default model is kept);
+                    opencode also gets halo's MCP server
   aider, continue,  created if missing; an existing file is never
   litellm, codex    rewritten, add the printed lines yourself
   claude-code       ~/.config/halo/claude-code.env: ANTHROPIC_* variables
@@ -1008,12 +1009,12 @@ Anything changed is backed up beside it first (<file>.halo-backup-<date>).
 {B}halo mcp [--allow-mutations]{R}
 {B}halo mcp --print-config{R}
 
-A Model Context Protocol server on stdio, so MCP clients (Claude Code, Pi,
-...) can see the stack, ask the local models and make pictures and clips:
-status, slots, catalog, ask_slot, generate_image, generate_video, telemetry,
-memory_plan, bench_history, router_logs. With
---allow-mutations it can also start and stop the router, switch models, load
-and unload. Every tool runs this CLI, so the same checks and locks apply.
+A Model Context Protocol server on stdio, so MCP clients (Claude Code,
+OpenCode, ...) can see the stack, ask the local models and make pictures and
+clips: status, slots, catalog, ask_slot, generate_image, generate_video,
+telemetry, memory_plan, bench_history, router_logs. With --allow-mutations
+it can also start and stop the router, switch models, load and unload.
+Every tool runs this CLI, so the same checks and locks apply.
 
 It speaks MCP 2025-11-25 (and the older versions a client asks for).
 Requests run concurrently, so ping and quick tools answer while a model is
@@ -1024,7 +1025,7 @@ resources: halo://state, halo://catalog, halo://plan, halo://logs.
 
 {B}Examples{R}
   claude mcp add --scope user halo -- halo mcp
-  pi mcp add halo -- halo mcp      {D}# Pi; /reload a running session{R}
+  halo export opencode --write     {D}# OpenCode, with halo's models{R}
   halo mcp --print-config
 """,
     'slots': """\

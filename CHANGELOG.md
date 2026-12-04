@@ -2,6 +2,20 @@
 
 ## 3.2 (2026-11-30)
 
+**OpenCode replaces Pi.** `halo export pi` and `halo pi-config` are gone;
+`halo opencode-config` prints what `halo export opencode` writes. That now
+carries everything the Pi config did: each chat slot's real context and a
+reply capped at half of it, a reasoning flag that follows the slot's
+thinking profile (an Inkling slot thinks unless its profile pins it off),
+image input for slots with a vision projector under `HALO_VISION=1`, and
+halo's MCP server with a one-hour timeout, so OpenCode can call
+`generate_image` and `generate_video` (OpenCode's own default is 5 s). It
+merges into `~/.config/opencode/opencode.jsonc` when that is the file you
+have, else `opencode.json`, and keeps your other providers, your default
+models and any MCP server already named halo. The uninstaller lists
+OpenCode's config instead of Pi's, and the app's Integrations page no longer
+offers Pi.
+
 **Preload is opt-in.** The router now starts with no model loaded; a model
 loads on its first request or with `halo load` (also in the app). The new
 `HALO_PRELOAD` setting brings back 3.1's boot preload of both chat models:

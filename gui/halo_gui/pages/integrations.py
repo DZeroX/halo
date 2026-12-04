@@ -18,7 +18,6 @@ class IntegrationsPage(Page):
 
     # (label, halo export target)
     TARGETS = [
-        ("Pi", "pi"),
         ("OpenCode", "opencode"),
         ("Aider", "aider"),
         ("Continue (VS Code, JetBrains)", "continue"),

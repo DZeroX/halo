@@ -1,0 +1,44 @@
+$ halo help opencode-config
+rc=0
+--- stdout
+halo opencode-config
+
+Prints halo's part of an OpenCode config for this endpoint, as JSON on
+stdout: a 'halo' provider, the default models and halo's MCP server. The
+same as 'halo export opencode', which also says where it goes and can merge
+it into your ~/.config/opencode/opencode.json (or opencode.jsonc, when that
+is the one you have) for you (--write, with a backup).
+
+Model ids are your downloaded chat slots (embedding, rerank, speech, image
+and video slots are left out). Each entry carries that slot's real context
+size, so the numbers cannot drift from HALO_CTX_HEAVY and HALO_CTX_FAST, and
+a reply is capped at half of it. Models with a thinking switch (their
+sampling profiles set enable_thinking; Qwen Coder has none) are marked as
+reasoning models. A slot's profile pins thinking on or off (coder and reason
+think, fast does not), so switch slots with /models to switch thinking; a
+slot pinned off is not a reasoning model to OpenCode. With
+HALO_SLOT_PARAMS=0 each model thinks as its template does by default.
+Inkling 2 sets thinking with reasoning_effort instead: its slots think (and
+are reasoning models) unless a profile pins thinking off. With
+HALO_VISION=1, slots with a vision projector accept images.
+
+The id stays the slot name, because that is what llama-swap routes on. The
+display name shows which model is actually behind it, so OpenCode's /models
+picker reads "coder: Qwen3.6-35B-A3B-MTP (UD-Q5_K_XL)" rather than just
+"coder".
+
+Examples
+  halo opencode-config | jq .provider.halo.models   # just the model list
+  halo export opencode --write                      # merge into your config
+  opencode models halo                              # what OpenCode sees
+
+Notes
+  Re-run after 'halo models select' or a context change to stay in sync.
+  'export opencode --write' makes the first chat slot OpenCode's default
+  model (and its fast twin the small model) only when none is set, and
+  registers halo's MCP server (unless one named halo is there already) with
+  a one-hour timeout, so OpenCode can call generate_image and
+  generate_video.
+  Do not redirect it over an existing opencode.json: that replaces your other
+  providers. Use 'halo export opencode --write', which merges.
+--- stderr

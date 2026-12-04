@@ -206,13 +206,12 @@ check "and it is served again" has "--spec-type draft-dspark"
 printf x >"$sb/data/halo/models/reason/draft/old-draft.gguf"
 out=$(run models clean --dry-run --json)
 check "clean keeps the auto drafter" bash -c "! jq -r '.doomed[].path' <<<'$out' | grep -q dspark"
-# Pi: a reasoning_effort model is a reasoning model, without Qwen's thinking format.
-out=$(run pi-config)
-expect "Pi sees reason as reasoning" "$(jq '.providers.halo.models[] | select(.id=="reason") | .reasoning' <<<"$out")" "true"
-expect "with no qwen thinking format" "$(jq '.providers.halo.models[] | select(.id=="reason") | .compat' <<<"$out")" "null"
-out=$(HALO_TEST_ENV="HALO_SLOT_PARAMS=0" run pi-config)
-expect "without profiles it thinks at its template's default: still reasoning to Pi" \
-  "$(jq '.providers.halo.models[] | select(.id=="reason") | .reasoning' <<<"$out")" "true"
+# OpenCode: a reasoning_effort model is a reasoning model.
+out=$(run opencode-config)
+expect "OpenCode sees reason as reasoning" "$(jq '.provider.halo.models.reason.reasoning' <<<"$out")" "true"
+out=$(HALO_TEST_ENV="HALO_SLOT_PARAMS=0" run opencode-config)
+expect "without profiles it thinks at its template's default: still reasoning to OpenCode" \
+  "$(jq '.provider.halo.models.reason.reasoning' <<<"$out")" "true"
 # A slot's speed follows what its process runs: served with DSpark under auto,
 # served plain when drafting is off.
 speed() { run --json models list | jq -r '.slots[] | select(.slot=="reason") | .speed_ts'; }
@@ -262,13 +261,13 @@ HALO_TEST_ENV="PATH=$sb/hfbin:$PATH" run models pull reason >/dev/null
 check "on draft:<id> it fetches that draft" grep -qx "unsloth/Qwen3-0.6B-GGUF Qwen3-0.6B-Q8_0.gguf" "$sb/home/hf-calls"
 check "and not the auto drafter" bash -c "! grep -q dspark '$sb/home/hf-calls'"
 check "the router serves the same draft" has "--spec-draft-model '$sb/data/halo/models/coder/draft/Qwen3-0.6B-Q8_0.gguf'"
-# fast on Inkling: reasoning_effort 0 is thinking off, so no budget and not reasoning to Pi.
+# fast on Inkling: reasoning_effort 0 is thinking off, so no budget and not reasoning to OpenCode.
 stage $'SLOT_coder="none-coder"\nSLOT_fast="inkling2-mini-unbound"\nSLOT_reason="none"' \
   fast/Inkling-2-Mini-Unbound-v3-Q5_K_M.gguf
 ink_resolved
 HALO_TEST_ENV="HALO_THINK_fast=512" run _regen
 expect "reasoning_effort 0 takes no budget" "$(params fast | jq .reasoning_budget_tokens)" "null"
-expect "and is not reasoning to Pi" "$(run pi-config | jq '.providers.halo.models[] | select(.id=="fast") | .reasoning')" "false"
+expect "and is not reasoning to OpenCode" "$(run opencode-config | jq '.provider.halo.models.fast.reasoning')" "false"
 
 echo "Two chat models preload together"
 # fast+coder on one model, reason on another: one process per swap group,
@@ -455,8 +454,8 @@ check "doctor flags it" jqe 'select(.ev == "bad") | .msg | test("sd-server is no
 mkdir -p "$sb/data/halo/bin" && printf '#!/bin/sh\n' >"$sb/data/halo/bin/sd-server" && chmod +x "$sb/data/halo/bin/sd-server"
 expect "built: nothing missing" "$(run models list --json | jq -r '.slots[] | select(.slot == "paint") | .server_missing')" "null"
 rm -f "$sb/data/halo/bin/sd-server"
-out=$(run export pi --json | jq -r .content)
-expect "pi skips image slots" "$(jq -r '[.providers.halo.models[].id] | join(",")' <<<"$out")" "coder,fast,reason"
+out=$(run export opencode --json | jq -r .content)
+expect "opencode skips image slots" "$(jq -r '.provider.halo.models | keys | join(",")' <<<"$out")" "coder,fast,reason"
 out=$(run export continue --json | jq -r .content)
 check "continue skips image slots" bash -c "! grep -q 'model: paint' <<<'$out'"
 jq '(.models[] | select(.id == "sd-turbo") | .args) = "--steps 4; rm -rf /"' "$sb/cfg/halo/models.json" >"$sb/m" && mv "$sb/m" "$sb/cfg/halo/models.json"
@@ -651,13 +650,14 @@ expect "revoked" "$(run apikey list --json | jq -r '.keys | join(",")')" "second
 resolve qwen3.6-35b q.gguf
 key2=$(run apikey show second)
 host=$(python3 -c 'import socket; print(socket.gethostname().split(".")[0] or "localhost")')
-c=$(run export pi --json | jq -r .content)
-check "pi gets the API key" jqe ".providers.halo.apiKey == \"$key2\"" "$c"
+c=$(run export opencode --json | jq -r .content)
+check "opencode gets the API key" jqe ".provider.halo.options.apiKey == \"$key2\"" "$c"
 check "and the machine's name when the router serves the network" \
-  jqe ".providers.halo.baseUrl == \"http://$host:18999/v1\"" "$c"
-run export pi --write --yes >/dev/null
-expect "a Pi config holding the key is private" "$(stat -c %a "$sb/home/.pi/agent/models.json")" "600"
-expect "pi-config itself never prints the key" "$(run pi-config | jq -r .providers.halo.apiKey)" "local"
+  jqe ".provider.halo.options.baseURL == \"http://$host:18999/v1\"" "$c"
+run export opencode --write --yes >/dev/null
+expect "an OpenCode config holding the key is private" "$(stat -c %a "$sb/cfg/opencode/opencode.json")" "600"
+expect "opencode-config itself never prints the key" "$(run opencode-config | jq -r .provider.halo.options.apiKey)" "local"
+rm -rf "$sb/cfg/opencode"
 run expose local >/dev/null
 check "back to loopback" grep -q -- "--listen 127.0.0.1:18999" "$sb/cfg/systemd/user/halo-swap.service"
 check "unit ExecStart paths are quoted" grep -qF "ExecStart=\"$sb/data/halo/bin/llama-swap\" --config \"$sb/cfg/halo/llama-swap.yaml\"" "$sb/cfg/systemd/user/halo-swap.service"
@@ -668,7 +668,7 @@ check "tailscale needs tailscale0" bash -c "[ $rc -ne 0 ] || ip -4 addr show tai
 echo "Export"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
-for t in pi opencode mcp; do
+for t in opencode mcp; do
   out=$(run export "$t" --json | jq -r .content)
   check "export $t is valid JSON" jqe . "$out"
 done
@@ -693,80 +693,89 @@ echo "Export: where it goes, and --write"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
 H="$sb/home"
-out=$(run export pi --json)
-# shellcheck disable=SC2088  # the literal ~ is what halo prints
-expect "pi goes in ~/.pi/agent/models.json" "$(jq -r .file <<<"$out")" "~/.pi/agent/models.json"
-expect "with the absolute path" "$(jq -r .path <<<"$out")" "$H/.pi/agent/models.json"
+OC="$sb/cfg/opencode"
+out=$(run export opencode --json)
+expect "opencode goes in \$XDG_CONFIG_HOME/opencode/opencode.json" "$(jq -r .path <<<"$out")" "$OC/opencode.json"
 expect "not there yet" "$(jq -r .exists <<<"$out")" "false"
 check "steps explain it" jqe '.steps | length >= 2' "$out"
-expect "apply says what it does" "$(jq -r .apply <<<"$out")" "Create ~/.pi/agent/models.json"
+expect "apply says what it does" "$(jq -r .apply <<<"$out")" "Create $OC/opencode.json"
 c=$(jq -r .content <<<"$out")
-check "pi talks OpenAI chat completions to halo" jqe '.providers.halo.api == "openai-completions" and .providers.halo.baseUrl == "http://127.0.0.1:18999/v1"' "$c"
-check "a Qwen slot is a reasoning model with its thinking switch named" \
-  jqe '.providers.halo.models[0] | .reasoning == true and .compat.thinkingFormat == "qwen-chat-template"' "$c"
-check "a slot whose profile pins thinking off is not" \
-  jqe '[.providers.halo.models[] | select(.id == "fast")][0].reasoning == false' "$c"
-check "costs are zero and text-only without HALO_VISION" \
-  jqe '.providers.halo.models[0] | .cost.input == 0 and .cost.cacheWrite == 0 and .input == ["text"]' "$c"
+check "opencode talks OpenAI chat completions to halo" \
+  jqe '.provider.halo.npm == "@ai-sdk/openai-compatible" and .provider.halo.options.baseURL == "http://127.0.0.1:18999/v1"' "$c"
+check "a Qwen slot is a reasoning model" jqe '.provider.halo.models.coder.reasoning == true' "$c"
+check "a slot whose profile pins thinking off is not" jqe '.provider.halo.models.fast.reasoning == false' "$c"
+check "text-only without HALO_VISION" jqe '.provider.halo.models.coder | (has("attachment") or has("modalities")) | not' "$c"
+check "the first chat slot is the default model, its fast twin the small one" \
+  jqe '.model == "halo/coder" and .small_model == "halo/fast"' "$c"
+check "halo's MCP server, with a timeout long enough for a clip" \
+  jqe '.mcp.halo | .type == "local" and .command[1] == "mcp" and .enabled == true and .timeout == 3600000' "$c"
 stage "$SHARED" coder/q.gguf coder/mmproj-F16.gguf
 resolve qwen3.6-35b q.gguf mmproj-F16.gguf
 check "a slot with its vision projector takes images under HALO_VISION=1" \
-  jqe '.providers.halo.models[0].input == ["text","image"]' "$(HALO_TEST_ENV="HALO_VISION=1" run export pi --json | jq -r .content)"
-check "and text only without it" jqe '.providers.halo.models[0].input == ["text"]' "$(run export pi --json | jq -r .content)"
+  jqe '.provider.halo.models.coder | .attachment == true and .modalities.input == ["text","image"]' \
+  "$(HALO_TEST_ENV="HALO_VISION=1" run export opencode --json | jq -r .content)"
+check "and text only without it" jqe '.provider.halo.models.coder | has("modalities") | not' "$(run export opencode --json | jq -r .content)"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
-expect "PI_CODING_AGENT_DIR moves it" "$(HALO_TEST_ENV="PI_CODING_AGENT_DIR=$sb/pidir" run export pi --json | jq -r .path)" "$sb/pidir/models.json"
-expect "a ~ in it means home" "$(HALO_TEST_ENV="PI_CODING_AGENT_DIR=~/pidir" run export pi --json | jq -r .path)" "$H/pidir/models.json"
-c=$(HALO_TEST_ENV="HALO_CTX_FAST=8192" run export pi --json | jq -r .content)
+c=$(HALO_TEST_ENV="HALO_CTX_FAST=8192" run export opencode --json | jq -r .content)
 check "a reply never outgrows a small context" \
-  jqe '[.providers.halo.models[] | select(.id == "fast")][0] | .contextWindow == 8192 and .maxTokens == 4096' "$c"
-check "and a large one keeps 16384" jqe '.providers.halo.models[0].maxTokens == 16384' "$c"
+  jqe '.provider.halo.models.fast.limit | .context == 8192 and .output == 4096' "$c"
+check "and a large one keeps 16384" jqe '.provider.halo.models.coder.limit.output == 16384' "$c"
 stage "$CODER_ONLY" coder/q.gguf
 resolve qwen3-coder-next q.gguf
 check "a model without a thinking switch (Qwen Coder) is not a reasoning model" \
-  jqe '.providers.halo.models[0] | .reasoning == false and (has("compat") | not)' "$(run export pi --json | jq -r .content)"
+  jqe '.provider.halo.models.coder.reasoning == false' "$(run export opencode --json | jq -r .content)"
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
-for t in pi opencode aider continue openwebui litellm env fish mcp; do
+for t in opencode aider continue openwebui litellm env fish mcp; do
   out=$(run export "$t" --json)
   check "export $t has steps and a destination" jqe '(.steps | length > 0) and (.file != null or .command != null)' "$out"
 done
-run export pi --write >/dev/null; rc=$?
+run export opencode --write >/dev/null; rc=$?
 expect "--write needs --yes without a terminal" "$rc" "3"
-check "and writes nothing" test ! -e "$H/.pi/agent/models.json"
-run export pi --write --yes >/dev/null; rc=$?
-expect "pi create" "$rc" "0"
-check "a fresh Pi gets halo as its default model" \
-  jqe '.defaultProvider == "halo" and .defaultModel == "coder"' "$(cat "$H/.pi/agent/settings.json")"
-printf '{"providers":{"other":{"baseUrl":"http://x/v1","api":"openai-completions","models":[{"id":"m"}]}},"x":1}\n' \
-  >"$H/.pi/agent/models.json"
-printf '{"defaultProvider":"other","defaultModel":"m","theme":"dark"}\n' >"$H/.pi/agent/settings.json"
-rm -f "$H"/.pi/agent/*.halo-backup-*
-expect "apply now merges" "$(run export pi --json | jq -r .apply)" "Add halo to ~/.pi/agent/models.json (backed up first)"
-run export pi --write --yes >/dev/null; rc=$?
-expect "pi merge" "$rc" "0"
-f="$H/.pi/agent/models.json"
-check "your providers are kept" jqe '.x == 1 and .providers.other.models[0].id == "m"' "$(cat "$f")"
-check "halo is added" jqe '.providers.halo.baseUrl == "http://127.0.0.1:18999/v1"' "$(cat "$f")"
-check "your default model is kept" \
-  jqe '.defaultProvider == "other" and .defaultModel == "m" and .theme == "dark"' "$(cat "$H/.pi/agent/settings.json")"
-check "a backup was kept" bash -c "ls '$H/.pi/agent/' | grep -q 'models.json.halo-backup-'"
-check "and settings.json, untouched, has none" bash -c "! ls '$H/.pi/agent/' | grep -q 'settings.json.halo-backup-'"
-printf '{}\n' >"$H/.pi/agent/settings.json"
+check "and writes nothing" test ! -e "$OC/opencode.json"
+run export opencode --write --yes >/dev/null; rc=$?
+expect "opencode create" "$rc" "0"
+check "a fresh OpenCode gets halo as its default model and MCP server" \
+  jqe '.model == "halo/coder" and .mcp.halo.command[1] == "mcp"' "$(cat "$OC/opencode.json")"
+printf '%s\n' '{"provider":{"other":{"npm":"@ai-sdk/openai-compatible","models":{"m":{}}}},"model":"other/m","theme":"dark",' \
+  '"mcp":{"halo":{"type":"local","command":["mine"]},"x":{"type":"local","command":["x"]}}}' >"$OC/opencode.json"
+rm -f "$OC"/*.halo-backup-*
+expect "apply now merges" "$(run export opencode --json | jq -r .apply)" "Add halo to $OC/opencode.json (backed up first)"
+run export opencode --write --yes >/dev/null; rc=$?
+expect "opencode merge" "$rc" "0"
+f="$OC/opencode.json"
+check "your providers are kept" jqe '.theme == "dark" and (.provider.other.models | has("m"))' "$(cat "$f")"
+check "halo is added" jqe '.provider.halo.options.baseURL == "http://127.0.0.1:18999/v1" and (.provider.halo.models | has("coder"))' "$(cat "$f")"
+check "your default model is kept" jqe '.model == "other/m"' "$(cat "$f")"
+check "and your MCP servers, a halo one included" jqe '.mcp.halo.command == ["mine"] and .mcp.x.command == ["x"]' "$(cat "$f")"
+check "a backup was kept" bash -c "ls '$OC' | grep -q 'opencode.json.halo-backup-'"
+rm -f "$OC"/opencode.json*
+printf '{"theme":"dark"}\n' >"$OC/opencode.jsonc"
+expect "an opencode.jsonc is the file used when you have one" "$(run export opencode --json | jq -r .path)" "$OC/opencode.jsonc"
+run export opencode --write --yes >/dev/null
+check "and halo is merged into it" \
+  jqe '.theme == "dark" and .provider.halo.models.coder != null and .mcp.halo != null' "$(cat "$OC/opencode.jsonc")"
+check "with no opencode.json beside it" test ! -e "$OC/opencode.json"
+printf '// mine\n{"theme":"dark"}\n' >"$OC/opencode.jsonc"
+run export opencode --write --yes >/dev/null; rc=$?
+expect "a .jsonc with comments is refused" "$rc" "1"
+check "and says to add halo by hand" grep -q "not plain JSON" "$sb/stderr"
+check "and is left as it was" grep -q "^// mine" "$OC/opencode.jsonc"
 # chmod 000 doesn't stop root (CI jobs run as root), so there's no unreadable file to test with.
 if [ "$(id -u)" -eq 0 ]; then
-  echo "  skip  an unreadable settings.json (running as root)"
+  echo "  skip  an unreadable opencode.jsonc (running as root)"
 else
-  chmod 000 "$H/.pi/agent/settings.json"
-  out=$(run export pi --write --yes); rc=$?
-  chmod 644 "$H/.pi/agent/settings.json"
-  expect "an unreadable settings.json is a note, not a crash" "$rc" "0"
-  check "and says what to do instead" grep -q "could not be read; pick halo/coder in pi with /model" <<<"$out"
+  chmod 000 "$OC/opencode.jsonc"
+  run export opencode --write --yes >/dev/null; rc=$?
+  chmod 644 "$OC/opencode.jsonc"
+  expect "an unreadable config is an error, not a crash" "$rc" "1"
+  check "that says what to check" grep -q "could not read .*permissions" "$sb/stderr"
 fi
-mkdir -p "$H/.config/opencode"
-printf '{"model":"anthropic/claude","theme":"dark"}\n' >"$H/.config/opencode/opencode.json"
+rm -f "$OC"/opencode.jsonc*
+printf '{"model":"anthropic/claude","theme":"dark"}\n' >"$OC/opencode.json"
 run export opencode --write --yes >/dev/null
-f="$H/.config/opencode/opencode.json"
+f="$OC/opencode.json"
 check "opencode keeps your default model" jqe '.model == "anthropic/claude" and .theme == "dark"' "$(cat "$f")"
 check "and gains the halo provider" jqe '.provider.halo.models | has("coder")' "$(cat "$f")"
 run export aider --write --yes >/dev/null
@@ -999,14 +1008,14 @@ run apikey new >/dev/null; rc=$?
 expect "a new default key name after a revoke" "$rc" "0"
 expect "keys" "$(run apikey list --json | jq -r '.keys | join(",")')" "key2,key3"
 
-# Pi gets chat models only.
+# OpenCode gets chat models only.
 stage "$SHARED" coder/q.gguf embed/e.gguf
 resolve qwen3.6-35b q.gguf
 resolve nomic-embed-1.5 e.gguf
 run slots add embed --kind embedding >/dev/null
 run models select embed nomic-embed-1.5 >/dev/null
-out=$(run export pi --json | jq -r .content)
-expect "pi lists no embedding slot" "$(jq -r '[.providers.halo.models[].id] | join(",")' <<<"$out")" "coder,fast,reason"
+out=$(run export opencode --json | jq -r .content)
+expect "opencode lists no embedding slot" "$(jq -r '.provider.halo.models | keys | join(",")' <<<"$out")" "coder,fast,reason"
 
 # Profiles may only set halo settings.
 stage "$SHARED"
@@ -1100,11 +1109,11 @@ check "that config validates" validate
 # export continue works when the last slot is not a chat slot.
 run export continue --json >/dev/null; rc=$?
 expect "export continue with an embedding slot last" "$rc" "0"
-# Pi follows a per-model context.
+# OpenCode follows a per-model context.
 stage "$SHARED" coder/q.gguf
 resolve qwen3.6-35b q.gguf
 run models flags qwen3.6-35b --set ctx=32768 >/dev/null
-expect "pi uses the per-model context" "$(run pi-config | jq '.providers.halo.models[0].contextWindow')" "32768"
+expect "opencode uses the per-model context" "$(run opencode-config | jq '.provider.halo.models.coder.limit.context')" "32768"
 # models spec lists what a shared process really runs, and warns.
 out=$(run models spec fast ngram-mod --json)
 check "setting one shared slot warns about the others" jqe 'select(.ev == "warn") | .msg | test("shares one process")' "$out"
@@ -1336,8 +1345,8 @@ rm -rf "$sb/data/halo/venv"
 rm -rf "$sb/data/halo/whisper.cpp" "$sb/data/halo/bin/whisper-server"
 
 echo "profile import checks the catalog's shape"
-mkdir -p "$sb/pi/odd" && echo '{"models":[{"id":"ok","files":".."}]}' >"$sb/pi/odd/models.user.json"
-tar -czf "$sb/odd.tgz" -C "$sb/pi" odd
+mkdir -p "$sb/tgz/odd" && echo '{"models":[{"id":"ok","files":".."}]}' >"$sb/tgz/odd/models.user.json"
+tar -czf "$sb/odd.tgz" -C "$sb/tgz" odd
 run --yes profile import "$sb/odd.tgz" >/dev/null; rc=$?
 expect "files that are not a list are refused" "$rc" "1"
 

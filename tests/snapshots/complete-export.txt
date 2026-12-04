@@ -1,7 +1,6 @@
 $ halo _complete words export 
 rc=0
 --- stdout
-pi
 opencode
 aider
 continue

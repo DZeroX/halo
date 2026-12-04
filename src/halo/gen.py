@@ -1,10 +1,11 @@
 """Image and video generation through the router.
 
 One client for every surface (the CLI's `halo image` and `halo video`, the
-desktop app, halo-mcp and the Pi tools): it posts a job to sd-server's native
-async API through llama-swap's /upstream passthrough (which loads the slot's
-model, unloading the other mode first), polls it for progress, and saves the
-result with a JSON sidecar recording how it was made.
+desktop app, and halo-mcp for OpenCode and other agents): it posts a job to
+sd-server's native async API through llama-swap's /upstream passthrough
+(which loads the slot's model, unloading the other mode first), polls it for
+progress, and saves the result with a JSON sidecar recording how it was
+made.
 """
 
 from __future__ import annotations
