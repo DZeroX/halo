@@ -1,35 +1,35 @@
 {
   "note": "Tested upstream versions. A fresh 'halo setup' installs exactly these; 'halo update' moves to the newest (huggingface_hub: to this version), checks it, and records what it installed in ~/.local/share/halo/upstream.installed.json. Update this file when a newer combination has been tested on the machine.",
-  "updated": "2026-12-04",
+  "updated": "2026-12-05",
   "llama.cpp": {
     "repo": "https://github.com/ggml-org/llama.cpp",
-    "commit": "8e23278c7c36f4429fb237467d50e2935a91e655",
-    "tested": "built and served on this machine (Vulkan/RADV, Strix Halo; b12826): Qwen3.6 with MTP and Inkling 2 Mini with DSpark resident together; rollback to the previous build and back"
+    "commit": "7258196bf3df9cd7d78e8a00111f5412cf8c55da",
+    "tested": "built and served on this machine (Vulkan/RADV, Strix Halo; b13023): Qwen3.6 with MTP and Inkling 2 Mini with DSpark resident together; halo bench fast 1335 pp512 / 70.2 tg128 t/s (about 2% under b12826-era a1973da, accepted)"
   },
   "stable-diffusion.cpp": {
     "repo": "https://github.com/leejet/stable-diffusion.cpp",
-    "commit": "b3319c02f7a7cd724fb17aa4463f03ce981aa886",
-    "tested": "built and served on this machine (Vulkan/RADV): MiniMax-H3-Image, HyperFlow H3 Flash and LTX-2.5 (tiled VAE) through the matrix router, image and video with sound"
+    "commit": "6f3aac65c75655a78a07201433b9410a669f3040",
+    "tested": "built and served on this machine (Vulkan/RADV): MiniMax-H3-Image through the matrix router, 18.9 s per warm 1024x1024 picture (HALO_GEN_BACKEND=sdcpp)"
   },
   "whisper.cpp": {
     "repo": "https://github.com/ggml-org/whisper.cpp",
-    "commit": "79b11911d9d38c4be2fc7dc8b4efeff3324c090f",
-    "tested": "built on this machine (Vulkan) and transcribed through whisper-server with halo's flags (ggml-base.en, samples/jfk.wav)"
+    "commit": "197887742188b0ca0368e350b6815e57a80e1375",
+    "tested": "built on this machine (Vulkan) and transcribed through whisper-server with halo's flags (ggml-tiny.en, samples/jfk.wav)"
   },
   "llama-swap": {
-    "tag": "v277",
-    "asset": "llama-swap_277_linux_amd64.tar.gz",
-    "url": "https://github.com/mostlygeek/llama-swap/releases/download/v277/llama-swap_277_linux_amd64.tar.gz",
-    "sha256": "4491652acd9d43c6858a3bdc41a6dfd45b991aef75f654f227da689ff1c08d40",
+    "tag": "v279",
+    "asset": "llama-swap_279_linux_amd64.tar.gz",
+    "url": "https://github.com/mostlygeek/llama-swap/releases/download/v279/llama-swap_279_linux_amd64.tar.gz",
+    "sha256": "986893f2a3e005a657ceae8a36165dab9352a6dde322af7a2773831fe4062803",
     "tested": "served on this machine; accepts halo's router config (-validate)"
   },
   "huggingface_hub": {
-    "version": "2.5.0",
+    "version": "2.6.0",
     "tested": "downloads on this machine (hf download --include --local-dir, with partial-file progress)"
   },
   "ComfyUI": {
     "repo": "https://github.com/comfyanonymous/ComfyUI",
-    "commit": "1834307f95b11cbb9918130f966e4909b03e8857",
+    "commit": "cc0fe986ca236fac5254d1a18613462dcbb53fd1",
     "tested": "run on this machine with ROCm 10.2 (gfx1151) through halo's router: MiniMax-H3-Image (Q8 GGUF, uncensored encoder) and HyperFlow H3 Flash video with sound, alone and under SwarmUI"
   },
   "ComfyUI-GGUF": {
@@ -44,7 +44,7 @@
   },
   "SwarmUI": {
     "repo": "https://github.com/mcmonkeyprojects/SwarmUI",
-    "commit": "6e785c71bd111f527bd26b1e802f1f4e0aaff4fa",
+    "commit": "53370f8e97e3951dd284535b0701525c135b4273",
     "tested": "built with the .NET 10 SDK; generated MiniMax-H3-Image pictures through halo's ComfyUI with the uncensored encoder, nothing downloaded"
   },
   "rocm-pytorch": {
@@ -54,7 +54,7 @@
       "torchvision[device-gfx1151]==0.29.0+rocm10.2.0",
       "torchaudio==2.11.0.3+rocm10.2.0"
     ],
-    "tested": "AMD's multi-arch wheels for Python 3.14 in a venv (no system ROCm): Radeon 8060S seen, 112 GiB, ComfyUI runs; torch 2.15 does not match torchvision 0.29"
+    "tested": "AMD's multi-arch wheels for Python 3.14 in a venv (no system ROCm): Radeon 8060S seen, 112 GiB, ComfyUI runs; torch 2.15 does not match torchvision 0.29 (still the newest torchvision on 2026-12-05, so torch stays at 2.14)"
   },
   "dotnet": {
     "script": "https://dot.net/v1/dotnet-install.sh",

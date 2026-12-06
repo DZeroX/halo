@@ -3,6 +3,8 @@ selection menu."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import re
 import shutil
@@ -545,6 +547,12 @@ class Pull:
         self.reserved_kib: dict[str, int] = {}
 
 
+def hf_partial_key(name: str) -> str:
+    """The prefix huggingface_hub gives a partial download of the file name
+    (its _short_hash of "<name>.metadata"): urlsafe base64 of the SHA-1."""
+    return base64.urlsafe_b64encode(hashlib.sha1((name + ".metadata").encode()).digest()).decode()
+
+
 def bytes_present(h: Halo, mid: str, target: str) -> int:
     """What of a model is already in target: its finished files and hf's
     partial downloads (which resume)."""
@@ -559,9 +567,12 @@ def bytes_present(h: Halo, mid: str, target: str) -> int:
             pass
     cache = os.path.join(target, ".cache", "huggingface", "download")
     if os.path.isdir(cache):
-        # hf keeps a partial file as <its path>.<etag>.incomplete: count only
-        # this model's, not another quant's leftovers in the same slot.
-        mine = tuple(os.path.join(cache, f) + "." for f in names)
+        # Count only this model's partial files, not another quant's leftovers
+        # in the same slot. hf names one <dir>/<hf_partial_key(name)>.<etag>
+        # ... .incomplete (older hf: <its path>.<etag>.incomplete).
+        mine = tuple(p for f in names for p in (
+            os.path.join(cache, f) + ".",
+            os.path.join(cache, os.path.dirname(f), hf_partial_key(os.path.basename(f))) + "."))
         for x in find_iter(cache):
             if x.endswith(".incomplete") and mine and x.startswith(mine):
                 try:

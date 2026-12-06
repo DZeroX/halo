@@ -55,7 +55,20 @@ ComfyUI workflow (LTX-2.5), `--ref`, video from `--image`/`--end-image`, and eve
 Earlier comparisons that favoured stable-diffusion.cpp were taken while the GPU
 was power-capped after several suspends.
 
+**Newest upstream again (2026-12-05).** `upstream.lock.json` pins llama.cpp
+7258196 (b13023), llama-swap v279, stable-diffusion.cpp 6f3aac6, whisper.cpp
+1978877, huggingface_hub 2.6.0, ComfyUI cc0fe98 and SwarmUI 53370f8, each
+built and run here: both chat slots, a picture through stable-diffusion.cpp
+(18.9 s) and ComfyUI (16.2 s), a 5 s HyperFlow clip with sound (2.9 minutes),
+a SwarmUI picture and a whisper-server transcription. b13023 measures about
+2% slower than the build before it on the fast slot (70.2 against 71.7 t/s
+tg128). ROCm PyTorch stays at 2.14: torch 2.15 is out, but torchvision 0.29
+is still the newest and does not match it. The app's icons move to Lucide
+1.88.0; CI uses actions/setup-python v7.1.0 and Forgejo's own upload-artifact
+(v4.3.1), since upstream's v4 and later refuse to run on Forgejo.
+
 **Fixes from a project sweep.**
+- The download progress counts partial files again: huggingface_hub names a partial download after a hash of the file name, which halo's per-model filter never matched, so a resumed or running pull showed only its finished files.
 - An image or video job started in the app keeps its model marked busy while the model loads; before, `halo guard` could unload a model whose cold load took longer than 30 s.
 - The app's config.env editor reads `export X=1`, `'quoted'` values and trailing comments as halo does.
 - `halo export mcp --write` works from an install path that contains spaces.

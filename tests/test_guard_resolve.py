@@ -238,13 +238,20 @@ try:
     tgt = os.path.join(sb, "slotdir")
     cache = os.path.join(tgt, ".cache", "huggingface", "download")
     os.makedirs(cache)
-    for name, size in (("mine-Q6.gguf.abc123.incomplete", 7), ("other-Q5.gguf.def456.incomplete", 1000)):
+    # Older hf: <path>.<etag>.incomplete; current hf: <dir>/<sha1 key>.<etag>.<id>.incomplete.
+    os.makedirs(os.path.join(cache, "Q8"))
+    t("hf_partial_key matches huggingface_hub's own name",
+      D.hf_partial_key("model.safetensors"), "xGOKKLRSlIhH692hSVvI1-gpoa8=")
+    for name, size in (("mine-Q6.gguf.abc123.incomplete", 7), ("other-Q5.gguf.def456.incomplete", 1000),
+                       (D.hf_partial_key("mine-Q6.gguf") + ".abc123.838c219c.incomplete", 20),
+                       (os.path.join("Q8", D.hf_partial_key("mine-Q8.gguf") + ".abc123.incomplete"), 300),
+                       (D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete", 4000)):
         with real_open(os.path.join(cache, name), "wb") as fh:
             fh.truncate(size)
     real_rf, real_rp = D.S.resolved_files, D.S.resolved_parts
-    D.S.resolved_files = lambda _h, _m: ["mine-Q6.gguf"]
+    D.S.resolved_files = lambda _h, _m: ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]
     D.S.resolved_parts = lambda _h, _m: []
-    t("another quant's partial download does not count", D.bytes_present(halo(), "m", tgt), 7)
+    t("another quant's partial download does not count", D.bytes_present(halo(), "m", tgt), 327)
     D.S.resolved_files, D.S.resolved_parts = real_rf, real_rp
 
     # A held lock whose record is not written yet names no pid 0 or 1970.
