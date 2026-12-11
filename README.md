@@ -201,8 +201,8 @@ way.
 
 **The tuning in `halo tune`** — raises GPU-addressable memory from roughly half
 your RAM to 112 GiB. Without it you can run one large model at a time; with it,
-both default chat models (Qwen3.6 for `coder`/`fast`, Inkling 2 for `reason`)
-stay resident together and `qwen3.5-122b` fits at 4-bit.
+a second chat model can stay resident beside the default one, and
+`qwen3.5-122b` fits at 4-bit.
 See [Running untuned](#running-untuned) for what running without it costs.
 
 ### Keeping it current
@@ -296,14 +296,14 @@ place in the app (shell completions excepted), so the two cannot drift.
 
 | Slot | Purpose | Default |
 |---|---|---|
-| `coder` | Where real coding work goes; thinks first | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
-| `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen3.6-35B-A3B Opus distill, abliterated (MTP) |
-| `reason` | Harder problems; thinks at length | Inkling 2 Mini, uncensored (nokeep's v3; DSpark drafter) |
+| `coder` | Where real coding work goes; thinks first | Qwen4-35B-A3B, abliterated (SC117, Unsloth UD quant, MTP) |
+| `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen4-35B-A3B, abliterated (SC117, Unsloth UD quant, MTP) |
+| `reason` | Harder problems; thinks at length | Qwen4-35B-A3B, abliterated (SC117, Unsloth UD quant, MTP) |
 
 You can add your own, including embedding, rerank and speech-to-text slots
 ([More kinds of model](#more-kinds-of-model)) and image and video slots
-([Images and video](#images-and-video)). By default `coder` and `fast` share
-one Qwen3.6 model, loaded once, and `reason` runs Inkling 2 Mini beside it.
+([Images and video](#images-and-video)). By default all three chat slots share
+one Qwen4 model, loaded once.
 See "Speed-first layout" below for why, and how the slots still behave
 differently.
 
@@ -327,12 +327,12 @@ The default layout is built for tokens per second at long context (128K out
 of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
 [Configuring](#configuring)):
 
-- **Two models, both resident.** `fast` and `coder` share one Qwen3.6
+- **One model, three slots.** `fast`, `coder` and `reason` share one Qwen4
   `llama-server` (one warm prompt cache, weights stored once, in the first
-  such slot's directory); `reason` runs Inkling 2 Mini in a second one.
-  Together they are the router's text mode, so neither unloads the other,
-  and with `HALO_PRELOAD=1` both are preloaded when the service starts when
-  the memory plan says text mode fits (by default nothing loads until its
+  such slot's directory). A different model on any slot runs in a process
+  of its own beside it: the router's text mode keeps the fast and the heavy
+  model resident together, and with `HALO_PRELOAD=1` both are preloaded when
+  the service starts when the memory plan says text mode fits (by default nothing loads until its
   first request or `halo load`). An image or video request swaps them out for the
   generation model, and the next chat request swaps them back
   ([Images and video](#images-and-video)).
@@ -345,9 +345,9 @@ of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
     21 s) with the same answers.
   - `fast`: thinking off, so no 1-2K thinking tokens before each answer. A
     trivial request drops from about 17 seconds to about 1.
-  - `reason`: Inkling 2 Mini, thinking at `reasoning_effort` 0.9 with its
-    authors' sampling (temperature 0.6, top_p 1.0), no thinking budget: the
-    slot to use when getting it right matters more than time.
+  - `reason`: thinking on with Qwen's thinking sampling (temperature 1.0,
+    top_p 0.95), no thinking budget: the slot to use when getting it right
+    matters more than time.
 
   Change a budget with `halo config --set HALO_THINK_coder=<tokens>` (-1
   for unlimited, 0 for none) and `halo restart`. Budgets work for every chat
@@ -360,47 +360,39 @@ of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
   Profiles override the client's sampling, because greedy decoding
   (`temperature: 0`, which some clients send) makes these models loop while
   thinking. To control sampling yourself, request the model id
-  (`qwen3.6-35b-opus-abliterated`), which passes your parameters through, or set
+  (`qwen4-35b-abliterated`), which passes your parameters through, or set
   `HALO_SLOT_PARAMS=0`. The app's Chat page does the former in its "Custom"
   sampling mode.
-- **Why Qwen3.6-35B-A3B.** It activates 3B parameters per token and only 10
-  of its 40 layers use full attention, so the KV cache at 256K is about 2.7 GiB
-with the q8_0 cache it runs (5 GiB at f16)
-  and it keeps its speed deep into the context. It embeds MTP layers: on a
-  Flow Z13 (llama.cpp b12826) it decodes 72.0 t/s raw, and served with its
-  slot sampling 62.6 t/s plain, 85.7 t/s with MTP at draft 2.
-- **Why the abliterated build.** huihui-ai's abliteration removes refusals
-  from the same weights. It ships plain llama-quantize Q5_K (24 GiB), which
-  reads fewer bytes per token than Unsloth's UD-Q5_K_XL (26 GiB). Measured
-  head to head with the served settings: decode +18% empty, +14% at 64K,
-  +9% at 196K, with the same prompt speed, MTP acceptance, 172K needle
-  result, tool calls and coding answers. Unsloth's `qwen3.6-35b` stays one
-  `halo models select` away.
-- **Why the Opus distill.** huihui-ai's abliteration of a Claude-4.7-Opus
-  reasoning distill of the same model. Same quant and the same speed per
-  token, but it thinks far less before answering: measured 13.9 s to a
-  finished coder answer instead of 19.3 s, 5.6 s instead of 37.5 s on a
-  logic puzzle, with correct code, tool calls and the 197K needle. Its MTP
-  drafts are accepted a little less often (80-83% vs 84-92%).
-- **Why Q5, not Q4** (measured on Unsloth's quants). UD-Q4_K_XL decodes 5% faster on its own, but its MTP
-  drafts are accepted less often (72% vs 80%), so both land at about 78 t/s.
-  Q5 is the same speed at higher quality.
-- **q8_0 KV cache.** The catalog runs Qwen3.6 with a q8_0 cache: decode
-  measured +11% at 64K and +16% at 196K, the same at short context, and the
-  197K needle test still passes.
-- **Why Inkling 2 Mini on reason.** Thinking Machines' 26B MoE (3.4B
-  active) with a looped core that runs part of the network more than once
-  per token, trained for a 1M context; nokeep's v3 build removes refusals
-  and curbs its over-thinking. In comparisons on this machine (22 single
-  tasks four times each, plus agent projects with a test loop) it passed
-  more hard one-shot coding, bug-fix and reasoning tasks than the Qwen3.6
-  default, tied it on the agent projects, and took about 2.6 times as long
-  overall. It decodes 34.3 t/s raw; served, 25.5 t/s plain and 31.9 t/s with
-  its DSpark drafter. `halo models select --set reason=qwen3.6-35b-opus-abliterated`
-  puts the faster model back.
-- **Memory.** 24 GiB (Qwen) and 19 GiB (Inkling) of weights plus their KV
-  caches at 256K leave room for a large prompt cache (`HALO_CACHE_RAM`),
-  which keeps several long agent sessions warm.
+- **Why Qwen4-35B-A3B.** It activates 3B parameters per token, mixes Gated
+  DeltaNet layers with sparse attention (one layer in four attends, to a
+  2048-token selection), so the KV cache at 256K is small and decode holds
+  up deep in the context; its 20B-parameter n-gram table sits in the
+  second file and is only looked up. On a Flow Z13 (llama.cpp b13023) it
+  decodes 53.8 t/s raw, and served with its slot sampling 47.1 t/s plain
+  and 62.8 t/s with MTP at draft 2 (draft 2 beat 1, 3 and 4; Unsloth's
+  DFlash drafter was slower). Against the previous defaults on the same
+  harness: 16% slower than Qwen3.6 Opus on short prompts (62.8 against 74.8
+  t/s) but 11% faster with 180K in context (38.0 against 34.3), and it
+  solved a hard counting puzzle 3/3 where Qwen3.6 got 0/3; it matched
+  Inkling 2 Mini's 3/3 at twice its speed and passed the 180K needle that
+  Inkling missed. Code, tool calls and the needle passed.
+- **Why SC117's build.** Of five uncensored Qwen4 builds measured here
+  (SC117, nokeep's Unbound, OS-Software's Heretic v2, AtomicChat,
+  OpenUncensored), it decoded fastest with MTP and solved the puzzle every
+  time. It transplants the abliteration into Unsloth's dynamic quants and
+  carries Qwen's updated MTP layer (2026-12-07), which other builds' drafts
+  were accepted less often without.
+- **Why UD-Q4_K_XL.** UD-IQ4_XS decoded 5% faster but solved the puzzle
+  2/3; the catalog entry pins UD-Q4_K_XL with `"include"`.
+- **q8_0 KV cache.** The catalog runs Qwen4 (and Qwen3.6) with a q8_0
+  cache, as measured for Qwen3.6: faster at 64K and beyond, the same at
+  short context, and the needle test still passes.
+- **Earlier defaults.** `qwen3.6-35b-opus-abliterated` (fast and coder
+  until 2026-12-10) and `inkling2-mini-unbound` (reason) stay one
+  `halo models select` away; their catalog notes keep their measurements.
+- **Memory.** 34.6 GiB of weights (about 23 GB read per token) plus a
+  2.7 GiB KV cache at 256K leave room for a large prompt cache
+  (`HALO_CACHE_RAM`), which keeps several long agent sessions warm.
 
 Selecting different models per slot still works exactly as before: a model
 used by one slot, without profiles, gets its own process under the slot name.
@@ -472,11 +464,11 @@ model the catalog dropped (CHANGELOG.md says what was dropped and why).
 **coder** — `qwen3-coder-next` · `flint` · `laguna-s` · `qwen3.8-27b` ·
 `devstral-small-2` · `seed-oss-36b`
 
-**fast** — `qwen3.6-35b-opus-abliterated` (the fast and coder default) ·
-`qwen3.6-35b-abliterated` · `qwen3.6-35b-heretic` · `qwen3.6-35b` ·
+**fast** — `qwen4-35b-abliterated` (the default on every chat slot) ·
+`qwen3.6-35b-opus-abliterated` · `qwen3.6-35b-abliterated` · `qwen3.6-35b-heretic` · `qwen3.6-35b` ·
 `nemotron-3.5-lightning` · `granite-4-small`
 
-**reason** — `inkling2-mini-unbound` (the reason default) · `qwen3.5-122b` ·
+**reason** — `inkling2-mini-unbound` · `qwen3.5-122b` ·
 `qwen3.8-flash-next` · `qwen3.8-27b-abliterated` · `qwen3.5-122b-heretic` ·
 `qwen3.8-flash-next-abliterated` · `qwen3.8-flash-next-abliterated-unsloth`
 (needs `HALO_QUANT_BUDGET_GIB=92`) · `gemma-4-26b` · `gemma-4-31b` · `none`.
@@ -1104,7 +1096,7 @@ That is a real constraint, not a fatal one:
 
 | Model | Size | Untuned (~64 GiB) |
 |---|---|---|
-| `qwen3.6-35b-opus-abliterated` | ~25 GB | comfortable |
+| `qwen4-35b-abliterated` | ~35 GB | comfortable |
 | `qwen3-coder-next` | ~46-55 GB | fits alone |
 | `qwen3.5-122b` | ~58 GB at 4-bit | needs tuning; untuned budget forces a 2-bit quant |
 | `minimax-h3-image`, `hyperflow-h3-flash` | 41-42 GiB at peak | fits: image and video run alone |
@@ -1112,8 +1104,8 @@ That is a real constraint, not a fatal one:
 
 The quant budget defaults to 60% of detected GTT, so `halo models refresh` will
 automatically pick smaller quants on an untuned machine. What you lose is
-headroom: if `halo plan` says text mode (Qwen3.6 for `coder`/`fast` plus
-Inkling 2 for `reason`) does not fit, halo (with `HALO_PRELOAD=1`) preloads
+headroom: if `halo plan` says text mode (the fast and the heavy chat model,
+when you pick different ones) does not fit, halo (with `HALO_PRELOAD=1`) preloads
 only the first, and the other loads on its first request. Pick smaller models or contexts so the
 plan fits.
 
@@ -1151,8 +1143,9 @@ it will pick larger quants on its own.
 - MTP speculative decoding is on for models whose GGUF embeds MTP layers
   (catalog field `"mtp"`, the draft length). The model drafts its own next
   tokens, which is where `--parallel 1` pays off. Measured on a Flow Z13,
-  served with the slot's sampling: `qwen3.6-35b-opus-abliterated` 62.6 ->
-  85.7 t/s at draft length 2 (llama.cpp b12826), `qwen3.5-122b` 24 -> 36 t/s
+  served with the slot's sampling: `qwen4-35b-abliterated` 47.1 -> 62.8 t/s
+  at draft length 2 (llama.cpp b13023), `qwen3.6-35b-opus-abliterated` 62.6 ->
+  85.7 t/s at 2 (b12826), `qwen3.5-122b` 24 -> 36 t/s
   at 3. Longer drafts were slower (the 122B managed 28 t/s at 6), so the
   catalog ships the measured best rather than vendor suggestions. No draft
   model is downloaded for MTP. Set `HALO_MTP=0` to turn it off everywhere, or

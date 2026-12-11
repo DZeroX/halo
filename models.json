@@ -1,24 +1,24 @@
 {
   "schema": 2,
-  "updated": "2026-11-30",
+  "updated": "2026-12-10",
   "note": "Curated facts that need judgement. Everything mechanical (which quants exist, what they weigh) is resolved live from the Hugging Face API by 'halo models refresh'; entries with 'files' (speech, image and video models) name their files directly, 'args' carries server defaults such as an image model's step count, and 'gen_defaults' the size and length halo image and halo video ask for; 'measured_s' and 'peak_gib' are timed on this machine at that size. Scores are as published by each model's authors unless marked otherwise; they are NOT official SWE-bench leaderboard submissions. Treat them as vendor claims. Models filed under 'embed', 'rerank', 'stt', 'image', 'video' and 'draft' are for slots you add ('halo slots add') and for speculative decoding ('halo models spec'). This list is a starting point, not a limit: use 'halo models search <name>' to find and add any GGUF repo on the Hub.",
   "slots": {
     "coder": {
       "purpose": "where real coding work goes; thinks first",
-      "default": "qwen3.6-35b-opus-abliterated",
+      "default": "qwen4-35b-abliterated",
       "group": "heavy",
       "profile": "coding",
       "think_budget": 1024
     },
     "fast": {
       "purpose": "low-latency edits, tool loops, agent turns; answers without thinking",
-      "default": "qwen3.6-35b-opus-abliterated",
+      "default": "qwen4-35b-abliterated",
       "group": "fast",
       "profile": "instruct"
     },
     "reason": {
       "purpose": "harder problems; thinks at length",
-      "default": "inkling2-mini-unbound",
+      "default": "qwen4-35b-abliterated",
       "group": "heavy",
       "profile": "thinking"
     }
@@ -310,6 +310,68 @@
       ]
     },
     {
+      "id": "qwen4-35b-abliterated",
+      "slot": "fast",
+      "also": [
+        "coder",
+        "reason"
+      ],
+      "repo": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
+      "include": "^UD-Q4_K_XL/",
+      "params_total": 35,
+      "params_active": 3,
+      "context": 1048576,
+      "measured_ts": 53.8,
+      "measured_mtp_ts": null,
+      "swebench": null,
+      "swebench_source": null,
+      "needs_fork": false,
+      "mtp": 2,
+      "cache_type_k": "q8_0",
+      "cache_type_v": "q8_0",
+      "sampling": {
+        "coding": {
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          },
+          "temperature": 0.6,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 0.0
+        },
+        "thinking": {
+          "chat_template_kwargs": {
+            "enable_thinking": true
+          },
+          "temperature": 1.0,
+          "top_p": 0.95,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 0.0
+        },
+        "instruct": {
+          "chat_template_kwargs": {
+            "enable_thinking": false
+          },
+          "temperature": 0.7,
+          "top_p": 0.8,
+          "top_k": 20,
+          "min_p": 0.0,
+          "repeat_penalty": 1.0,
+          "presence_penalty": 1.5
+        }
+      },
+      "note": "SC117's abliteration of Qwen4-35B-A3B (Qwen, Apache), transplanted into Unsloth's UD quants with Qwen's updated MTP layer (2026-12-07) built in; the default on every chat slot since 2026-12-10. Qwen4 mixes Gated DeltaNet with sparse attention (1M native context) and adds a 20B n-gram embedding table, which llama.cpp keeps in the second file and only looks up, so decode reads about the first file's 23 GB. Only UD-Q4_K_XL is used. On llama.cpp b13023: 53.8 t/s raw decode (llama-bench; Qwen3.6 Opus 70.2); served with the slot sampling, 47.1 t/s plain and 62.8 with MTP at draft 2 (63% of drafts accepted; draft 2 beats 1, 3 and 4, and Unsloth's DFlash drafter is slower), 16% slower on short prompts but 11% faster with 180K in context (38.0 against 34.3 t/s); a hard counting puzzle 3/3 against 0/3 for Qwen3.6 and 3/3 for Inkling 2 Mini at twice Inkling's speed; correct code, tool calls and the 180K needle. Thinking also takes reasoning_effort (off, low, high, xhigh); halo uses enable_thinking.",
+      "discover": [
+        "Qwen4-35B-A3B-abliterated"
+      ],
+      "served_ts": 47.1,
+      "served_spec_ts": 62.8
+    },
+    {
       "id": "qwen3.6-35b-opus-abliterated",
       "slot": "fast",
       "also": [
@@ -363,7 +425,7 @@
           "presence_penalty": 1.5
         }
       },
-      "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the fast and coder default (everywhere from 2026-11-17 until reason moved to inkling2-mini-unbound on 2026-11-28). Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. On llama.cpp b12826: 72.0 t/s raw decode (llama-bench); served with its slot sampling, 62.6 t/s plain and 85.7 with MTP at draft 2 (+37%, 67-80% of drafts accepted); draft 2 beats 1 and 3.",
+      "note": "huihui-ai's abliteration of lordx64's Claude-4.7-Opus reasoning distill of Qwen3.6-35B-A3B (Apache); the default from 2026-11-17 (fast and coder only after 2026-11-28) until qwen4-35b-abliterated replaced it on 2026-12-10. Same architecture, quant and speed per token as qwen3.6-35b-abliterated, but it thinks far less before answering: on this machine a coder answer finished in 13.9 s instead of 19.3 s and a logic puzzle in 5.6 s instead of 37.5 s, with correct code, tool calls and the 197K needle. On llama.cpp b12826: 72.0 t/s raw decode (llama-bench); served with its slot sampling, 62.6 t/s plain and 85.7 with MTP at draft 2 (+37%, 67-80% of drafts accepted); draft 2 beats 1 and 3.",
       "discover": [
         "Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated"
       ],
@@ -413,7 +475,7 @@
           "top_p": 1.0
         }
       },
-      "note": "nokeep's uncensored Inkling 2 Mini (Thinking Machines; Apache), v3 with the Prime add-on that curbs over-thinking; the reason default since 2026-11-28. A 26B MoE (3.4B active) with a looped core, trained for a 1M context (halo serves it at HALO_CTX_HEAVY). On this machine it got more hard one-shot coding, bug-fix and reasoning tasks right than the Qwen3.6 default, but decodes at under half its speed; agent tasks with a test loop came out even. Thinking is set with reasoning_effort (0 to 0.99; 0.9 as its authors test it), not enable_thinking. On llama.cpp b12826: 34.3 t/s raw decode (llama-bench); served with its sampling, 25.5 t/s plain and 31.9 with the DSpark drafter (inkling2-mini-dspark) at draft 2 (+26%, 52-55% of drafts accepted), which 'auto' uses.",
+      "note": "nokeep's uncensored Inkling 2 Mini (Thinking Machines; Apache), v3 with the Prime add-on that curbs over-thinking; the reason default from 2026-11-28 until qwen4-35b-abliterated replaced it on 2026-12-10, which also passed the 180K needle Inkling missed then. A 26B MoE (3.4B active) with a looped core, trained for a 1M context (halo serves it at HALO_CTX_HEAVY). On this machine it got more hard one-shot coding, bug-fix and reasoning tasks right than the Qwen3.6 default, but decodes at under half its speed; agent tasks with a test loop came out even. Thinking is set with reasoning_effort (0 to 0.99; 0.9 as its authors test it), not enable_thinking. On llama.cpp b12826: 34.3 t/s raw decode (llama-bench); served with its sampling, 25.5 t/s plain and 31.9 with the DSpark drafter (inkling2-mini-dspark) at draft 2 (+26%, 52-55% of drafts accepted), which 'auto' uses.",
       "discover": [
         "Inkling-2-Mini-Unbound"
       ],

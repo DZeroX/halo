@@ -2,6 +2,19 @@
 
 ## 3.2 (2026-11-30)
 
+**Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
+Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built
+in) is the new default for `fast`, `coder` and `reason`, served by one
+process. Five uncensored Qwen4 builds were measured against the previous
+defaults on this machine (llama.cpp b13023, served with each slot's
+sampling). It decodes 62.8 t/s with MTP at draft 2, 16% slower than
+Qwen3.6 Opus on short prompts but 11% faster with 180K in context, and
+about twice Inkling 2 Mini's speed. It solved a hard counting puzzle 3/3
+(Qwen3.6 0/3, Inkling 3/3) and passed the 180K needle Inkling missed.
+`qwen3.6-35b-opus-abliterated` and `inkling2-mini-unbound` stay in the
+catalog; `halo models select` brings them back. Run `halo models refresh`
+and `halo models pull all` after updating, then `halo restart`.
+
 **OpenCode replaces Pi.** `halo export pi` and `halo pi-config` are gone;
 `halo opencode-config` prints what `halo export opencode` writes. That now
 carries everything the Pi config did: each chat slot's real context and a
