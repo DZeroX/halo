@@ -67,7 +67,11 @@ try:
     # Image and video slots with MiniMax-H3 models and their parts on disk,
     # as halo models pull leaves them.
     os.makedirs(cfg, exist_ok=True)
-    shutil.copy(os.path.join(REPO, "models.json"), cfg + "/models.json")
+    # The shipped catalog plus the dropped models tests still use as examples.
+    _cat = json.load(open(os.path.join(REPO, "models.json")))
+    _cat["models"] += json.load(open(os.path.join(REPO, "tests", "fixtures", "catalog-extra.json")))["models"]
+    with open(cfg + "/models.json", "w") as _fh:
+        json.dump(_cat, _fh, indent=2)
     # Slots you add live in models.user.json, as halo slots add writes them.
     write(cfg + "/models.user.json", json.dumps({"slots": {
         "image": {"purpose": "images", "default": "none", "group": "aux", "kind": "image"},

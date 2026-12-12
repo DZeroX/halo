@@ -552,8 +552,8 @@ model can be picked for any slot this way.
 {B}Examples{R}
   halo models select
   halo models select fast
-  halo models select coder qwen3-coder-next
-  halo models select --set coder=qwen3.6-35b --set fast=qwen3.6-35b
+  halo models select coder qwen3.6-35b-opus-abliterated
+  halo models select --set coder=qwen4-35b-abliterated --set fast=qwen4-35b-abliterated
 
 {B}Notes{R}
   Changing a slot does not delete the old weights. It warns and tells you the
@@ -1117,12 +1117,12 @@ llama-server settings for one model, whichever slot serves it:
   extra (more flags, e.g. "--no-warmup --top-k 20")
 Values are validated; extra accepts only --flag [value] items. Stored in
 models.user.json, so they survive catalog updates, and they win over the
-catalog's own defaults (qwen3.6-35b ships a q8_0 KV cache). With no
+catalog's own defaults (qwen4-35b-abliterated ships a q8_0 KV cache). With no
 arguments it lists your overrides and the KV cache type in effect.
 
 {B}Examples{R}
-  halo models flags qwen3.6-35b --set cache_type_k=q8_0 --set cache_type_v=q8_0
-  halo models flags qwen3.6-35b --unset ctx
+  halo models flags qwen4-35b-abliterated --set cache_type_k=q8_0 --set cache_type_v=q8_0
+  halo models flags qwen4-35b-abliterated --unset ctx
 """,
     'state': """\
 {B}halo state --json{R}

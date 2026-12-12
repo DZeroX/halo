@@ -153,5 +153,18 @@ for name, s in cat["slots"].items():
         t(f"slot {name} default has the {s.get('profile')} profile", s.get("profile") in dm["sampling"],
           ",".join(dm["sampling"]))
 
+# Each chat slot offers at most five models (plus its "none"), all of them
+# uncensored builds with at least a 256K context, each with the slot's profile.
+UNCENSORED = re.compile(r"abliterated|heretic|unbound")
+for name, s in cat["slots"].items():
+    menu = [m for m in models if (m["slot"] == name or name in m.get("also", [])) and not m["id"].startswith("none")]
+    t(f"slot {name} offers at most five models", len(menu) <= 5, ",".join(m["id"] for m in menu))
+    for m in menu:
+        t(f"slot {name}: {m['id']} is uncensored", bool(UNCENSORED.search(m["id"])))
+        t(f"slot {name}: {m['id']} takes 256K", m.get("context", 0) >= 262144, str(m.get("context")))
+        if m.get("sampling"):
+            t(f"slot {name}: {m['id']} has the {s.get('profile')} profile", s.get("profile") in m["sampling"],
+              ",".join(m["sampling"]))
+
 print(f"\npassed={p} failed={f}")
 sys.exit(1 if f else 0)

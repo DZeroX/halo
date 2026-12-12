@@ -15,6 +15,22 @@ about twice Inkling 2 Mini's speed. It solved a hard counting puzzle 3/3
 catalog; `halo models select` brings them back. Run `halo models refresh`
 and `halo models pull all` after updating, then `halo restart`.
 
+**Five models per chat slot.** Each chat slot's menu now offers the five
+best uncensored models for this machine, fastest first: `qwen4-35b-abliterated`,
+`qwen3.6-35b-opus-abliterated`, `qwen3.6-35b-abliterated`,
+`qwen3.6-35b-heretic` and `inkling2-mini-unbound` for `fast` and `coder`
+(Inkling answers without thinking on `fast`), and `qwen4-35b-abliterated`,
+`qwen3.6-35b-opus-abliterated`, `inkling2-mini-unbound`,
+`qwen3.5-122b-heretic` and `qwen3.8-flash-next-abliterated` for `reason`.
+Fifteen entries left the catalog: `qwen3.6-35b`, `qwen3-coder-next`, `flint`,
+`laguna-s`, `qwen3.8-27b`, `qwen3.8-27b-abliterated`, `devstral-small-2`,
+`seed-oss-36b`, `nemotron-3.5-lightning`, `granite-4-small`, `qwen3.5-122b`,
+`qwen3.8-flash-next`, `qwen3.8-flash-next-abliterated-unsloth`,
+`gemma-4-26b` and `gemma-4-31b`. They were stock (not uncensored) builds, or slower here than
+the five kept. A slot still set to one of them shows it as not pulled;
+`halo models search` and `halo models add` bring any of them back, and
+`halo models forget` frees the disk space of one you have pulled.
+
 **OpenCode replaces Pi.** `halo export pi` and `halo pi-config` are gone;
 `halo opencode-config` prints what `halo export opencode` writes. That now
 carries everything the Pi config did: each chat slot's real context and a

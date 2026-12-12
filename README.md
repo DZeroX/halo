@@ -202,7 +202,7 @@ way.
 **The tuning in `halo tune`** — raises GPU-addressable memory from roughly half
 your RAM to 112 GiB. Without it you can run one large model at a time; with it,
 a second chat model can stay resident beside the default one, and
-`qwen3.5-122b` fits at 4-bit.
+`qwen3.5-122b-heretic` fits at Q3_K_L.
 See [Running untuned](#running-untuned) for what running without it costs.
 
 ### Keeping it current
@@ -313,7 +313,7 @@ Swap any of them:
 halo models options                      # every choice with size and measured speed
 halo models select                       # walk all three slots
 halo models select fast                  # just one
-halo models select coder qwen3-coder-next   # without prompts
+halo models select coder qwen3.6-35b-opus-abliterated   # without prompts
 ```
 
 Your choice is saved to `~/.config/halo/slots.conf` and the router config
@@ -457,22 +457,19 @@ entry in `models.user.json` yourself.
 ### Available options
 
 Run `halo models options` for the full, up-to-date list with sizes, measured
-speeds, context and scores; `models.json` holds the same facts. Every shipped
-chat option takes at least a 256K context; `halo models add` brings back any
+speeds, context and scores; `models.json` holds the same facts. Each chat slot
+offers the five best uncensored models for this machine, fastest first, and
+every one takes at least a 256K context; `halo models add` brings back any
 model the catalog dropped (CHANGELOG.md says what was dropped and why).
 
-**coder** — `qwen3-coder-next` · `flint` · `laguna-s` · `qwen3.8-27b` ·
-`devstral-small-2` · `seed-oss-36b`
+**fast** and **coder** — `qwen4-35b-abliterated` (the default on every chat
+slot) · `qwen3.6-35b-opus-abliterated` · `qwen3.6-35b-abliterated` ·
+`qwen3.6-35b-heretic` · `inkling2-mini-unbound` · `none`
 
-**fast** — `qwen4-35b-abliterated` (the default on every chat slot) ·
-`qwen3.6-35b-opus-abliterated` · `qwen3.6-35b-abliterated` · `qwen3.6-35b-heretic` · `qwen3.6-35b` ·
-`nemotron-3.5-lightning` · `granite-4-small`
-
-**reason** — `inkling2-mini-unbound` · `qwen3.5-122b` ·
-`qwen3.8-flash-next` · `qwen3.8-27b-abliterated` · `qwen3.5-122b-heretic` ·
-`qwen3.8-flash-next-abliterated` · `qwen3.8-flash-next-abliterated-unsloth`
-(needs `HALO_QUANT_BUDGET_GIB=92`) · `gemma-4-26b` · `gemma-4-31b` · `none`.
-The 64 GiB and larger ones run alone.
+**reason** — `qwen4-35b-abliterated` · `qwen3.6-35b-opus-abliterated` ·
+`inkling2-mini-unbound` · `qwen3.5-122b-heretic` ·
+`qwen3.8-flash-next-abliterated` · `none`. The last two are 64 GiB or more
+and run alone.
 
 **For slots you add** — embeddings: `nomic-embed-1.5`, `qwen3-embedding-0.6b` ·
 rerank: `bge-reranker-v2-m3` · speech to text: `whisper-large-v3-turbo`,
@@ -703,7 +700,7 @@ rules are printed, never applied; Tailscale must be installed and up.
 halo plan                    # do the selected models fit together? KV cache from each GGUF header
 halo models quants coder     # every quant: size, fits, decode speed (measured or estimated)
 halo models spec coder ngram-mod          # speculative decoding: auto|mtp|ngram-*|draft:<id>|none
-halo models flags qwen3.6-35b --set cache_type_k=q8_0 --set cache_type_v=q8_0
+halo models flags qwen4-35b-abliterated --set cache_type_k=q8_0 --set cache_type_v=q8_0
 halo update --check          # anything new? 'halo update --rollback' undoes a bad one
 ```
 
@@ -1017,7 +1014,7 @@ Every command accepts `--json`, `--yes` and `--quiet`, anywhere on the line.
 The interactive commands all have non-interactive forms:
 
 ```bash
-halo models select --set coder=qwen3-coder-next --set fast=qwen3.6-35b
+halo models select --set coder=qwen3.6-35b-opus-abliterated --set fast=qwen4-35b-abliterated
 halo config --set HALO_CTX_HEAVY=65536 --set HALO_IDLE_TTL=3600
 halo config --unset HALO_UBATCH
 halo models clean --yes
@@ -1097,8 +1094,7 @@ That is a real constraint, not a fatal one:
 | Model | Size | Untuned (~64 GiB) |
 |---|---|---|
 | `qwen4-35b-abliterated` | ~35 GB | comfortable |
-| `qwen3-coder-next` | ~46-55 GB | fits alone |
-| `qwen3.5-122b` | ~58 GB at 4-bit | needs tuning; untuned budget forces a 2-bit quant |
+| `qwen3.5-122b-heretic` | 65 GiB at Q3_K_L | needs tuning; the untuned budget forces a much smaller quant |
 | `minimax-h3-image`, `hyperflow-h3-flash` | 41-42 GiB at peak | fits: image and video run alone |
 | `ltx-2.5-distilled` | 51 GiB at peak | fits |
 
@@ -1131,7 +1127,7 @@ it will pick larger quants on its own.
   a 55 GiB model on Strix Halo, and pushed the machine into swap. Set
   `HALO_NO_MMAP=1` only if you actually observe load thrash.
 - The KV cache is f16 unless the catalog says otherwise for a model:
-  qwen3.6-35b ships q8_0, measured faster to decode at 64K and beyond with no
+  the Qwen4, Qwen3.6 and Inkling builds ship q8_0, measured faster to decode at 64K and beyond with no
   loss at short context and prompt speed within a few percent. Change it per
   model with `halo models flags <id> --set cache_type_k=...`; your choice
   wins over the catalog, and `halo models flags <id>` shows what is in
@@ -1145,7 +1141,7 @@ it will pick larger quants on its own.
   tokens, which is where `--parallel 1` pays off. Measured on a Flow Z13,
   served with the slot's sampling: `qwen4-35b-abliterated` 47.1 -> 62.8 t/s
   at draft length 2 (llama.cpp b13023), `qwen3.6-35b-opus-abliterated` 62.6 ->
-  85.7 t/s at 2 (b12826), `qwen3.5-122b` 24 -> 36 t/s
+  85.7 t/s at 2 (b12826), Qwen3.5-122B-A10B 24 -> 36 t/s
   at 3. Longer drafts were slower (the 122B managed 28 t/s at 6), so the
   catalog ships the measured best rather than vendor suggestions. No draft
   model is downloaded for MTP. Set `HALO_MTP=0` to turn it off everywhere, or

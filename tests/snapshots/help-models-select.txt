@@ -13,8 +13,8 @@ model can be picked for any slot this way.
 Examples
   halo models select
   halo models select fast
-  halo models select coder qwen3-coder-next
-  halo models select --set coder=qwen3.6-35b --set fast=qwen3.6-35b
+  halo models select coder qwen3.6-35b-opus-abliterated
+  halo models select --set coder=qwen4-35b-abliterated --set fast=qwen4-35b-abliterated
 
 Notes
   Changing a slot does not delete the old weights. It warns and tells you the

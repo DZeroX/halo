@@ -36,7 +36,11 @@ data = os.path.join(sb, "data", "halo")
 os.makedirs(cfg)
 os.makedirs(os.path.join(data, "models", "coder"))
 os.makedirs(os.path.join(data, "models", "reason"))
-shutil.copy(os.path.join(REPO, "models.json"), os.path.join(cfg, "models.json"))
+# The shipped catalog plus the dropped models tests still use as examples.
+_cat = json.load(open(os.path.join(REPO, "models.json")))
+_cat["models"] += json.load(open(os.path.join(REPO, "tests", "fixtures", "catalog-extra.json")))["models"]
+with open(os.path.join(cfg, "models.json"), "w") as _fh:
+    json.dump(_cat, _fh, indent=2)
 with open(os.path.join(cfg, "slots.conf"), "w") as fh:
     fh.write('SLOT_coder="qwen3.6-35b"\nSLOT_fast="qwen3.6-35b"\nSLOT_reason="qwen3.6-35b"\n')
 for f in ("coder/q.gguf", "reason/stale.gguf"):

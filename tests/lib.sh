@@ -32,11 +32,18 @@ lacks() { ! grep -qF -- "$1" "$sb/cfg/halo/llama-swap.yaml"; }
 # jqe <filter> <json> [jq args...]: passes when the filter is truthy for that JSON
 jqe() { local f="$1" j="$2"; shift 2; jq -e "$@" "$f" >/dev/null 2>&1 <<<"$j"; }
 
+# test_catalog <dest>: the shipped catalog plus tests/fixtures/catalog-extra.json,
+# models dropped from the shipped list that suites still use as examples
+# (shared slots, cross-slot picks, MTP sidecars, include, over-budget).
+test_catalog() {
+  jq --slurpfile x "$here/fixtures/catalog-extra.json" '.models += $x[0].models' "$repo/models.json" >"$1"
+}
+
 # stage <slots.conf body> <file>...   (files relative to the models dir)
 stage() {
   rm -rf "${sb:?}/cfg" "${sb:?}/data" "${sb:?}/home"
   mkdir -p "$sb/cfg/halo" "$sb/data/halo/models" "$sb/home"
-  cp "$repo/models.json" "$sb/cfg/halo/models.json"
+  test_catalog "$sb/cfg/halo/models.json"
   printf '%s\n' "$1" >"$sb/cfg/halo/slots.conf"
   shift
   local f

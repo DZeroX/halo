@@ -4,32 +4,6 @@ isError=false
 --- result
 [
   {
-    "context": 262144,
-    "id": "qwen3.6-35b",
-    "measured_ts": 59.5,
-    "note": "Best coding score per active parameter here; 51.5 on Terminal-Bench 2.0. Ships MTP layers. Was the default until 2026-11-12; Unsloth's dynamic quant keeps more precision than the abliterated Q5_K.",
-    "params_active": 3,
-    "params_total": 35,
-    "selected_by": [
-      "coder",
-      "fast",
-      "reason"
-    ],
-    "slot": "fast",
-    "swebench": 73.4
-  },
-  {
-    "context": 262144,
-    "id": "qwen3.6-35b-abliterated",
-    "measured_ts": 70.6,
-    "note": "huihui-ai's abliteration of Qwen3.6-35B-A3B (refusals removed; Apache); the default everywhere from 2026-11-12 to 2026-11-17. Same architecture and MTP layer as qwen3.6-35b, so the same profiles and KV cache apply. Its plain Q5_K (25 GB) reads fewer bytes per token than Unsloth's UD-Q5_K_XL, so it decodes faster here: +18% empty, +14% at 64K, +9% at 196K, with the same prompt speed, MTP acceptance, needle result and answers. The repo's patch-unsloth/ files need a script and are not used.",
-    "params_active": 3,
-    "params_total": 35,
-    "selected_by": [],
-    "slot": "fast",
-    "swebench": null
-  },
-  {
     "context": 1048576,
     "id": "qwen4-35b-abliterated",
     "measured_ts": 53.8,
@@ -53,6 +27,17 @@ isError=false
   },
   {
     "context": 262144,
+    "id": "qwen3.6-35b-abliterated",
+    "measured_ts": 70.6,
+    "note": "huihui-ai's abliteration of Qwen3.6-35B-A3B (refusals removed; Apache); the default everywhere from 2026-11-12 to 2026-11-17. Same architecture and MTP layer as stock Qwen3.6-35B-A3B. Its plain Q5_K (25 GB) reads fewer bytes per token than Unsloth's UD-Q5_K_XL of the stock model, so it decodes faster here: +18% empty, +14% at 64K, +9% at 196K, with the same prompt speed, MTP acceptance, needle result and answers. The repo's patch-unsloth/ files need a script and are not used.",
+    "params_active": 3,
+    "params_total": 35,
+    "selected_by": [],
+    "slot": "fast",
+    "swebench": null
+  },
+  {
+    "context": 262144,
     "id": "qwen3.6-35b-heretic",
     "measured_ts": 69.7,
     "note": "llmfan46's Heretic build of Qwen3.6-35B-A3B (Apache): the Heretic tool's automatic abliteration, tuned to change the model as little as possible, with the native MTP layer kept. Measured here it behaves like qwen3.6-35b-abliterated (same decode speed, 85-87% MTP acceptance at draft 2, correct code, tool calls and 197K needle), but answers slightly slower: coder 22.1 s vs 19.3 s.",
@@ -61,6 +46,43 @@ isError=false
     "selected_by": [],
     "slot": "fast",
     "swebench": null
+  },
+  {
+    "context": 1048576,
+    "id": "inkling2-mini-unbound",
+    "measured_ts": 34.3,
+    "note": "nokeep's uncensored Inkling 2 Mini (Thinking Machines; Apache), v3 with the Prime add-on that curbs over-thinking; the reason default from 2026-11-28 until qwen4-35b-abliterated replaced it on 2026-12-10, which also passed the 180K needle Inkling missed then. A 26B MoE (3.4B active) with a looped core, trained for a 1M context (halo serves it at the slot's context: HALO_CTX_HEAVY, or HALO_CTX_FAST on fast, where its instruct profile turns thinking off). On this machine it got more hard one-shot coding, bug-fix and reasoning tasks right than the Qwen3.6 default, but decodes at under half its speed; agent tasks with a test loop came out even. Thinking is set with reasoning_effort (0 to 0.99; 0.9 as its authors test it), not enable_thinking. On llama.cpp b12826: 34.3 t/s raw decode (llama-bench); served with its sampling, 25.5 t/s plain and 31.9 with the DSpark drafter (inkling2-mini-dspark) at draft 2 (+26%, 52-55% of drafts accepted), which 'auto' uses.",
+    "params_active": 3.4,
+    "params_total": 26,
+    "selected_by": [],
+    "slot": "reason",
+    "swebench": null
+  },
+  {
+    "context": 0,
+    "id": "none-fast",
+    "measured_ts": null,
+    "note": "Leave this slot empty.",
+    "params_active": 0,
+    "params_total": 0,
+    "selected_by": [],
+    "slot": "fast",
+    "swebench": null
+  },
+  {
+    "context": 262144,
+    "id": "qwen3.6-35b",
+    "measured_ts": 59.5,
+    "note": "Best coding score per active parameter here; 51.5 on Terminal-Bench 2.0. Ships MTP layers. Was the default until 2026-11-12; Unsloth's dynamic quant keeps more precision than the abliterated Q5_K.",
+    "params_active": 3,
+    "params_total": 35,
+    "selected_by": [
+      "coder",
+      "fast",
+      "reason"
+    ],
+    "slot": "fast",
+    "swebench": 73.4
   },
   {
     "context": 1048576,
@@ -80,17 +102,6 @@ isError=false
     "note": "IBM hybrid Mamba/MoE. 1M context, permissive licence.",
     "params_active": 9,
     "params_total": 32,
-    "selected_by": [],
-    "slot": "fast",
-    "swebench": null
-  },
-  {
-    "context": 0,
-    "id": "none-fast",
-    "measured_ts": null,
-    "note": "Leave this slot empty.",
-    "params_active": 0,
-    "params_total": 0,
     "selected_by": [],
     "slot": "fast",
     "swebench": null
