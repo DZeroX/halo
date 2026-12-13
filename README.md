@@ -296,9 +296,9 @@ place in the app (shell completions excepted), so the two cannot drift.
 
 | Slot | Purpose | Default |
 |---|---|---|
-| `coder` | Where real coding work goes; thinks first | Qwen4-35B-A3B, abliterated (SC117, Unsloth UD quant, MTP) |
-| `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen4-35B-A3B, abliterated (SC117, Unsloth UD quant, MTP) |
-| `reason` | Harder problems; thinks at length | Qwen4-35B-A3B, abliterated (SC117, Unsloth UD quant, MTP) |
+| `coder` | Where real coding work goes; thinks first | Qwen4-35B-A3B, abliterated (huihui-ai, Unsloth UD quant, MTP) |
+| `fast` | Low-latency edits, tool loops, agent turns; no thinking | Qwen4-35B-A3B, abliterated (huihui-ai, Unsloth UD quant, MTP) |
+| `reason` | Harder problems; thinks at length | Qwen4-35B-A3B, abliterated (huihui-ai, Unsloth UD quant, MTP) |
 
 You can add your own, including embedding, rerank and speech-to-text slots
 ([More kinds of model](#more-kinds-of-model)) and image and video slots
@@ -367,23 +367,23 @@ of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
   DeltaNet layers with sparse attention (one layer in four attends, to a
   2048-token selection), so the KV cache at 256K is small and decode holds
   up deep in the context; its 20B-parameter n-gram table sits in the
-  second file and is only looked up. On a Flow Z13 (llama.cpp b13023) it
-  decodes 53.8 t/s raw, and served with its slot sampling 47.1 t/s plain
-  and 62.8 t/s with MTP at draft 2 (draft 2 beat 1, 3 and 4; Unsloth's
-  DFlash drafter was slower). Against the previous defaults on the same
-  harness: 16% slower than Qwen3.6 Opus on short prompts (62.8 against 74.8
+  second file and is only looked up. On a Flow Z13 (llama.cpp 1f48d0c2,
+  2026-12-11) it decodes 53.7 t/s raw, and served with the fast slot's
+  sampling 47.8 t/s plain and 72.1 t/s with MTP at draft 2 (draft 2 beat 1,
+  3 and 4 on b13023; Unsloth's DFlash drafter was slower), and 53.5 t/s with
+  180K in context. Against the previous defaults (b13023, SC117's build): 16% slower than Qwen3.6 Opus on short prompts (62.8 against 74.8
   t/s) but 11% faster with 180K in context (38.0 against 34.3), and it
   solved a hard counting puzzle 3/3 where Qwen3.6 got 0/3; it matched
   Inkling 2 Mini's 3/3 at twice its speed and passed the 180K needle that
   Inkling missed. Code, tool calls and the needle passed.
-- **Why SC117's build.** Of five uncensored Qwen4 builds measured here
-  (SC117, nokeep's Unbound, OS-Software's Heretic v2, AtomicChat,
-  OpenUncensored), it decoded fastest with MTP and solved the puzzle every
-  time. It transplants the abliteration into Unsloth's dynamic quants and
-  carries Qwen's updated MTP layer (2026-12-07), which other builds' drafts
-  were accepted less often without.
+- **Why huihui-ai's build.** It ships the abliteration in Unsloth's
+  dynamic quants with the MTP layer, as SC117's build (the default from
+  2026-12-10, picked from five uncensored Qwen4 builds) does: same quant,
+  imatrix and tensor layout. Measured side by side on 2026-12-13 the two
+  were level on decode (with and without MTP), 180K context, the needle and
+  the puzzle; huihui-ai's build became the default on 2026-12-13.
 - **Why UD-Q4_K_XL.** UD-IQ4_XS decoded 5% faster but solved the puzzle
-  2/3; the catalog entry pins UD-Q4_K_XL with `"include"`.
+  2/3; the catalog entry pins unsloth/UD-Q4_K_XL with `"include"`.
 - **q8_0 KV cache.** The catalog runs Qwen4 (and Qwen3.6) with a q8_0
   cache, as measured for Qwen3.6: faster at 64K and beyond, the same at
   short context, and the needle test still passes.

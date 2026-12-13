@@ -15,6 +15,14 @@ about twice Inkling 2 Mini's speed. It solved a hard counting puzzle 3/3
 catalog; `halo models select` brings them back. Run `halo models refresh`
 and `halo models pull all` after updating, then `halo restart`.
 
+**Qwen4 from huihui-ai.** `qwen4-35b-abliterated` now downloads
+huihui-ai's abliterated Qwen4-35B-A3B (Unsloth's UD-Q4_K_XL with the MTP
+layer) instead of SC117's build: same quant and layout, level with it on
+this machine (72.1 t/s with MTP at draft 2, 53.5 t/s with 180K in context,
+the needle and the counting puzzle). The slot names and the model id stay;
+run `halo models refresh`, `halo models pull all` and `halo restart`, then
+`halo models clean` removes SC117's files.
+
 **Five models per chat slot.** Each chat slot's menu now offers the five
 best uncensored models for this machine, fastest first: `qwen4-35b-abliterated`,
 `qwen3.6-35b-opus-abliterated`, `qwen3.6-35b-abliterated`,
