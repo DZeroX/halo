@@ -1420,6 +1420,55 @@ def llama_pin_status(h: Halo) -> dict:
             "differs": applies and bool(have) and not same_commit(have, pin_sha)}
 
 
+# What install.sh copies from a source checkout, compared to find out whether
+# the checkout holds changes that were never installed.
+SOURCE_FILES = ("halo", "halo-resolve", "halo-metrics", "halo-mcp", "models.json", "upstream.lock.json")
+
+
+def source_changes(h: Halo) -> tuple[str, list[str]]:
+    """The checkout install.sh last installed from (recorded in <data>/source)
+    and what in it differs from the installed copy: the catalog, the upstream
+    pins, the launchers and halo's code (src/halo). ("", []) when nothing is
+    recorded or the checkout is gone; halo update only builds upstream, so this
+    is how it notices a halo or catalog change still waiting for install.sh."""
+    try:
+        with open(os.path.join(h.data_dir, "source")) as fh:
+            src = fh.readline().rstrip("\n")
+    except OSError:
+        return "", []
+    if not src or not os.path.isfile(os.path.join(src, "install.sh")) \
+            or os.path.realpath(src) == os.path.realpath(h.data_dir):
+        return "", []
+
+    def same(a: str, b: str) -> bool:
+        try:
+            with open(a, "rb") as fa, open(b, "rb") as fb:
+                return fa.read() == fb.read()
+        except OSError:
+            return False
+
+    changed = [f for f in SOURCE_FILES
+               if os.path.isfile(os.path.join(src, f)) and not same(os.path.join(src, f), os.path.join(h.data_dir, f))]
+    code = os.path.join("src", "halo")
+
+    def py(d: str) -> set[str]:
+        try:
+            return {n for n in os.listdir(d) if n.endswith(".py")}
+        except OSError:
+            return set()
+    mine, theirs = py(os.path.join(src, code)), py(os.path.join(h.data_dir, code))
+    if mine != theirs or not all(same(os.path.join(src, code, n), os.path.join(h.data_dir, code, n)) for n in mine):
+        changed.append(code)
+    return src, changed
+
+
+def source_note(h: Halo) -> None:
+    src, changed = source_changes(h)
+    if changed:
+        h.out.note("%s has changes halo update does not install (%s): bash %s"
+                   % (src, ", ".join(changed), os.path.join(src, "install.sh")))
+
+
 def update_all(h: Halo) -> None:
     """llama.cpp and llama-swap move to the newest; whisper.cpp and stable-diffusion.cpp
     are rebuilt from their newest commit when installed, and halo's hf venv moves to the
@@ -1465,6 +1514,7 @@ def update_all(h: Halo) -> None:
         # now (it loads router.env, which halo writes with the config).
         from .service import setup_service
         setup_service(h, quiet=True)
+    source_note(h)
 
 
 def update_check(h: Halo) -> None:
@@ -1586,6 +1636,8 @@ def update_check(h: Halo) -> None:
         report["huggingface_hub"] = {"local": n(hf_local),
                                      "update": hf_update,
                                      "tested": n(pin_hf)}
+        src, changed = source_changes(h)
+        report["halo"] = {"source": n(src), "changed": changed, "install": bool(changed)}
         o.line(jsonfmt.pretty(report))
         return
     o.say("llama.cpp")
@@ -1639,6 +1691,13 @@ def update_check(h: Halo) -> None:
             o.ok("update available: %s -> %s (the tested version)" % (hf_local, pin_hf))
         else:
             o.ok("at the tested version (%s)" % hf_local)
+    src, changed = source_changes(h)
+    if src:
+        o.say("halo")
+        if changed:
+            o.ok("not yet installed from %s: %s (bash %s)" % (src, ", ".join(changed), os.path.join(src, "install.sh")))
+        else:
+            o.ok("installed from %s, up to date" % src)
 
 
 def update_rollback(h: Halo) -> None:

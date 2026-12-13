@@ -21,6 +21,7 @@ out=$(inst)
 check "files installed" test -x "$sb/data/halo/halo"
 check "shipped catalog installed" cmp -s "$repo/models.json" "$sb/data/halo/models.json"
 check "PATH link made" test -L "$sb/home/.local/bin/halo"
+expect "the checkout is recorded" "$(cat "$sb/data/halo/source")" "$repo"
 check "config dir left to setup" test ! -e "$cat_file"
 check "no catalog message" bash -c '! grep -q "Catalog updated" <<<"$1"' _ "$out"
 

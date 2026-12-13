@@ -15,8 +15,10 @@ binaries stay and halo says why. A whisper.cpp or stable-diffusion.cpp that
 does not build keeps its installed binary and does not fail the update.
 
   --check      say whether llama.cpp, llama-swap and the installed optional
-               parts have updates, whether a rollback target exists, and the
-               tested versions pinned in upstream.lock.json; changes nothing
+               parts have updates, whether a rollback target exists, the
+               tested versions pinned in upstream.lock.json, and whether the
+               checkout install.sh ran from has changes not yet installed;
+               changes nothing
   --rollback   rebuild the last commit that built (last-known-good). The
                commit being left becomes the new target, so a second
                rollback returns. Asks first; scripts pass --yes.
@@ -33,5 +35,9 @@ Notes
   build fails, your existing binaries are left untouched, and the rollback
   command is printed. What is installed is recorded in
   ~/.local/share/halo/upstream.installed.json.
+  halo update does not install halo itself or its catalog: those come from
+  install.sh. When the checkout it was installed from (recorded in
+  ~/.local/share/halo/source) holds changes not yet installed, update and
+  --check say so and print the install.sh to run.
   Install ccache first: rebuilds drop from ~10 minutes to under one.
 --- stderr

@@ -1203,6 +1203,25 @@ upd update >/dev/null; rc=$?
 expect "an update with nothing new succeeds" "$rc" "0"
 expect "and keeps the rollback target" "$(cat "$sb/data/halo/last-known-good.sha")" "$shaA"
 expect "check still offers the rollback" "$(upd update --check --json | jq -r '.llama_cpp.can_rollback')" "true"
+# The checkout install.sh ran from: update and --check say when it holds
+# changes that were never installed (halo update builds upstream only).
+co="$sb/checkout"; mkdir -p "$co/src/halo" "$sb/data/halo/src/halo"
+: >"$co/install.sh"; echo '{"v":1}' >"$co/models.json"; echo 'x = 1' >"$co/src/halo/a.py"
+cp "$co/models.json" "$sb/data/halo/models.json"; cp "$co/src/halo/a.py" "$sb/data/halo/src/halo/a.py"
+expect "no recorded checkout, no report" "$(upd update --check --json | jq -c '.halo')" '{"source":null,"changed":[],"install":false}'
+printf '%s\n' "$co" >"$sb/data/halo/source"
+out=$(upd update --check --json)
+expect "an installed checkout is up to date" "$(jq -c '[.halo.source == $co, .halo.install]' --arg co "$co" <<<"$out")" "[true,false]"
+check "text check says installed and up to date" grep -q "installed from $co, up to date" <<<"$(upd update --check)"
+echo '{"v":2}' >"$co/models.json"; echo 'x = 2' >"$co/src/halo/a.py"
+out=$(upd update --check --json)
+expect "a newer catalog and code are reported" "$(jq -c '.halo.changed' <<<"$out")" '["models.json","src/halo"]'
+check "text check names install.sh" grep -q "not yet installed from $co: models.json, src/halo (bash $co/install.sh)" <<<"$(upd update --check)"
+upd update >"$sb/out"
+check "update itself prints the hint" grep -q "has changes halo update does not install (models.json, src/halo): bash $co/install.sh" "$sb/out"
+rm -rf "$co"
+expect "a checkout that is gone is ignored" "$(upd update --check --json | jq -c '.halo.install')" "false"
+rm -f "$sb/data/halo/source"
 # A commit that does not build: the binaries and the recorded target must
 # both stay on commits that did build.
 cat >"$sb/fakebin/cmake" <<'STUB'

@@ -94,6 +94,9 @@ swap_tree "$dest/src"
 [ ! -d "$here/gui/halo_gui" ] || swap_tree "$dest/gui"
 install -m 0644 "$here/models.json"  "$dest/models.json"
 install -m 0644 "$here/upstream.lock.json" "$dest/upstream.lock.json"
+# Where this copy came from: halo update --check compares the checkout with
+# what is installed and says when it holds changes install.sh has not copied.
+printf '%s\n' "$here" >"$dest/source"
 # halo reads the catalog from its config dir, which only 'halo setup' used to
 # refresh, so an upgrade kept showing the old models. Do what setup's
 # install_catalog does: replace a differing copy, keeping a timestamped

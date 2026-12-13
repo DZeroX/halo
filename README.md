@@ -239,6 +239,11 @@ binaries were built from) against the tested pins, `halo update
 checks the installed binaries against your config at any time. What is
 installed is recorded in `~/.local/share/halo/upstream.installed.json`.
 
+`halo update` does not install halo itself or its catalog: run `bash
+install.sh` from your checkout for those (it backs up a changed catalog in
+`~/.config/halo`). install.sh records the checkout it ran from, and `halo
+update` and `--check` say when that checkout holds changes not yet installed.
+
 ## The desktop app
 
 `halo gui` is a PyQt6 app with a system tray icon. It is a thin client: every

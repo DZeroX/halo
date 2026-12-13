@@ -15,6 +15,17 @@ about twice Inkling 2 Mini's speed. It solved a hard counting puzzle 3/3
 catalog; `halo models select` brings them back. Run `halo models refresh`
 and `halo models pull all` after updating, then `halo restart`.
 
+**halo update points at install.sh.** `halo update` builds upstream only,
+so a newer halo or catalog in your checkout waited unnoticed. install.sh now
+records the checkout it ran from (`~/.local/share/halo/source`), and `halo
+update` and `halo update --check` (`.halo` in `--json`) say when it holds a
+catalog, pins, launchers or code not yet installed, with the install.sh to run.
+
+**huggingface_hub 2.7.0.** The tested pin moves from 2.6.0: its download
+path differs only by a request header for Xet files, and partial downloads
+keep the names halo's pull progress counts (checked with an interrupted real
+download).
+
 **Qwen4 from huihui-ai.** `qwen4-35b-abliterated` now downloads
 huihui-ai's abliterated Qwen4-35B-A3B (Unsloth's UD-Q4_K_XL with the MTP
 layer) instead of SC117's build: same quant and layout, level with it on

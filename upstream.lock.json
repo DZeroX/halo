@@ -24,8 +24,8 @@
     "tested": "served on this machine; accepts halo's router config (-validate)"
   },
   "huggingface_hub": {
-    "version": "2.6.0",
-    "tested": "downloads on this machine (hf download --include --local-dir, with partial-file progress)"
+    "version": "2.7.0",
+    "tested": "downloads on this machine (hf download --include --local-dir, with partial-file progress: partial names still <sha1-key>.<etag>.<8 hex>.incomplete, matching diskcmds.hf_partial_key; only change from 2.6.0 in the download path is an Accept header for Xet files)"
   },
   "ComfyUI": {
     "repo": "https://github.com/comfyanonymous/ComfyUI",
