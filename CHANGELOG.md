@@ -21,6 +21,13 @@ records the checkout it ran from (`~/.local/share/halo/source`), and `halo
 update` and `halo update --check` (`.halo` in `--json`) say when it holds a
 catalog, pins, launchers or code not yet installed, with the install.sh to run.
 
+**Tested pins move to what runs here.** llama.cpp 1f48d0c2 (2026-12-11) and
+llama-swap v281 serve Qwen4 with MTP on all three chat slots. MTP draft 2
+stays: on this build draft 3 was 6% faster on short code answers but slower
+on prose, thinking and with 180K in context (37 against 40 t/s writing 500
+tokens), and draft 4 slower still. Inkling 2 Mini with DSpark was not re-run
+on this commit; the flag is still there.
+
 **huggingface_hub 2.7.0.** The tested pin moves from 2.6.0: its download
 path differs only by a request header for Xet files, and partial downloads
 keep the names halo's pull progress counts (checked with an interrupted real
@@ -29,7 +36,7 @@ download).
 **Qwen4 from huihui-ai.** `qwen4-35b-abliterated` now downloads
 huihui-ai's abliterated Qwen4-35B-A3B (Unsloth's UD-Q4_K_XL with the MTP
 layer) instead of SC117's build: same quant and layout, level with it on
-this machine (72.1 t/s with MTP at draft 2, 53.5 t/s with 180K in context,
+this machine (72.1 t/s with MTP at draft 2, about 40 t/s with 180K in context,
 the needle and the counting puzzle). The slot names and the model id stay;
 run `halo models refresh`, `halo models pull all` and `halo restart`, then
 `halo models clean` removes SC117's files.

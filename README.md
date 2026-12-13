@@ -375,8 +375,8 @@ of the box; 256K with `HALO_CTX_HEAVY=262144 HALO_CTX_FAST=262144`, see
   second file and is only looked up. On a Flow Z13 (llama.cpp 1f48d0c2,
   2026-12-11) it decodes 53.7 t/s raw, and served with the fast slot's
   sampling 47.8 t/s plain and 72.1 t/s with MTP at draft 2 (draft 2 beat 1,
-  3 and 4 on b13023; Unsloth's DFlash drafter was slower), and 53.5 t/s with
-  180K in context. Against the previous defaults (b13023, SC117's build): 16% slower than Qwen3.6 Opus on short prompts (62.8 against 74.8
+  3 and 4 on b13023 and again on 1f48d0c2; Unsloth's DFlash drafter was
+  slower), and about 40 t/s writing 500 tokens with 180K in context. Against the previous defaults (b13023, SC117's build): 16% slower than Qwen3.6 Opus on short prompts (62.8 against 74.8
   t/s) but 11% faster with 180K in context (38.0 against 34.3), and it
   solved a hard counting puzzle 3/3 where Qwen3.6 got 0/3; it matched
   Inkling 2 Mini's 3/3 at twice its speed and passed the 180K needle that
@@ -1144,8 +1144,8 @@ it will pick larger quants on its own.
 - MTP speculative decoding is on for models whose GGUF embeds MTP layers
   (catalog field `"mtp"`, the draft length). The model drafts its own next
   tokens, which is where `--parallel 1` pays off. Measured on a Flow Z13,
-  served with the slot's sampling: `qwen4-35b-abliterated` 47.1 -> 62.8 t/s
-  at draft length 2 (llama.cpp b13023), `qwen3.6-35b-opus-abliterated` 62.6 ->
+  served with the slot's sampling: `qwen4-35b-abliterated` 47.8 -> 72.1 t/s
+  at draft length 2 (llama.cpp 1f48d0c2), `qwen3.6-35b-opus-abliterated` 62.6 ->
   85.7 t/s at 2 (b12826), Qwen3.5-122B-A10B 24 -> 36 t/s
   at 3. Longer drafts were slower (the 122B managed 28 t/s at 6), so the
   catalog ships the measured best rather than vendor suggestions. No draft

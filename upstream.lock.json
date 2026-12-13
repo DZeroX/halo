@@ -3,8 +3,8 @@
   "updated": "2026-12-05",
   "llama.cpp": {
     "repo": "https://github.com/ggml-org/llama.cpp",
-    "commit": "7258196bf3df9cd7d78e8a00111f5412cf8c55da",
-    "tested": "built and served on this machine (Vulkan/RADV, Strix Halo; b13023): Qwen3.6 with MTP and Inkling 2 Mini with DSpark resident together; halo bench fast 1335 pp512 / 70.2 tg128 t/s (about 2% under b12826-era a1973da, accepted)"
+    "commit": "1f48d0c2dfbd2677bfd728649b71ef49e93afa80",
+    "tested": "built and served on this machine (Vulkan/RADV, Strix Halo; 2026-12-11): Qwen4-35B-A3B (huihui-ai, UD-Q4_K_XL) with MTP at draft 2 serving all three chat slots through the router, 53.7 t/s raw decode and 72.1 served with MTP, the 180K needle; draft-dspark still offered (Inkling 2 Mini with DSpark not re-run on this commit)"
   },
   "stable-diffusion.cpp": {
     "repo": "https://github.com/leejet/stable-diffusion.cpp",
@@ -17,11 +17,11 @@
     "tested": "built on this machine (Vulkan) and transcribed through whisper-server with halo's flags (ggml-tiny.en, samples/jfk.wav)"
   },
   "llama-swap": {
-    "tag": "v279",
-    "asset": "llama-swap_279_linux_amd64.tar.gz",
-    "url": "https://github.com/mostlygeek/llama-swap/releases/download/v279/llama-swap_279_linux_amd64.tar.gz",
-    "sha256": "986893f2a3e005a657ceae8a36165dab9352a6dde322af7a2773831fe4062803",
-    "tested": "served on this machine; accepts halo's router config (-validate)"
+    "tag": "v281",
+    "asset": "llama-swap_281_linux_amd64.tar.gz",
+    "url": "https://github.com/mostlygeek/llama-swap/releases/download/v281/llama-swap_281_linux_amd64.tar.gz",
+    "sha256": "cb514df41f6be8adc3197850af85ec1375655f32be7fc417385d5cb94932abb4",
+    "tested": "served on this machine (2026-12-13): halo's router config with the chat, image and video entries, restarts, load and unload"
   },
   "huggingface_hub": {
     "version": "2.7.0",
