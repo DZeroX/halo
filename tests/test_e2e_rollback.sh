@@ -40,7 +40,7 @@ h() {
     HALO_LLAMA_SWAP_API="file:///nonexistent" bash "$halo" "$@" </dev/null
 }
 built() { git -C "$root/data/halo/llama.cpp" rev-parse HEAD; }
-works() { "$root/data/halo/bin/llama-server" --version 2>&1 | grep -q "version"; }
+works() { grep -q "version" < <("$root/data/halo/bin/llama-server" --version 2>&1); }
 
 echo "Build 1: the old commit"
 h update >"$root/build1.log" 2>&1

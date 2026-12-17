@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated": "2026-12-13",
+  "updated": "2026-12-17",
   "note": "Curated facts that need judgement. Everything mechanical (which quants exist, what they weigh) is resolved live from the Hugging Face API by 'halo models refresh'; entries with 'files' (speech, image and video models) name their files directly, 'args' carries server defaults such as an image model's step count, and 'gen_defaults' the size and length halo image and halo video ask for; 'measured_s' and 'peak_gib' are timed on this machine at that size. Scores are as published by each model's authors unless marked otherwise; they are NOT official SWE-bench leaderboard submissions. Treat them as vendor claims. Models filed under 'embed', 'rerank', 'stt', 'image', 'video' and 'draft' are for slots you add ('halo slots add') and for speculative decoding ('halo models spec'). This list is a starting point, not a limit: use 'halo models search <name>' to find and add any GGUF repo on the Hub.",
   "slots": {
     "coder": {
@@ -36,7 +36,7 @@
       "params_total": 35,
       "params_active": 3,
       "context": 1048576,
-      "measured_ts": 53.7,
+      "measured_ts": 56.7,
       "measured_mtp_ts": null,
       "swebench": null,
       "swebench_source": null,
@@ -79,12 +79,12 @@
           "presence_penalty": 1.5
         }
       },
-      "note": "huihui-ai's abliteration of Qwen4-35B-A3B (Qwen, Apache), in Unsloth's UD quants with the MTP layer built in; the default on every chat slot since 2026-12-13, replacing SC117's build (the default from 2026-12-10), which has the same quant, imatrix and tensor layout and measured the same here. Qwen4 mixes Gated DeltaNet with sparse attention (1M native context) and adds a 20B n-gram embedding table, which llama.cpp keeps in the second file and only looks up, so decode reads about the first file's 23 GB. Only unsloth/UD-Q4_K_XL is used. On llama.cpp 1f48d0c2 (2026-12-11): 53.7 t/s raw decode (llama-bench); served with the fast slot's sampling, 47.8 t/s plain and 72.1 with MTP at draft 2 (80-85% of drafts accepted on code; draft 2 beat 3 and 4 again on this build: 3 is 6% faster on short code answers but slower on prose, thinking and at 180K, and Unsloth's DFlash drafter was slower on b13023); about 40 t/s writing 500 tokens with 180K in context (561 t/s prefill) and the needle found; a hard counting puzzle 3/3 on the reason profile, against 0/3 for Qwen3.6 and 3/3 for Inkling 2 Mini at twice Inkling's speed (measured with SC117's build). Thinking also takes reasoning_effort (off, low, high, xhigh); halo uses enable_thinking.",
+      "note": "huihui-ai's abliteration of Qwen4-35B-A3B (Qwen, Apache), in Unsloth's UD quants with the MTP layer built in; the default on every chat slot since 2026-12-13, replacing SC117's build (the default from 2026-12-10), which has the same quant, imatrix and tensor layout and measured the same here. Qwen4 mixes Gated DeltaNet with sparse attention (1M native context) and adds a 20B n-gram embedding table, which llama.cpp keeps in the second file and only looks up, so decode reads about the first file's 23 GB. Only unsloth/UD-Q4_K_XL is used. On llama.cpp 80ca635e (2026-12-17): 56.7 t/s raw decode (llama-bench); served with the fast slot's sampling, 49.8 t/s plain and 76.9 with MTP at draft 2 on code (85% of drafts accepted), 56.7 on prose, 75.7 thinking; draft 2 beat 3 again (3 is 3% faster on code but 5% slower on prose), and Unsloth's DFlash2 drafter, now supported, was slower at every length (66 t/s on code at 3, 59 at 5); about 44.6 t/s writing 500 tokens with 240K in context (817 t/s prefill, against 517 on 1f48d0c2) and the needle found; a hard counting puzzle 3/3 on the reason profile, against 0/3 for Qwen3.6 and 3/3 for Inkling 2 Mini at twice Inkling's speed (measured with SC117's build). Thinking also takes reasoning_effort (off, low, high, xhigh); halo uses enable_thinking.",
       "discover": [
         "Huihui-Qwen4-35B-A3B-abliterated"
       ],
-      "served_ts": 47.8,
-      "served_spec_ts": 72.1
+      "served_ts": 49.8,
+      "served_spec_ts": 76.9
     },
     {
       "id": "qwen3.6-35b-opus-abliterated",

@@ -287,7 +287,7 @@ check "the package is importable" test -f "$sb/data/halo/src/halo/cli.py"
 check "the app is copied" test -d "$sb/data/halo/gui/halo_gui"
 # A copy of the source whose halo cannot print completions.
 copy="$sb/copy"; rm -rf "$copy"; mkdir -p "$copy"
-(cd "$repo" && cp -r halo src gui halo-resolve halo-metrics halo-mcp models.json upstream.lock.json uninstall.sh install.sh "$copy/")
+(cd "$repo" && cp -R halo src gui halo-resolve halo-metrics halo-mcp models.json upstream.lock.json uninstall.sh install.sh "$copy/")
 find "$copy" -name __pycache__ -prune -exec rm -rf {} +
 sed -i '2i [ "${1:-}" = completions ] \&\& exit 1' "$copy/halo"
 rm -f "$comp"
@@ -302,7 +302,7 @@ expect "a completion file you wrote stays" "$(cat "$comp")" "# my own"
 # An interrupted copy: an unreadable source file stops the install, and the
 # installed package stays whole.
 if [ "$(id -u)" != 0 ]; then
-  cp -r "$repo/src" "$sb/src.bak"
+  cp -R "$repo/src" "$sb/src.bak"
   echo "# new" >"$copy/src/halo/zz_new.py"; chmod 000 "$copy/src/halo/zz_new.py"
   out=$(inst "$copy"); rc=$?
   chmod 644 "$copy/src/halo/zz_new.py"

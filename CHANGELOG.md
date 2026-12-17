@@ -2,6 +2,26 @@
 
 ## 3.2 (2026-11-30)
 
+**Tested pins move to the newest upstream (2026-12-17).** llama.cpp
+80ca635e reads a 240K context 58% faster on this machine (817 against 517
+t/s) and writes 15% faster there (about 44.6 against 38.2 t/s), mostly
+from its new Vulkan epilogue fusion; short answers gain a few percent (76.9
+against 72.4 t/s on code with MTP, 56.7 against 54.1 raw). MTP at draft 2
+stays: draft 3 was 3% faster on code but 5% slower on prose, and Unsloth's
+DFlash2 drafter for Qwen4, which this build now runs, was slower at every
+draft length. Also llama-swap v284, stable-diffusion.cpp 9496c7b7 (19.2 s
+per picture, unchanged), ComfyUI a9d0f809 (the first picture after a load
+takes 38 s instead of 54; 11 s warm, unchanged; a 5 s HyperFlow clip 173 s),
+SwarmUI de0539df and huggingface_hub 2.8.0. Run `halo update`, then `halo
+setup --swarm-only` if you use the studio.
+
+**Qwen4 stays.** Swift-Qwen4 (OS-Software's Heretic build) and the
+GSQ-RCO IQ3_S quants of Qwen4 and Swift were measured against the default.
+The IQ3_S quants decode 16% faster raw and 5-12% faster with MTP, but are
+level at 240K and took longer to answer the same checked tasks; Swift in
+UD-Q4_K_XL answered as well (85 against 86 of 90) and 9% faster, too little
+to change the default.
+
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
 Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built
 in) is the new default for `fast`, `coder` and `reason`, served by one

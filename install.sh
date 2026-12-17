@@ -126,7 +126,7 @@ echo "Installed to $HOME/.local/bin/halo"
 # A completion file you wrote yourself is left alone.
 fish_completion="${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions/halo.fish"
 # An empty file is one an older install.sh left when generating it failed.
-if command -v fish >/dev/null 2>&1 && { [ ! -s "$fish_completion" ] || head -n1 "$fish_completion" | grep -q '^# halo completions'; }; then
+if command -v fish >/dev/null 2>&1 && { [ ! -s "$fish_completion" ] || grep -q '^# halo completions' < <(head -n1 "$fish_completion"); }; then
   mkdir -p "$(dirname "$fish_completion")"
   # Written to a temp file and moved into place only when it worked, so a
   # failure never leaves an empty file behind.

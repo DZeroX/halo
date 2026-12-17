@@ -1,15 +1,15 @@
 {
   "note": "Tested upstream versions. A fresh 'halo setup' installs exactly these; 'halo update' moves to the newest (huggingface_hub: to this version), checks it, and records what it installed in ~/.local/share/halo/upstream.installed.json. Update this file when a newer combination has been tested on the machine.",
-  "updated": "2026-12-05",
+  "updated": "2026-12-17",
   "llama.cpp": {
     "repo": "https://github.com/ggml-org/llama.cpp",
-    "commit": "1f48d0c2dfbd2677bfd728649b71ef49e93afa80",
-    "tested": "built and served on this machine (Vulkan/RADV, Strix Halo; 2026-12-11): Qwen4-35B-A3B (huihui-ai, UD-Q4_K_XL) with MTP at draft 2 serving all three chat slots through the router, 53.7 t/s raw decode and 72.1 served with MTP, the 180K needle; draft-dspark still offered (Inkling 2 Mini with DSpark not re-run on this commit)"
+    "commit": "80ca635e13fe0baadbb82861e5937b0400ce7ba2",
+    "tested": "built and served on this machine (Vulkan/RADV, Strix Halo; 2026-12-17): Qwen4-35B-A3B (huihui-ai, UD-Q4_K_XL) with MTP at draft 2 on all three chat slots, 56.7 t/s raw decode and 76.9 served with MTP on code, 817 t/s prefill and about 44.6 t/s decode with 240K in context, the needle found; draft-dspark still offered (Inkling 2 Mini with DSpark not re-run on this commit)"
   },
   "stable-diffusion.cpp": {
     "repo": "https://github.com/leejet/stable-diffusion.cpp",
-    "commit": "6f3aac65c75655a78a07201433b9410a669f3040",
-    "tested": "built and served on this machine (Vulkan/RADV): MiniMax-H3-Image through the matrix router, 18.9 s per warm 1024x1024 picture (HALO_GEN_BACKEND=sdcpp)"
+    "commit": "9496c7b72441f32fc82c5628110cc4a408000b3e",
+    "tested": "built and served on this machine (Vulkan/RADV; 2026-12-17): MiniMax-H3-Image through the matrix router, 19.2 s per warm 1024x1024 picture (HALO_GEN_BACKEND=sdcpp)"
   },
   "whisper.cpp": {
     "repo": "https://github.com/ggml-org/whisper.cpp",
@@ -17,20 +17,20 @@
     "tested": "built on this machine (Vulkan) and transcribed through whisper-server with halo's flags (ggml-tiny.en, samples/jfk.wav)"
   },
   "llama-swap": {
-    "tag": "v281",
-    "asset": "llama-swap_281_linux_amd64.tar.gz",
-    "url": "https://github.com/mostlygeek/llama-swap/releases/download/v281/llama-swap_281_linux_amd64.tar.gz",
-    "sha256": "cb514df41f6be8adc3197850af85ec1375655f32be7fc417385d5cb94932abb4",
-    "tested": "served on this machine (2026-12-13): halo's router config with the chat, image and video entries, restarts, load and unload"
+    "tag": "v284",
+    "asset": "llama-swap_284_linux_amd64.tar.gz",
+    "url": "https://github.com/mostlygeek/llama-swap/releases/download/v284/llama-swap_284_linux_amd64.tar.gz",
+    "sha256": "206d5f22da8846188317d9ab05c387fb46c0ff9aa1e009d425f164de2bb4a4ea",
+    "tested": "served on this machine (2026-12-17): halo's router config with the chat, image, video and studio entries, restarts, load and unload"
   },
   "huggingface_hub": {
-    "version": "2.7.0",
-    "tested": "downloads on this machine (hf download --include --local-dir, with partial-file progress: partial names still <sha1-key>.<etag>.<8 hex>.incomplete, matching diskcmds.hf_partial_key; only change from 2.6.0 in the download path is an Accept header for Xet files)"
+    "version": "2.8.0",
+    "tested": "downloads on this machine (hf download --local-dir, interrupted and run again): partial names still <sha1-key>.<etag>.<8 hex>.incomplete, matching diskcmds.hf_partial_key; the finished file matches its sha256; download-path changes from 2.7.0 are SHA-256 repos, more retried network errors and no Xet Accept header with HF_HUB_DISABLE_XET"
   },
   "ComfyUI": {
     "repo": "https://github.com/comfyanonymous/ComfyUI",
-    "commit": "cc0fe986ca236fac5254d1a18613462dcbb53fd1",
-    "tested": "run on this machine with ROCm 10.2 (gfx1151) through halo's router: MiniMax-H3-Image (Q8 GGUF, uncensored encoder) and HyperFlow H3 Flash video with sound, alone and under SwarmUI"
+    "commit": "a9d0f809a72b3987c2eb14592d2d8911493578fa",
+    "tested": "run on this machine with ROCm 10.2 (gfx1151) through halo's router (2026-12-17): MiniMax-H3-Image (Q8 GGUF, uncensored encoder) 11.0 s per warm 1024x1024 picture with halo_nodes.py, and a 5 s HyperFlow H3 Flash clip with sound in 173 s"
   },
   "ComfyUI-GGUF": {
     "repo": "https://github.com/city96/ComfyUI-GGUF",
@@ -44,8 +44,8 @@
   },
   "SwarmUI": {
     "repo": "https://github.com/mcmonkeyprojects/SwarmUI",
-    "commit": "53370f8e97e3951dd284535b0701525c135b4273",
-    "tested": "built with the .NET 10 SDK; generated MiniMax-H3-Image pictures through halo's ComfyUI with the uncensored encoder, nothing downloaded"
+    "commit": "de0539df005ace4d6a2e2ade3b4602e290b4aa44",
+    "tested": "built with the .NET 10 SDK on this machine (2026-12-17); halo setup --swarm-only installs and starts it against halo's ComfyUI, nothing downloaded"
   },
   "rocm-pytorch": {
     "index": "https://stable.repo.amd.com/rocm/whl-next/",
