@@ -750,7 +750,12 @@ def model_complete_in(h: Halo, d: str, mid: str) -> bool:
 
 def progress_sampler(h: Halo, slot: str, mid: str, d: str, total: int, stop: threading.Event) -> None:
     files = S.resolved_files(h, mid)
-    start = time.time() - 2
+
+    def stamp(p: str) -> tuple[int, float]:
+        return _size(p), _mtime(p)
+    # Leftovers present at the start, as they were: not this download's
+    # unless they change. (No clock comparison: a network share's may differ.)
+    before = {p: stamp(p) for ps in partials(d, files).values() for p in ps}
     while not stop.wait(2):
         have = 0
         for f in files:
@@ -762,7 +767,7 @@ def progress_sampler(h: Halo, slot: str, mid: str, d: str, total: int, stop: thr
                     pass
         # Only partials this download writes: a leftover is not progress.
         for f, ps in partials(d, files).items():
-            live = [p for p in ps if _mtime(p) >= start]
+            live = [p for p in ps if before.get(p) != stamp(p)]
             if live and not os.path.isfile(os.path.join(d, f)):
                 have += _size(max(live, key=_mtime))
         sys.stdout.write('{"ev":"progress","slot":%s,"model":%s,"done":%d,"total":%d}\n'

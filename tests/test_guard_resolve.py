@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -297,6 +299,35 @@ try:
     with real_open(q8 + ".e1.0a1b2c3d.incomplete", "ab"):
         t("  an open one stays, even after a success", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, succeeded=True), 40)
     t("  and goes once closed", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True), 90)
+    # Progress counts a partial that changes, even with a clock an hour off
+    # (a network share's), and not a leftover that stays as it was.
+    pd = os.path.join(sb, "progdir")
+    pc = os.path.join(pd, ".cache", "huggingface", "download")
+    os.makedirs(pc)
+    old_p = os.path.join(pc, "a.gguf.x.incomplete")
+    new_p = os.path.join(pc, "b.gguf.y.incomplete")
+    for f, n in ((old_p, 7), (new_p, 0)):
+        with real_open(f, "wb") as fh:
+            fh.truncate(n)
+        os.utime(f, (time.time() - 3600,) * 2)
+    D.S.resolved_files = lambda _h, _m: ["a.gguf", "b.gguf"]
+    stop = threading.Event()
+    buf = io.StringIO()
+    def grow():
+        with real_open(new_p, "ab") as fh:
+            fh.write(b"\0" * 300)
+        os.utime(new_p, (time.time() - 3600,) * 2)
+    with contextlib.redirect_stdout(buf):
+        th = threading.Thread(target=D.progress_sampler, args=(halo(), "coder", "m", pd, 1000, stop))
+        th.start()
+        time.sleep(0.5)
+        grow()
+        time.sleep(2.2)
+        stop.set()
+        th.join()
+    D.S.resolved_files = real_rf
+    done = [json.loads(x)["done"] for x in buf.getvalue().splitlines()]
+    t("progress counts a growing partial whatever its clock, not a leftover", done, [300])
     # Which hf runs: halo's own venv at 2.0+ is known; one from PATH is not (1.x appends).
     hh = halo()
     site = os.path.join(hh.data_dir, "venv", "lib", "python3.99", "site-packages")
