@@ -37,7 +37,7 @@ with an hf from PATH. A partial some process still holds open is kept (an hf
 can outlive a killed halo); after a pull, a finished file's leftovers go
 whatever their name. When halo alone is stopped (SIGTERM), it now stops hf
 with SIGINT, so hf removes its own partial instead of dying before its
-cleanup. A rerun still keeps every file that finished.
+cleanup; on Ctrl-C, which reaches hf already, halo only waits for it. A rerun still keeps every file that finished.
 
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
 Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built

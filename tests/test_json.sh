@@ -166,7 +166,8 @@ cp "$sb/bin/hf" "$sb/hf.saved"
 cat >"$sb/bin/hf" <<'STUB'
 #!/usr/bin/env python3
 # Collects every signal that arrives within a second of the first: SIGTERM
-# kills a real hf without cleanup, SIGINT alone lets it remove its partial.
+# kills a real hf without cleanup, a second SIGINT cuts it short; one SIGINT
+# alone lets it remove its partial.
 import os, signal, sys
 d = sys.argv[sys.argv.index("--local-dir") + 1]
 inc = os.path.join(d, ".cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete")
@@ -174,13 +175,13 @@ os.makedirs(os.path.dirname(inc), exist_ok=True)
 both = {signal.SIGINT, signal.SIGTERM}
 signal.pthread_sigmask(signal.SIG_BLOCK, both)
 open(inc, "wb").write(b"\0" * 1000)
-got = {signal.sigwaitinfo(both).si_signo}
+got = [signal.sigwaitinfo(both).si_signo]
 while (more := signal.sigtimedwait(both, 1.0)) is not None:
-    got.add(more.si_signo)
-if got == {signal.SIGINT}:
+    got.append(more.si_signo)
+if got == [signal.SIGINT]:
     os.unlink(inc)
 with open(os.path.join(d, ".signal"), "w") as fh:
-    fh.write(" ".join(sorted(signal.Signals(n).name.lower()[3:] for n in got)))
+    fh.write(" ".join(signal.Signals(n).name.lower()[3:] for n in got))
 STUB
 chmod +x "$sb/bin/hf"
 cdir="$sb/data/halo/models/coder"
@@ -192,6 +193,19 @@ kill -TERM "$(pgrep -P "$pull" | head -n1)" 2>/dev/null
 for _ in $(seq 100); do pgrep -f "$sb/bin/hf" >/dev/null || break; sleep 0.1; done
 wait "$pull" 2>/dev/null
 expect "hf got SIGINT" "$(cat "$cdir/.signal" 2>/dev/null)" "int"
+check "  and its partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
+pkill -f "$sb/bin/hf" 2>/dev/null
+# Ctrl-C: the terminal signals the whole group; hf must get that one only.
+rm -f "$cdir/.signal"
+set -m
+TEST_PATH="$sb/bin:$PATH" run models pull coder --json >/dev/null &
+pull=$!
+set +m
+for _ in $(seq 100); do [ -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete" ] && break; sleep 0.1; done
+kill -INT -- "-$pull" 2>/dev/null
+for _ in $(seq 100); do pgrep -f "$sb/bin/hf" >/dev/null || break; sleep 0.1; done
+wait "$pull" 2>/dev/null
+expect "Ctrl-C reaches hf once, not twice" "$(cat "$cdir/.signal" 2>/dev/null)" "int"
 check "  and its partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
 pkill -f "$sb/bin/hf" 2>/dev/null
 mv "$sb/hf.saved" "$sb/bin/hf"

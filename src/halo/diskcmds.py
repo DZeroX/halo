@@ -794,13 +794,16 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
         return 127
     try:
         return p.wait()
-    except BaseException:
+    except BaseException as exc:
         # Interrupted: SIGINT lets hf stop cleanly and remove its partial
-        # (SIGTERM kills its Python before that); finished files stay. A
-        # partial left anyway (the GUI's Cancel signals hf's group too) is
-        # dropped by the next pull once no process holds it open.
+        # (SIGTERM kills its Python before that); finished files stay. On
+        # Ctrl-C the terminal has sent hf its SIGINT already, and a second
+        # could cut its cleanup short: only wait. A partial left anyway (the
+        # GUI's Cancel signals hf's group too) is dropped by the next pull
+        # once no process holds it open.
         try:
-            p.send_signal(signal.SIGINT)
+            if not isinstance(exc, KeyboardInterrupt):
+                p.send_signal(signal.SIGINT)
             p.wait(timeout=10)
         except BaseException:
             pass
