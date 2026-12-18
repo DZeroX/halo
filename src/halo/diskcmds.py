@@ -808,6 +808,29 @@ def progress_sampler(h: Halo, slot: str, mid: str, d: str, total: int, stop: thr
         sys.stdout.flush()
 
 
+def partial_stamps(d: str) -> dict[str, tuple[int, float]]:
+    """Every hf partial under d with its size and mtime."""
+    cache = os.path.join(d, ".cache", "huggingface", "download")
+    if not os.path.isdir(cache):
+        return {}
+    return {x: (_size(x), _mtime(x)) for x in find_iter(cache) if x.endswith(".incomplete")}
+
+
+def drop_written(d: str, before: dict[str, tuple[int, float]]) -> None:
+    """After halo's own hf has exited: remove the partials it wrote (new or
+    changed since before), unless some other process holds one open."""
+    try:
+        held = open_files()
+        for x, st in partial_stamps(d).items():
+            if before.get(x) != st and os.path.realpath(x) not in held:
+                try:
+                    os.unlink(x)
+                except OSError:
+                    pass
+    except Exception:
+        pass  # never mask the interruption being raised
+
+
 def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> int:
     argv = [cli, "download", repo]
     for f in includes:
@@ -821,6 +844,7 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
     if cli in ("hf", "huggingface-cli"):
         argv[0] = shutil.which(cli, path=h.environ.get("PATH")) or cli
     sys.stdout.flush()
+    before = partial_stamps(d)
     try:
         p = subprocess.Popen(argv, env=env, **kw)
     except OSError:
@@ -828,13 +852,16 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
     try:
         return p.wait()
     except BaseException:
-        # Interrupted: hf's partial does not resume (hf 2.0+); the next pull
-        # removes it. Finished files stay.
+        # Interrupted. Finished files stay; hf's partial does not resume
+        # (hf 2.0+), and hf does not reliably remove it, so once hf is gone
+        # the partials it wrote go too, or a retry would lack their room.
         p.terminate()
         try:
             p.wait(timeout=10)
         except subprocess.TimeoutExpired:
             p.kill()
+            p.wait()
+        drop_written(d, before)
         raise
 
 

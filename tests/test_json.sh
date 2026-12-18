@@ -160,6 +160,34 @@ expect "pull reports the end" "$(jq -r 'select(.ev == "download_end") | .rc' <<<
 check "pull output is pure JSON Lines" jq -e . <<<"$out"
 
 
+echo "An interrupted pull removes the partial its hf wrote"
+stage "$SHARED"
+resolve qwen3.6-35b q-00001-of-00002.gguf q-00002-of-00002.gguf
+cp "$sb/bin/hf" "$sb/hf.saved"
+cat >"$sb/bin/hf" <<'STUB'
+#!/usr/bin/env bash
+# Dies on SIGTERM without cleaning up, like an hf whose workers ignore it.
+dir=""
+while [ $# -gt 0 ]; do [ "$1" = --local-dir ] && { shift; dir="$1"; }; shift; done
+mkdir -p "$dir/.cache/huggingface/download"
+head -c 1000 /dev/zero >"$dir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
+exec sleep 30
+STUB
+chmod +x "$sb/bin/hf"
+cdir="$sb/data/halo/models/coder"
+keep="$cdir/.cache/huggingface/download/q-00002-of-00002.gguf.y.incomplete"
+mkdir -p "${keep%/*}"
+head -c 500 /dev/zero >"$keep"
+TEST_PATH="$sb/bin:$PATH" run models pull coder --json >/dev/null &
+pull=$!
+for _ in $(seq 100); do [ -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete" ] && break; sleep 0.1; done
+kill -TERM "$(pgrep -P "$pull" | head -n1)" 2>/dev/null
+wait "$pull" 2>/dev/null
+check "the stopped hf's partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
+check "  one that was there before is kept" test -e "$keep"
+pkill -f "$sb/bin/hf" 2>/dev/null
+mv "$sb/hf.saved" "$sb/bin/hf"
+
 echo "Fresh install"
 rm -rf "$sb/cfg" "$sb/data"
 mkdir -p "$sb/home"
