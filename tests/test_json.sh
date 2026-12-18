@@ -164,27 +164,34 @@ echo "An interrupted pull removes the partial its hf wrote"
 stage "$SHARED"
 resolve qwen3.6-35b q-00001-of-00002.gguf q-00002-of-00002.gguf
 cp "$sb/bin/hf" "$sb/hf.saved"
-cat >"$sb/bin/hf" <<'STUB'
+key1=$(python3 -c 'import base64, hashlib; print(base64.urlsafe_b64encode(hashlib.sha1(b"q-00001-of-00002.gguf.metadata").digest()).decode())')
+key2=$(python3 -c 'import base64, hashlib; print(base64.urlsafe_b64encode(hashlib.sha1(b"q-00002-of-00002.gguf.metadata").digest()).decode())')
+cdir="$sb/data/halo/models/coder"
+dl="$cdir/.cache/huggingface/download"
+wrote="$dl/$key1.etag.0a1b2c3d.incomplete"   # hf 2.x's per-attempt name
+resumed="$dl/$key2.etag.incomplete"         # a 1.x hf's, which it resumes
+other="$dl/other-quant.gguf.z.0a1b2c3d.incomplete"
+cat >"$sb/bin/hf" <<STUB
 #!/usr/bin/env bash
 # Dies on SIGTERM without cleaning up, like an hf whose workers ignore it.
-dir=""
-while [ $# -gt 0 ]; do [ "$1" = --local-dir ] && { shift; dir="$1"; }; shift; done
-mkdir -p "$dir/.cache/huggingface/download"
-head -c 1000 /dev/zero >"$dir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
+head -c 1000 /dev/zero >"$wrote"
+head -c 100 /dev/zero >>"$resumed"
+head -c 100 /dev/zero >>"$other"
 exec sleep 30
 STUB
 chmod +x "$sb/bin/hf"
-cdir="$sb/data/halo/models/coder"
-keep="$cdir/.cache/huggingface/download/q-00002-of-00002.gguf.y.incomplete"
-mkdir -p "${keep%/*}"
-head -c 500 /dev/zero >"$keep"
+mkdir -p "$dl"
+head -c 500 /dev/zero >"$resumed"
+head -c 500 /dev/zero >"$other"
 TEST_PATH="$sb/bin:$PATH" run models pull coder --json >/dev/null &
 pull=$!
-for _ in $(seq 100); do [ -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete" ] && break; sleep 0.1; done
+for _ in $(seq 100); do [ -e "$wrote" ] && break; sleep 0.1; done
+sleep 0.3
 kill -TERM "$(pgrep -P "$pull" | head -n1)" 2>/dev/null
 wait "$pull" 2>/dev/null
-check "the stopped hf's partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
-check "  one that was there before is kept" test -e "$keep"
+check "the stopped hf's partial is gone" test ! -e "$wrote"
+check "  a resumable one it appended to is kept (an hf from PATH may be 1.x)" test -e "$resumed"
+check "  another file's is not touched" test -e "$other"
 pkill -f "$sb/bin/hf" 2>/dev/null
 mv "$sb/hf.saved" "$sb/bin/hf"
 

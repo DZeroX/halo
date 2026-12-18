@@ -808,21 +808,25 @@ def progress_sampler(h: Halo, slot: str, mid: str, d: str, total: int, stop: thr
         sys.stdout.flush()
 
 
-def partial_stamps(d: str) -> dict[str, tuple[int, float]]:
-    """Every hf partial under d with its size and mtime."""
-    cache = os.path.join(d, ".cache", "huggingface", "download")
-    if not os.path.isdir(cache):
-        return {}
-    return {x: (_size(x), _mtime(x)) for x in find_iter(cache) if x.endswith(".incomplete")}
+def partial_stamps(d: str, names: list[str]) -> dict[str, tuple[int, float]]:
+    """The partials of names under d (see partials, copy_partials) with
+    their size and mtime."""
+    found = [x for ps in partials(d, names).values() for x in ps] + copy_partials(d, names)
+    return {x: (_size(x), _mtime(x)) for x in found}
 
 
-def drop_written(d: str, before: dict[str, tuple[int, float]]) -> None:
-    """After halo's own hf has exited: remove the partials it wrote (new or
-    changed since before), unless some other process holds one open."""
+def drop_written(d: str, names: list[str], before: dict[str, tuple[int, float]], any_name: bool) -> None:
+    """After halo's own hf has exited: remove the partials of names it wrote
+    (new or changed since before) that no hf resumes (see dead_partial;
+    any_name as for drop_dead_partials), unless another process holds one
+    open."""
     try:
         held = open_files()
-        for x, st in partial_stamps(d).items():
-            if before.get(x) != st and os.path.realpath(x) not in held:
+        by_name = partials(d, names)
+        dead = {x for f, ps in by_name.items() for x in ps if dead_partial(x, f, any_name)}
+        dead.update(copy_partials(d, names))
+        for x, st in partial_stamps(d, names).items():
+            if x in dead and before.get(x) != st and os.path.realpath(x) not in held:
                 try:
                     os.unlink(x)
                 except OSError:
@@ -831,7 +835,7 @@ def drop_written(d: str, before: dict[str, tuple[int, float]]) -> None:
         pass  # never mask the interruption being raised
 
 
-def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> int:
+def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str, any_name: bool = False) -> int:
     argv = [cli, "download", repo]
     for f in includes:
         argv += ["--include", f]
@@ -844,7 +848,7 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
     if cli in ("hf", "huggingface-cli"):
         argv[0] = shutil.which(cli, path=h.environ.get("PATH")) or cli
     sys.stdout.flush()
-    before = partial_stamps(d)
+    before = partial_stamps(d, includes)
     try:
         p = subprocess.Popen(argv, env=env, **kw)
     except OSError:
@@ -860,8 +864,12 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
             p.wait(timeout=10)
         except subprocess.TimeoutExpired:
             p.kill()
-            p.wait()
-        drop_written(d, before)
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass  # stuck in the kernel (a dead network mount): leave it
+        if p.poll() is not None:
+            drop_written(d, includes, before, any_name)
         raise
 
 
@@ -942,7 +950,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             sampler = threading.Thread(target=progress_sampler, args=(h, slot, sel, target, total, stop), daemon=True)
             sampler.start()
         try:
-            rc = hf_download(h, cli, repo, includes, target)
+            rc = hf_download(h, cli, repo, includes, target, uniq)
         finally:
             # Progress covers the main download only, as before.
             stop.set()
@@ -958,7 +966,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
                     continue
                 pinc = [f for _r, pr, f in S.resolved_parts(h, sel) if pr == prepo]
                 o.note("parts from %s" % prepo)
-                r2 = hf_download(h, cli, prepo, pinc, target)
+                r2 = hf_download(h, cli, prepo, pinc, target, uniq)
                 if r2 != 0:
                     rc = r2
         o.event("download_end", {"slot": slot, "model": sel, "rc": rc})
@@ -998,7 +1006,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             continue
         o.say("Downloading draft %s for %s" % (mid, slot))
         os.makedirs(dd, exist_ok=True)
-        if hf_download(h, cli, S.model_field(h, mid, "repo") or "", inc, dd) != 0:
+        if hf_download(h, cli, S.model_field(h, mid, "repo") or "", inc, dd, uniq) != 0:
             o.bad("draft download failed; re-run to resume")
             st.failed += 1
             continue
