@@ -553,33 +553,83 @@ def hf_partial_key(name: str) -> str:
     return base64.urlsafe_b64encode(hashlib.sha1((name + ".metadata").encode()).digest()).decode()
 
 
+def partials(target: str, names: list[str]) -> dict[str, list[str]]:
+    """hf's partial downloads of each file in names under target, by name.
+    hf names one <dir>/<hf_partial_key(name)>.<etag>.<id>.incomplete (older
+    hf: <its path>.<etag>.incomplete). A Xet download that restarts does not
+    resume: it starts a new partial and leaves the old one behind, so a file
+    can have several. Another quant's leftovers in the same slot are not
+    listed."""
+    cache = os.path.join(target, ".cache", "huggingface", "download")
+    found: dict[str, list[str]] = {}
+    if not names or not os.path.isdir(cache):
+        return found
+    prefixes = [(f, p) for f in names for p in (
+        os.path.join(cache, f) + ".",
+        os.path.join(cache, os.path.dirname(f), hf_partial_key(os.path.basename(f))) + ".")]
+    for x in find_iter(cache):
+        if not x.endswith(".incomplete"):
+            continue
+        for f, p in prefixes:
+            if x.startswith(p):
+                found.setdefault(f, []).append(x)
+                break
+    return found
+
+
+def _size(p: str) -> int:
+    try:
+        return os.lstat(p).st_size
+    except OSError:
+        return 0
+
+
+def _mtime(p: str) -> float:
+    try:
+        return os.lstat(p).st_mtime
+    except OSError:
+        return 0.0
+
+
+def model_names(h: Halo, mid: str) -> list[str]:
+    return list(dict.fromkeys(S.resolved_files(h, mid) + [f for _r, _p, f in S.resolved_parts(h, mid) if f]))
+
+
 def bytes_present(h: Halo, mid: str, target: str) -> int:
     """What of a model is already in target: its finished files and hf's
-    partial downloads (which resume)."""
+    partial downloads (which resume). A file's orphaned partials from
+    restarted downloads are not added up: only its largest counts."""
     have = 0
-    names = list(dict.fromkeys(S.resolved_files(h, mid) + [f for _r, _p, f in S.resolved_parts(h, mid) if f]))
+    names = model_names(h, mid)
     for f in names:
         p = os.path.join(target, f)
         try:
             if os.path.isfile(p):
                 have += os.path.getsize(p)
+                continue
         except OSError:
             pass
-    cache = os.path.join(target, ".cache", "huggingface", "download")
-    if os.path.isdir(cache):
-        # Count only this model's partial files, not another quant's leftovers
-        # in the same slot. hf names one <dir>/<hf_partial_key(name)>.<etag>
-        # ... .incomplete (older hf: <its path>.<etag>.incomplete).
-        mine = tuple(p for f in names for p in (
-            os.path.join(cache, f) + ".",
-            os.path.join(cache, os.path.dirname(f), hf_partial_key(os.path.basename(f))) + "."))
-        for x in find_iter(cache):
-            if x.endswith(".incomplete") and mine and x.startswith(mine):
-                try:
-                    have += os.lstat(x).st_size
-                except OSError:
-                    pass
+    for f, ps in partials(target, names).items():
+        if not os.path.isfile(os.path.join(target, f)):
+            have += max(_size(p) for p in ps)
     return have
+
+
+def drop_partials(target: str, names: list[str]) -> int:
+    """Remove the partials of files in names that have finished downloading:
+    hf leaves a restarted Xet download's old partial behind. Returns bytes freed."""
+    freed = 0
+    for f, ps in partials(target, names).items():
+        if not os.path.isfile(os.path.join(target, f)):
+            continue
+        for p in ps:
+            n = _size(p)
+            try:
+                os.unlink(p)
+                freed += n
+            except OSError:
+                pass
+    return freed
 
 
 def check_disk_space(h: Halo, mid: str, st: Pull, target: str = "") -> bool:
@@ -637,14 +687,10 @@ def progress_sampler(h: Halo, slot: str, mid: str, d: str, total: int, stop: thr
                     have += os.path.getsize(p)
                 except OSError:
                     pass
-        cache = os.path.join(d, ".cache", "huggingface", "download")
-        if os.path.isdir(cache):
-            for x in find_iter(cache):
-                if x.endswith(".incomplete"):
-                    try:
-                        have += os.lstat(x).st_size
-                    except OSError:
-                        pass
+        # The partial being written is the newest; older ones are orphans.
+        for f, ps in partials(d, files).items():
+            if not os.path.isfile(os.path.join(d, f)):
+                have += _size(max(ps, key=_mtime))
         sys.stdout.write('{"ev":"progress","slot":%s,"model":%s,"done":%d,"total":%d}\n'
                          % (json_str(slot), json_str(mid), have, total))
         sys.stdout.flush()
@@ -772,6 +818,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
                 if r2 != 0:
                     rc = r2
         o.event("download_end", {"slot": slot, "model": sel, "rc": rc})
+        drop_partials(target, model_names(h, sel))
         h.invalidate()
         if rc != 0:
             o.bad("%s: download exited with code %d" % (slot, rc))
@@ -809,6 +856,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.bad("draft download failed; re-run to resume")
             st.failed += 1
             continue
+        drop_partials(dd, model_names(h, mid))
         h.invalidate()
         o.ok("%s: draft %s ready" % (slot, mid))
     write_swap_config(h)

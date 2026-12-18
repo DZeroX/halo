@@ -140,8 +140,16 @@ done
 echo "$dir"
 STUB
 chmod +x "$sb/bin/hf"
+# A restarted Xet download leaves its old partial behind: it is not progress.
+orphan="$sb/data/halo/models/coder/.cache/huggingface/download/q-00001-of-00002.gguf.old.incomplete"
+mkdir -p "${orphan%/*}"
+head -c 1000000 /dev/zero >"$orphan"
+touch -d '1 hour ago' "$orphan"
 out=$(TEST_PATH="$sb/bin:$PATH" run models pull coder --json)
 check "pull streams" stream_ok "$out"
+expect "progress leaves an orphaned partial out" \
+  "$(jq -s '[.[] | select(.ev == "progress") | .done] | max <= 400000' <<<"$out")" "true"
+check "and the orphan is removed once the file is in" test ! -e "$orphan"
 expect "pull announces the download" "$(jq -r 'select(.ev == "download_start") | .bytes' <<<"$out")" "400000"
 check "pull reports progress" jq -e 'select(.ev == "progress") | select(.done > 0)' <<<"$out"
 expect "pull reports the end" "$(jq -r 'select(.ev == "download_end") | .rc' <<<"$out")" "0"

@@ -22,6 +22,15 @@ level at 240K and took longer to answer the same checked tasks; Swift in
 UD-Q4_K_XL answered as well (85 against 86 of 90) and 9% faster, too little
 to change the default.
 
+**Restarted downloads no longer count twice.** A Xet download from Hugging
+Face does not resume: when it is interrupted and run again, hf starts a new
+partial file and leaves the old one behind. halo added every partial of a
+file to what was already on disk, so the disk-space check asked for too
+little, and `--json` progress counted the orphans and other models'
+partials too. Now one partial per file counts (the largest for the space
+check, the one being written for progress), and a file's leftover partials
+are removed once it has finished downloading.
+
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
 Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built
 in) is the new default for `fast`, `coder` and `reason`, served by one
