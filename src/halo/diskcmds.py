@@ -752,29 +752,26 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
         kw["stdout"] = sys.stderr.fileno()
     if cli in ("hf", "huggingface-cli"):
         argv[0] = shutil.which(cli, path=h.environ.get("PATH")) or cli
-    # hf gets a process group of its own: a signal to halo's group (the
-    # GUI's Cancel, a terminal's Ctrl-C) reaches halo, which stops hf with
-    # SIGINT below. SIGTERM would kill hf's Python without its cleanup and
-    # leave its partial behind. setpriv sends SIGINT should halo itself die.
-    setpriv = shutil.which("setpriv", path=h.environ.get("PATH"))
-    if setpriv:
-        argv = [setpriv, "--pdeathsig", "INT", "--"] + argv
     sys.stdout.flush()
     try:
-        p = subprocess.Popen(argv, env=env, process_group=0, **kw)
+        p = subprocess.Popen(argv, env=env, **kw)
     except OSError:
         return 127
     try:
         return p.wait()
     except BaseException:
-        # Interrupted: SIGINT lets hf stop cleanly and remove its partial;
-        # finished files stay. Within the GUI's 8 s before it kills halo.
-        p.send_signal(signal.SIGINT)
+        # Interrupted: SIGINT lets hf stop cleanly and remove its partial
+        # (SIGTERM kills its Python before that); finished files stay. A
+        # partial left anyway is dropped by the next pull.
         try:
-            p.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
+            p.send_signal(signal.SIGINT)
+            p.wait(timeout=10)
+        except BaseException:
+            pass
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
         raise
 
 
@@ -823,7 +820,8 @@ def models_pull(h: Halo, args: list[str]) -> None:
                 have = d
                 break
         if have:
-            drop_dead_partials(os.path.join(h.model_dir, have), model_names(h, sel), uniq)
+            for d in dict.fromkeys((have, owner)):
+                drop_dead_partials(os.path.join(h.model_dir, d), model_names(h, sel), uniq)
             o.ok("%s: %s already complete in %s/%s" % (slot, sel, h.model_dir, have))
             continue
         repo = S.model_field(h, sel, "repo") or ""

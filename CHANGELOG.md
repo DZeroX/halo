@@ -35,11 +35,9 @@ downloading halo removes this model's dead partials: any name when it runs
 its own hf 2.8 or newer, only hf 2.8's `<key>.<etag>.<id>.incomplete` with
 an hf from PATH. A partial written to in the last five minutes is kept, in
 case an hf outlived a killed halo; after a pull, a finished file's leftovers
-go whatever their age. Cancelling a pull (the GUI's Cancel, Ctrl-C) now
-stops hf with SIGINT so it removes its own partial: hf runs in a process
-group of its own, where the GUI's SIGTERM to halo's group, which killed hf
-before its cleanup, no longer reaches it, and `setpriv --pdeathsig INT`
-stops it should halo itself be killed.
+go whatever their age. When halo alone is stopped (SIGTERM), it now stops
+hf with SIGINT, so hf removes its own partial instead of dying before its
+cleanup.
 A rerun still keeps every file that finished.
 
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
