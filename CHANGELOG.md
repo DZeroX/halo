@@ -23,22 +23,21 @@ UD-Q4_K_XL answered as well (85 against 86 of 90) and 9% faster, too little
 to change the default.
 
 **Partial downloads no longer count as progress made.** Since
-huggingface_hub 2.8 every download attempt writes a partial file of its own,
+huggingface_hub 2.0 every download attempt writes a partial file of its own,
 starts it empty and deletes it when the attempt fails; nothing is resumed.
-A killed download (power loss, SIGKILL) still leaves its partial behind.
-halo counted such partials as data already on disk, so the disk-space check
-asked for too little, and `--json` progress counted them and other models'
-partials too. Now the space check counts finished files only (and an older
-hf's resumable partial when halo cannot tell it runs 2.8 or newer), progress
-counts only partials written since the download started, and before
+A killed download (power loss, SIGKILL, the GUI's Cancel) still leaves its
+partial behind. halo counted such partials as data already on disk, so the
+disk-space check asked for too little, and `--json` progress counted them
+and other models' partials too. Now the space check counts finished files
+only (and a 1.x hf's resumable partial when halo cannot tell which hf runs),
+progress counts only partials written since the download started, and before
 downloading halo removes this model's dead partials: any name when it runs
-its own hf 2.8 or newer, only hf 2.8's `<key>.<etag>.<id>.incomplete` with
-an hf from PATH. A partial written to in the last five minutes is kept, in
-case an hf outlived a killed halo; after a pull, a finished file's leftovers
-go whatever their age. When halo alone is stopped (SIGTERM), it now stops
-hf with SIGINT, so hf removes its own partial instead of dying before its
-cleanup.
-A rerun still keeps every file that finished.
+its own hf 2.0 or newer, only the per-attempt `<key>.<etag>.<id>.incomplete`
+with an hf from PATH. A partial some process still holds open is kept (an hf
+can outlive a killed halo); after a pull, a finished file's leftovers go
+whatever their name. When halo alone is stopped (SIGTERM), it now stops hf
+with SIGINT, so hf removes its own partial instead of dying before its
+cleanup. A rerun still keeps every file that finished.
 
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
 Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built

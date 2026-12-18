@@ -579,7 +579,7 @@ def partials(target: str, names: list[str]) -> dict[str, list[str]]:
 
 
 def hf_unique_partials(h: Halo, cli: str) -> bool:
-    """Whether cli is halo's own hf at huggingface_hub 2.8 or newer, which
+    """Whether cli is halo's own hf at huggingface_hub 2.0 or newer, which
     never resumes a partial of any name. An hf from PATH is of unknown age."""
     venv = os.path.join(h.data_dir, "venv")
     if not cli or not os.path.realpath(cli).startswith(os.path.realpath(venv) + os.sep):
@@ -588,16 +588,16 @@ def hf_unique_partials(h: Halo, cli: str) -> bool:
         for d in os.listdir(site):
             m = re.fullmatch(r"huggingface_hub-(\d+)\.(\d+)[^/]*\.dist-info", d)
             if m:
-                return (int(m.group(1)), int(m.group(2))) >= (2, 8)
+                return (int(m.group(1)), int(m.group(2))) >= (2, 0)
     return False
 
 
 def dead_partial(path: str, name: str, any_name: bool = False) -> bool:
-    """A partial no hf will pick up again: since huggingface_hub 2.8 each
+    """A partial no hf will pick up again: since huggingface_hub 2.0 each
     attempt writes <key>.<etag>.<8 hex>.incomplete under a name of its own,
     opened empty, and deletes it when the attempt fails, so one is left only
     by a killed download. Older names (<key>.<etag>.incomplete, or by path)
-    are resumed by older hf: dead only when any_name says hf 2.8+ runs."""
+    are appended to by hf 1.x: dead only when any_name says hf 2.0+ runs."""
     if any_name:
         return True
     base = os.path.basename(path)
@@ -630,7 +630,7 @@ def model_names(h: Halo, mid: str) -> list[str]:
 def bytes_present(h: Halo, mid: str, target: str, resumable: bool = False) -> int:
     """What of a model is already in target: its finished files, and with
     resumable (an hf that may resume, see hf_unique_partials) the largest
-    partial of each unfinished file that is not dead. hf 2.8+ resumes none."""
+    partial of each unfinished file that is not dead. hf 2.0+ resumes none."""
     have = 0
     names = model_names(h, mid)
     for f in names:
@@ -648,22 +648,52 @@ def bytes_present(h: Halo, mid: str, target: str, resumable: bool = False) -> in
     return have
 
 
+def open_files() -> set[str] | None:
+    """Every file some process of ours holds open, from /proc/*/fd; None
+    when /proc cannot be read."""
+    try:
+        pids = [d for d in os.listdir("/proc") if d.isdigit()]
+    except OSError:
+        return None
+    held: set[str] = set()
+    for pid in pids:
+        fd_dir = os.path.join("/proc", pid, "fd")
+        try:
+            fds = os.listdir(fd_dir)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                held.add(os.readlink(os.path.join(fd_dir, fd)))
+            except OSError:
+                pass
+    return held if pids else None
+
+
 def drop_dead_partials(target: str, names: list[str], any_name: bool = False, quiet_s: float = 300,
                        succeeded: bool = False) -> int:
     """Remove the partials of files in names that no hf will resume (see
     dead_partial), so a killed download's leftovers do not take the room the
-    next one needs. Run before downloading, under halo's lock; a partial
-    written to in the last quiet_s seconds is kept, as an hf outliving a
-    killed halo may still be writing it. After a download succeeded
-    (succeeded), a partial of a file that is in place is dead whatever its
-    name or age; before one, that file may be an older revision. Returns
-    bytes freed."""
+    next one needs. Run before downloading, under halo's lock. One a process
+    still holds open is kept: an hf can outlive a killed halo. Without /proc,
+    one written to in the last quiet_s seconds is kept instead. After a
+    download succeeded (succeeded), a partial of a file that is in place is
+    dead whatever its name; before one, that file may be an older revision.
+    Returns bytes freed."""
     freed = 0
+    found = partials(target, names)
+    if not found:
+        return 0
+    held = open_files()
     recent = time.time() - quiet_s
-    for f, ps in partials(target, names).items():
+    for f, ps in found.items():
         for p in ps:
+            if held is not None and os.path.realpath(p) in held:
+                continue
+            if held is None and _mtime(p) > recent:
+                continue
             done = succeeded and os.path.isfile(os.path.join(target, f))
-            if not done and (not dead_partial(p, f, any_name) or _mtime(p) > recent):
+            if not done and not dead_partial(p, f, any_name):
                 continue
             n = _size(p)
             try:
@@ -762,7 +792,8 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
     except BaseException:
         # Interrupted: SIGINT lets hf stop cleanly and remove its partial
         # (SIGTERM kills its Python before that); finished files stay. A
-        # partial left anyway is dropped by the next pull.
+        # partial left anyway (the GUI's Cancel signals hf's group too) is
+        # dropped by the next pull once no process holds it open.
         try:
             p.send_signal(signal.SIGINT)
             p.wait(timeout=10)

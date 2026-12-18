@@ -251,7 +251,7 @@ try:
     real_rf, real_rp = D.S.resolved_files, D.S.resolved_parts
     D.S.resolved_files = lambda _h, _m: ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]
     D.S.resolved_parts = lambda _h, _m: []
-    t("partials do not count as present: no hf 2.8 partial is resumed", D.bytes_present(halo(), "m", tgt), 0)
+    t("partials do not count as present: no hf 2.0+ partial is resumed", D.bytes_present(halo(), "m", tgt), 0)
     t("partials are listed by file, not another quant's",
       sorted((f, len(ps)) for f, ps in D.partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]).items()),
       [("Q8/mine-Q8.gguf", 1), ("mine-Q6.gguf", 2)])
@@ -259,19 +259,26 @@ try:
         fh.truncate(50)
     t("a finished file counts at its size", D.bytes_present(halo(), "m", tgt), 50)
     q6 = D.hf_partial_key("mine-Q6.gguf")
-    t("hf 2.8's per-attempt partial is dead", D.dead_partial(os.path.join(cache, q6 + ".abc123.838c219c.incomplete"), "mine-Q6.gguf"), True)
+    t("hf 2.0+'s per-attempt partial is dead", D.dead_partial(os.path.join(cache, q6 + ".abc123.838c219c.incomplete"), "mine-Q6.gguf"), True)
     t("  an older hf's resumable one is not", D.dead_partial(os.path.join(cache, q6 + ".abc123.incomplete"), "mine-Q6.gguf"), False)
     t("  nor one named by path", D.dead_partial(os.path.join(cache, "mine-Q6.gguf.abc123.incomplete"), "mine-Q6.gguf"), False)
     t("  nor one with a non-hex id", D.dead_partial(os.path.join(cache, q6 + ".abc123.notanid!.incomplete"), "mine-Q6.gguf"), False)
-    t("  any name is dead when hf 2.8+ runs", D.dead_partial(os.path.join(cache, q6 + ".abc123.incomplete"), "mine-Q6.gguf", True), True)
-    t("a partial written to just now is kept (an hf may still be writing it)",
+    t("  any name is dead when hf 2.0+ runs", D.dead_partial(os.path.join(cache, q6 + ".abc123.incomplete"), "mine-Q6.gguf", True), True)
+    live = os.path.join(cache, q6 + ".abc123.838c219c.incomplete")
+    with real_open(live, "ab"):
+        t("a partial a process holds open is kept (an hf may still be writing it)",
+          D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
+    real_of = D.open_files
+    D.open_files = lambda: None
+    t("  without /proc, one written to recently is kept",
       D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
+    D.open_files = real_of
     t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], quiet_s=0), 20)
     t("  and keeps the resumable and another quant's",
       sorted(os.listdir(cache)), sorted(["Q8", "mine-Q6.gguf.abc123.incomplete", "other-Q5.gguf.def456.incomplete",
                                          D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
     t("  and Q8's", os.listdir(os.path.join(cache, "Q8")), [D.hf_partial_key("mine-Q8.gguf") + ".abc123.incomplete"])
-    t("with hf 2.8+ the older names go too, another quant's stays",
+    t("with hf 2.0+ the older names go too, another quant's stays",
       D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], True, quiet_s=0), 307)
     t("  leaving another quant's", sorted(x for x in os.listdir(cache) if x != "Q8"),
       sorted(["other-Q5.gguf.def456.incomplete", D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
@@ -287,17 +294,19 @@ try:
         fh.truncate(5)
     t("before a download a finished file's fresh partial stays", D.drop_dead_partials(tgt, ["mine-Q6.gguf"]), 0)
     t("after one succeeded it goes", D.drop_dead_partials(tgt, ["mine-Q6.gguf"], succeeded=True), 5)
-    t("  an unfinished file's fresh one stays", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, succeeded=True), 0)
-    # Which hf runs: halo's own venv at 2.8+ is known; one from PATH is not.
+    with real_open(q8 + ".e1.0a1b2c3d.incomplete", "ab"):
+        t("  an open one stays, even after a success", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, succeeded=True), 40)
+    t("  and goes once closed", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True), 90)
+    # Which hf runs: halo's own venv at 2.0+ is known; one from PATH is not (1.x appends).
     hh = halo()
     site = os.path.join(hh.data_dir, "venv", "lib", "python3.99", "site-packages")
     os.makedirs(os.path.join(hh.data_dir, "venv", "bin"), exist_ok=True)
     venv_hf = os.path.join(hh.data_dir, "venv", "bin", "hf")
-    os.makedirs(os.path.join(site, "huggingface_hub-2.8.0.dist-info"))
-    t("halo's own hf 2.8 never resumes", D.hf_unique_partials(hh, venv_hf), True)
+    os.makedirs(os.path.join(site, "huggingface_hub-2.0.0.dist-info"))
+    t("halo's own hf 2.0 never resumes", D.hf_unique_partials(hh, venv_hf), True)
     t("  an hf from PATH may", D.hf_unique_partials(hh, "hf"), False)
-    os.rename(os.path.join(site, "huggingface_hub-2.8.0.dist-info"), os.path.join(site, "huggingface_hub-2.7.0.dist-info"))
-    t("  nor does halo's own at 2.7", D.hf_unique_partials(hh, venv_hf), False)
+    os.rename(os.path.join(site, "huggingface_hub-2.0.0.dist-info"), os.path.join(site, "huggingface_hub-1.16.0.dist-info"))
+    t("  nor does halo's own at 1.16", D.hf_unique_partials(hh, venv_hf), False)
     shutil.rmtree(os.path.join(hh.data_dir, "venv"))
     D.S.resolved_files, D.S.resolved_parts = real_rf, real_rp
 

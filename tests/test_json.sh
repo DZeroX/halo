@@ -141,7 +141,7 @@ echo "$dir"
 STUB
 chmod +x "$sb/bin/hf"
 # A leftover partial is not progress, even of a file whose download has
-# not started yet; a killed hf 2.8 download's is removed before downloading.
+# not started yet; a killed hf 2.0+ download's is removed before downloading.
 orphan="$sb/data/halo/models/coder/.cache/huggingface/download/q-00002-of-00002.gguf.old.incomplete"
 mkdir -p "${orphan%/*}"
 head -c 1000000 /dev/zero >"$orphan"
@@ -153,7 +153,7 @@ out=$(TEST_PATH="$sb/bin:$PATH" run models pull coder --json)
 check "pull streams" stream_ok "$out"
 expect "progress leaves an orphaned partial out" \
   "$(jq -s '[.[] | select(.ev == "progress") | .done] | max <= 400000' <<<"$out")" "true"
-check "a dead hf 2.8 partial is removed before downloading" test ! -e "$dead"
+check "a dead hf 2.0+ partial is removed before downloading" test ! -e "$dead"
 expect "pull announces the download" "$(jq -r 'select(.ev == "download_start") | .bytes' <<<"$out")" "400000"
 check "pull reports progress" jq -e 'select(.ev == "progress") | select(.done > 0)' <<<"$out"
 expect "pull reports the end" "$(jq -r 'select(.ev == "download_end") | .rc' <<<"$out")" "0"
