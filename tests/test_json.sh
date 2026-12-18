@@ -140,13 +140,15 @@ done
 echo "$dir"
 STUB
 chmod +x "$sb/bin/hf"
-# A killed download leaves hf 2.8's per-attempt partial behind: it is not progress.
-orphan="$sb/data/halo/models/coder/.cache/huggingface/download/q-00001-of-00002.gguf.old.incomplete"
+# A leftover partial is not progress, even of a file whose download has
+# not started yet; a killed hf 2.8 download's is removed before downloading.
+orphan="$sb/data/halo/models/coder/.cache/huggingface/download/q-00002-of-00002.gguf.old.incomplete"
 mkdir -p "${orphan%/*}"
 head -c 1000000 /dev/zero >"$orphan"
 touch -d '1 hour ago' "$orphan"
 dead="$sb/data/halo/models/coder/.cache/huggingface/download/$(python3 -c 'import base64, hashlib; print(base64.urlsafe_b64encode(hashlib.sha1(b"q-00002-of-00002.gguf.metadata").digest()).decode())').etag.0a1b2c3d.incomplete"
 head -c 1000 /dev/zero >"$dead"
+touch -d '1 hour ago' "$dead"
 out=$(TEST_PATH="$sb/bin:$PATH" run models pull coder --json)
 check "pull streams" stream_ok "$out"
 expect "progress leaves an orphaned partial out" \

@@ -263,11 +263,29 @@ try:
     t("  an older hf's resumable one is not", D.dead_partial(os.path.join(cache, q6 + ".abc123.incomplete"), "mine-Q6.gguf"), False)
     t("  nor one named by path", D.dead_partial(os.path.join(cache, "mine-Q6.gguf.abc123.incomplete"), "mine-Q6.gguf"), False)
     t("  nor one with a non-hex id", D.dead_partial(os.path.join(cache, q6 + ".abc123.notanid!.incomplete"), "mine-Q6.gguf"), False)
-    t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 20)
+    t("  any name is dead when hf 2.8+ runs", D.dead_partial(os.path.join(cache, q6 + ".abc123.incomplete"), "mine-Q6.gguf", True), True)
+    t("a partial written to just now is kept (an hf may still be writing it)",
+      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
+    t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], quiet_s=0), 20)
     t("  and keeps the resumable and another quant's",
       sorted(os.listdir(cache)), sorted(["Q8", "mine-Q6.gguf.abc123.incomplete", "other-Q5.gguf.def456.incomplete",
                                          D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
     t("  and Q8's", os.listdir(os.path.join(cache, "Q8")), [D.hf_partial_key("mine-Q8.gguf") + ".abc123.incomplete"])
+    t("with hf 2.8+ the older names go too, another quant's stays",
+      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], True, quiet_s=0), 307)
+    t("  leaving another quant's", sorted(x for x in os.listdir(cache) if x != "Q8"),
+      sorted(["other-Q5.gguf.def456.incomplete", D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
+    # Which hf runs: halo's own venv at 2.8+ is known; one from PATH is not.
+    hh = halo()
+    site = os.path.join(hh.data_dir, "venv", "lib", "python3.99", "site-packages")
+    os.makedirs(os.path.join(hh.data_dir, "venv", "bin"), exist_ok=True)
+    venv_hf = os.path.join(hh.data_dir, "venv", "bin", "hf")
+    os.makedirs(os.path.join(site, "huggingface_hub-2.8.0.dist-info"))
+    t("halo's own hf 2.8 never resumes", D.hf_unique_partials(hh, venv_hf), True)
+    t("  an hf from PATH may", D.hf_unique_partials(hh, "hf"), False)
+    os.rename(os.path.join(site, "huggingface_hub-2.8.0.dist-info"), os.path.join(site, "huggingface_hub-2.7.0.dist-info"))
+    t("  nor does halo's own at 2.7", D.hf_unique_partials(hh, venv_hf), False)
+    shutil.rmtree(os.path.join(hh.data_dir, "venv"))
     D.S.resolved_files, D.S.resolved_parts = real_rf, real_rp
 
     # A held lock whose record is not written yet names no pid 0 or 1970.
