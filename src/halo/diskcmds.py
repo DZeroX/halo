@@ -9,7 +9,6 @@ import hashlib
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -578,6 +577,21 @@ def partials(target: str, names: list[str]) -> dict[str, list[str]]:
     return found
 
 
+def copy_partials(target: str, names: list[str]) -> list[str]:
+    """hf 2.x's partial copies out of its hub cache, <dir>/<32 hex>.incomplete
+    in the folder of each name: random, so never picked up again and dead
+    whichever file they were for, once nobody writes them."""
+    cache = os.path.join(target, ".cache", "huggingface", "download")
+    found: list[str] = []
+    for d in dict.fromkeys(os.path.join(cache, os.path.dirname(f)) for f in names):
+        try:
+            entries = os.listdir(d)
+        except OSError:
+            continue
+        found += [os.path.join(d, x) for x in entries if re.fullmatch(r"[0-9a-f]{32}\.incomplete", x)]
+    return found
+
+
 def hf_unique_partials(h: Halo, cli: str) -> bool:
     """Whether cli is halo's own hf at huggingface_hub 2.0 or newer, which
     never resumes a partial of any name. An hf from PATH is of unknown age."""
@@ -648,11 +662,13 @@ def bytes_present(h: Halo, mid: str, target: str, resumable: bool = False) -> in
     return have
 
 
-def open_files() -> set[tuple[int, int]]:
-    """(device, inode) of every file a process here holds open, read through
-    /proc/*/fd (the link resolves into any mount namespace); empty when
-    /proc cannot be read."""
-    held: set[tuple[int, int]] = set()
+def open_files() -> set[str]:
+    """Paths of every file a process here holds open, read from the
+    /proc/*/fd links (readlink only: a stat could hang on a dead network
+    mount); empty when /proc cannot be read. A process in another mount
+    namespace may see another path: drop_dead_partials also watches for
+    change."""
+    held: set[str] = set()
     try:
         pids = [d for d in os.listdir("/proc") if d.isdigit()]
     except OSError:
@@ -665,10 +681,9 @@ def open_files() -> set[tuple[int, int]]:
             continue
         for fd in fds:
             try:
-                st = os.stat(os.path.join(fd_dir, fd))
+                held.add(os.readlink(os.path.join(fd_dir, fd)))
             except OSError:
-                continue
-            held.add((st.st_dev, st.st_ino))
+                pass
     return held
 
 
@@ -687,18 +702,19 @@ def drop_dead_partials(target: str, names: list[str], any_name: bool = False, wa
     next one needs. Run before downloading, under halo's lock. A partial is
     kept while someone may still write it: a process here holds it open (an
     hf can outlive a killed halo), or it changes within watch_s seconds (a
-    writer this host cannot see, on another machine of a shared folder). No
-    clock is compared. After a download succeeded (succeeded), a partial of
+    writer this host does not see by path, in a container or on another
+    machine of a shared folder). No clock is compared. After a download succeeded (succeeded), a partial of
     a file that is in place is dead whatever its name; before one, that file
     may be an older revision. Returns bytes freed."""
     found = partials(target, names)
     doomed = [p for f, ps in found.items() for p in ps
               if (succeeded and os.path.isfile(os.path.join(target, f))) or dead_partial(p, f, any_name)]
+    doomed += copy_partials(target, names)
     if not doomed:
         return 0
     held = open_files()
     first = {p: _ident(p) for p in doomed}
-    doomed = [p for p in doomed if first[p] is not None and first[p][:2] not in held]
+    doomed = [p for p in doomed if first[p] is not None and os.path.realpath(p) not in held]
     if doomed and watch_s > 0:
         time.sleep(watch_s)
     freed = 0
@@ -785,17 +801,6 @@ def progress_sampler(h: Halo, slot: str, mid: str, d: str, total: int, stop: thr
         sys.stdout.flush()
 
 
-def tty_foreground() -> bool:
-    """Whether halo's process group is its terminal's foreground group, so
-    a Ctrl-C there went to every process in it, hf included."""
-    for stream in (sys.stdin, sys.stderr, sys.stdout):
-        try:
-            return os.tcgetpgrp(stream.fileno()) == os.getpgrp()
-        except (OSError, ValueError, AttributeError):
-            continue
-    return False
-
-
 def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> int:
     argv = [cli, "download", repo]
     for f in includes:
@@ -815,24 +820,14 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
         return 127
     try:
         return p.wait()
-    except BaseException as exc:
-        # Interrupted: SIGINT lets hf stop cleanly and remove its partial
-        # (SIGTERM kills its Python before that); finished files stay. On
-        # Ctrl-C the terminal has sent hf (in halo's group) its SIGINT
-        # already, and a second could cut its cleanup short: only wait. A
-        # SIGINT sent to halo alone did not reach hf. A partial left anyway (the
-        # GUI's Cancel signals hf's group too) is dropped by the next pull
-        # once no process holds it open.
+    except BaseException:
+        # Interrupted: hf's partial does not resume (hf 2.0+); the next pull
+        # removes it. Finished files stay.
+        p.terminate()
         try:
-            if not (isinstance(exc, KeyboardInterrupt) and tty_foreground()):
-                p.send_signal(signal.SIGINT)
             p.wait(timeout=10)
-        except BaseException:
-            pass
-        finally:
-            if p.poll() is None:
-                p.kill()
-                p.wait()
+        except subprocess.TimeoutExpired:
+            p.kill()
         raise
 
 

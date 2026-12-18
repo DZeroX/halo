@@ -23,24 +23,22 @@ UD-Q4_K_XL answered as well (85 against 86 of 90) and 9% faster, too little
 to change the default.
 
 **Partial downloads no longer count as progress made.** Since
-huggingface_hub 2.0 every download attempt writes a partial file of its own,
-starts it empty and deletes it when the attempt fails; nothing is resumed.
-A killed download (power loss, SIGKILL, the GUI's Cancel) still leaves its
-partial behind. halo counted such partials as data already on disk, so the
-disk-space check asked for too little, and `--json` progress counted them
-and other models' partials too. Now the space check counts finished files
-only (and a 1.x hf's resumable partial when halo cannot tell which hf runs),
-progress counts only partials written since the download started, and before
-downloading halo removes this model's dead partials: any name when it runs
-its own hf 2.0 or newer, only the per-attempt `<key>.<etag>.<id>.incomplete`
-with an hf from PATH. A partial someone may still be writing is kept: one a
-process here holds open (an hf can outlive a killed halo), or one that
-changes within three seconds (a writer on another machine of a shared
-folder); after a pull, a finished file's leftovers go whatever their name.
-When halo alone is stopped (SIGTERM, or SIGINT not from its terminal), it
-now stops hf with SIGINT, so hf removes its own partial instead of dying
-before its cleanup; on Ctrl-C at a terminal, which reaches hf already, halo
-only waits for it. A rerun still keeps every file that finished.
+huggingface_hub 2.0 every download attempt writes a partial file of its own
+and starts it empty; nothing is resumed. An interrupted or killed download
+(Ctrl-C, the GUI's Cancel, power loss) can leave its partial behind. halo
+counted such partials as data already on disk, so the disk-space check
+asked for too little, and `--json` progress counted them and other models'
+partials too. Now the space check counts finished files only (and a 1.x
+hf's resumable partial when halo cannot tell which hf runs), progress counts
+only partials this download writes, and before downloading halo removes this
+model's dead partials: any name when it runs its own hf 2.0 or newer, only
+the per-attempt `<key>.<etag>.<id>.incomplete` and hub-cache copies
+(`<32 hex>.incomplete`) with an hf from PATH. A partial someone may still be
+writing is kept: one a process here holds open (an hf can outlive a killed
+halo), or one that changes within three seconds (a writer in a container or
+on another machine of a shared folder). After a pull, a finished file's
+leftovers go whatever their name. A rerun still keeps every file that
+finished.
 
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
 Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built

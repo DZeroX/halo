@@ -14,7 +14,6 @@ import io
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -40,7 +39,6 @@ for k in list(os.environ):
 os.environ.update(ENV)
 
 from halo import hubcmds, views
-from halo.cli import Terminated
 from halo.context import Halo
 from halo.output import HaloExit
 
@@ -337,38 +335,12 @@ try:
     D.S.resolved_files = real_rf
     done = [json.loads(x)["done"] for x in buf.getvalue().splitlines()]
     t("progress counts a growing partial whatever its clock, not a leftover", done, [300])
-    # How an interrupted hf_download stops hf: SIGINT unless a terminal's
-    # Ctrl-C already reached it (halo leads the tty's foreground group).
-    class FakeHf:
-        def __init__(self, *_a, **_k):
-            self.sent, self.calls, self.done = [], 0, False
-            procs.append(self)
-        def wait(self, timeout=None):
-            self.calls += 1
-            if self.calls == 1:
-                raise FakeHf.exc()
-            self.done = True
-            return 0
-        def poll(self):
-            return 0 if self.done else None
-        def send_signal(self, sig):
-            self.sent.append(sig)
-        def kill(self):
-            self.sent.append("kill")
-    real_popen, real_fg = D.subprocess.Popen, D.tty_foreground
-    D.subprocess.Popen = FakeHf
-    for name, interrupt, fg, want in (("Ctrl-C at the terminal: only wait", KeyboardInterrupt, True, []),
-                                      ("SIGINT to halo alone: pass it on", KeyboardInterrupt, False, [signal.SIGINT]),
-                                      ("SIGTERM: SIGINT to hf", Terminated, True, [signal.SIGINT])):
-        procs = []
-        FakeHf.exc = interrupt
-        D.tty_foreground = lambda fg=fg: fg
-        try:
-            D.hf_download(halo(), "/x/hf", "r", ["f"], sb)
-        except BaseException:
-            pass
-        t(name, procs[0].sent, want)
-    D.subprocess.Popen, D.tty_foreground = real_popen, real_fg
+    # A copy out of hf's hub cache: <32 hex>.incomplete beside the file's key.
+    copy = os.path.join(cache, "Q8", "0123456789abcdef0123456789abcdef.incomplete")
+    with real_open(copy, "wb") as fh:
+        fh.truncate(11)
+    t("a killed copy out of the hub cache is found", D.copy_partials(tgt, ["Q8/mine-Q8.gguf"]), [copy])
+    t("  and dropped", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], watch_s=0), 11)
     # Which hf runs: halo's own venv at 2.0+ is known; one from PATH is not (1.x appends).
     hh = halo()
     site = os.path.join(hh.data_dir, "venv", "lib", "python3.99", "site-packages")
