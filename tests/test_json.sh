@@ -193,6 +193,24 @@ check "the stopped hf's partial is gone" test ! -e "$wrote"
 check "  a resumable one it appended to is kept (an hf from PATH may be 1.x)" test -e "$resumed"
 check "  another file's is not touched" test -e "$other"
 pkill -f "$sb/bin/hf" 2>/dev/null
+# hf that fails by itself (a crash, the OOM killer) is cleaned up after too.
+rm -f "$wrote"
+cat >"$sb/bin/hf" <<STUB
+#!/usr/bin/env bash
+head -c 1000 /dev/zero >"$wrote"
+exit 1
+STUB
+TEST_PATH="$sb/bin:$PATH" run models pull coder --json >/dev/null
+check "a failed hf's partial is gone" test ! -e "$wrote"
+# One still held open by a process here (an hf that outlived halo): no second download.
+python3 -c 'import sys, time; f = open(sys.argv[1], "ab"); time.sleep(30)' "$wrote" &
+holder=$!
+for _ in $(seq 50); do [ -e "$wrote" ] && break; sleep 0.1; done
+TEST_PATH="$sb/bin:$PATH" run models pull coder --json >"$sb/out" 2>/dev/null; rc=$?
+expect "a pull refuses while another process writes the same file" "$rc" "1"
+check "  and names it" grep -q "still writing (pid $holder)" "$sb/out" "$sb/stderr"
+kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+rm -f "$wrote"
 mv "$sb/hf.saved" "$sb/bin/hf"
 
 echo "Fresh install"

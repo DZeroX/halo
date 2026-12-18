@@ -28,8 +28,10 @@ and starts it empty; nothing is resumed. An interrupted or killed download
 (Ctrl-C, the GUI's Cancel, power loss) can leave its partial behind. halo
 counted such partials as data already on disk, so the disk-space check
 asked for too little, and `--json` progress counted them and other models'
-partials too. Now an interrupted pull removes the dead partials its hf wrote once
-hf has exited; the space check counts finished files only (and a 1.x
+partials too. Now an interrupted or failed pull removes the dead partials its
+hf wrote once hf has exited; a pull refuses, naming the pid, while another
+process here still writes the same files (an hf that outlived a killed
+halo); the space check counts finished files only (and a 1.x
 hf's resumable partial when halo cannot tell which hf runs); progress counts
 only partials this download writes; and before downloading halo removes this
 model's dead partials: any name when it runs its own hf 2.0 or newer, only

@@ -4,7 +4,6 @@ selection menu."""
 from __future__ import annotations
 
 import base64
-import glob
 import hashlib
 import os
 import re
@@ -595,15 +594,12 @@ def copy_partials(target: str, names: list[str]) -> list[str]:
 def hf_unique_partials(h: Halo, cli: str) -> bool:
     """Whether cli is halo's own hf at huggingface_hub 2.0 or newer, which
     never resumes a partial of any name. An hf from PATH is of unknown age."""
+    from .setup import hf_venv_version, version_key
     venv = os.path.join(h.data_dir, "venv")
     if not cli or not os.path.realpath(cli).startswith(os.path.realpath(venv) + os.sep):
         return False
-    for site in glob.glob(os.path.join(venv, "lib", "python*", "site-packages")):
-        for d in os.listdir(site):
-            m = re.fullmatch(r"huggingface_hub-(\d+)\.(\d+)[^/]*\.dist-info", d)
-            if m:
-                return (int(m.group(1)), int(m.group(2))) >= (2, 0)
-    return False
+    v = hf_venv_version(h)
+    return bool(v) and version_key(v) >= version_key("2.0")
 
 
 def dead_partial(path: str, name: str, any_name: bool = False) -> bool:
@@ -662,13 +658,14 @@ def bytes_present(h: Halo, mid: str, target: str, resumable: bool = False) -> in
     return have
 
 
-def open_files() -> set[str]:
-    """Paths of every file a process here holds open, read from the
+def open_files() -> dict[str, int]:
+    """Every file a process here holds open, by path, with that process's
+    pid, read from the
     /proc/*/fd links (readlink only: a stat could hang on a dead network
     mount); empty when /proc cannot be read. A process in another mount
     namespace may see another path: drop_dead_partials also watches for
     change."""
-    held: set[str] = set()
+    held: dict[str, int] = {}
     try:
         pids = [d for d in os.listdir("/proc") if d.isdigit()]
     except OSError:
@@ -681,7 +678,7 @@ def open_files() -> set[str]:
             continue
         for fd in fds:
             try:
-                held.add(os.readlink(os.path.join(fd_dir, fd)))
+                held[os.readlink(os.path.join(fd_dir, fd))] = int(pid)
             except OSError:
                 pass
     return held
@@ -824,7 +821,8 @@ def drop_written(d: str, names: list[str], before: dict[str, tuple[int, float]],
         held = open_files()
         by_name = partials(d, names)
         dead = {x for f, ps in by_name.items() for x in ps if dead_partial(x, f, any_name)}
-        dead.update(copy_partials(d, names))
+        # A hub-cache copy is not tied to a name: only one that appeared now.
+        dead.update(x for x in copy_partials(d, names) if x not in before)
         for x, st in partial_stamps(d, names).items():
             if x in dead and before.get(x) != st and os.path.realpath(x) not in held:
                 try:
@@ -833,6 +831,20 @@ def drop_written(d: str, names: list[str], before: dict[str, tuple[int, float]],
                     pass
     except Exception:
         pass  # never mask the interruption being raised
+
+
+def writer_of(target: str, names: list[str]) -> int:
+    """The pid of a process here that holds a partial of names open (an hf
+    that outlived a killed halo), or 0."""
+    found = [x for ps in partials(target, names).values() for x in ps] + copy_partials(target, names)
+    if not found:
+        return 0
+    held = open_files()
+    for x in found:
+        pid = held.get(os.path.realpath(x))
+        if pid:
+            return pid
+    return 0
 
 
 def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str, any_name: bool = False) -> int:
@@ -854,7 +866,12 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str, any_n
     except OSError:
         return 127
     try:
-        return p.wait()
+        rc = p.wait()
+        if rc != 0:
+            # hf failed or was killed (OOM killer, a crash): its partials
+            # resume no more than an interrupted one's.
+            drop_written(d, includes, before, any_name)
+        return rc
     except BaseException:
         # Interrupted. Finished files stay; hf's partial does not resume
         # (hf 2.0+), and hf does not reliably remove it, so once hf is gone
@@ -932,6 +949,11 @@ def models_pull(h: Halo, args: list[str]) -> None:
             st.failed += 1
             continue
         drop_dead_partials(os.path.join(h.model_dir, owner), model_names(h, sel), uniq)
+        pid = writer_of(os.path.join(h.model_dir, owner), model_names(h, sel))
+        if pid:
+            o.bad("%s: another download of %s is still writing (pid %d); wait for it or stop it" % (slot, sel, pid))
+            st.failed += 1
+            continue
         if not check_disk_space(h, sel, st, os.path.join(h.model_dir, owner), not uniq):
             st.failed += 1
             continue
@@ -1001,6 +1023,11 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.ok("%s: draft %s already downloaded" % (slot, mid))
             continue
         inc = S.resolved_files(h, mid)
+        pid = writer_of(dd, model_names(h, mid))
+        if pid:
+            o.bad("%s: another download of draft %s is still writing (pid %d); wait for it or stop it" % (slot, mid, pid))
+            st.failed += 1
+            continue
         if not check_disk_space(h, mid, st, dd, not uniq):
             st.failed += 1
             continue

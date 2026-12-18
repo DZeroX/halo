@@ -341,6 +341,12 @@ try:
     t("  kept while recent", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"]), 0)
     age(copy)
     t("  and dropped once old", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"]), 11)
+    # A process here still writing a partial of these files is named.
+    w = os.path.join(cache, D.hf_partial_key("mine-Q6.gguf") + ".e3.0a1b2c3d.incomplete")
+    t("no writer when nobody holds a partial", D.writer_of(tgt, ["mine-Q6.gguf"]), 0)
+    with real_open(w, "wb"):
+        t("  the pid of one that does", D.writer_of(tgt, ["mine-Q6.gguf"]), os.getpid())
+    os.unlink(w)
     # Which hf runs: halo's own venv at 2.0+ is known; one from PATH is not (1.x appends).
     hh = halo()
     site = os.path.join(hh.data_dir, "venv", "lib", "python3.99", "site-packages")
@@ -351,6 +357,8 @@ try:
     t("  an hf from PATH may", D.hf_unique_partials(hh, "hf"), False)
     os.rename(os.path.join(site, "huggingface_hub-2.0.0.dist-info"), os.path.join(site, "huggingface_hub-1.16.0.dist-info"))
     t("  nor does halo's own at 1.16", D.hf_unique_partials(hh, venv_hf), False)
+    os.makedirs(os.path.join(site, "huggingface_hub-2.8.0.dist-info"))
+    t("  a leftover 1.16 dist-info beside the live 2.8 does not fool it", D.hf_unique_partials(hh, venv_hf), True)
     shutil.rmtree(os.path.join(hh.data_dir, "venv"))
     D.S.resolved_files, D.S.resolved_parts = real_rf, real_rp
 
