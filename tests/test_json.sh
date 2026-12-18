@@ -196,19 +196,27 @@ wait "$pull" 2>/dev/null
 expect "hf got SIGINT" "$(cat "$cdir/.signal" 2>/dev/null)" "int"
 check "  and its partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
 pkill -f "$sb/bin/hf" 2>/dev/null
-# Ctrl-C: the terminal signals the whole group; hf must get that one only.
+# Ctrl-C at a terminal (script gives halo one): the tty signals halo's whole
+# group; hf stops and removes its partial. (Whether halo adds a second SIGINT
+# is checked in test_guard_resolve: two sent together merge in the kernel.)
+if command -v script >/dev/null; then
 rm -f "$cdir/.signal"
-set -m
-TEST_PATH="$sb/bin:$PATH" run models pull coder --json >/dev/null &
+printf '#!/usr/bin/env bash\nexec env -i PATH=%q HOME=%q XDG_CONFIG_HOME=%q XDG_DATA_HOME=%q HALO_GTT_GIB=112 HALO_THREADS=16 HALO_PORT=18999 bash %q models pull coder --json >/dev/null 2>&1\n' \
+  "$sb/bin:$PATH" "$sb/home" "$sb/cfg" "$sb/data" "$halo" >"$sb/pull.sh"
+chmod +x "$sb/pull.sh"
+mkfifo "$sb/tty-in"
+script -qfec "$sb/pull.sh" /dev/null <"$sb/tty-in" >/dev/null 2>&1 &
 pull=$!
-set +m
+exec 3>"$sb/tty-in"
 for _ in $(seq 100); do [ -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete" ] && break; sleep 0.1; done
-kill -INT -- "-$pull" 2>/dev/null
+printf '\003' >&3
 for _ in $(seq 100); do pgrep -f "$sb/bin/hf" >/dev/null || break; sleep 0.1; done
+exec 3>&-
 wait "$pull" 2>/dev/null
-expect "Ctrl-C reaches hf once, not twice" "$(cat "$cdir/.signal" 2>/dev/null)" "int"
+expect "Ctrl-C at a terminal stops hf by SIGINT" "$(cat "$cdir/.signal" 2>/dev/null)" "int"
 check "  and its partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
 pkill -f "$sb/bin/hf" 2>/dev/null
+fi
 # SIGINT to halo alone (kill -INT <pid>): hf is signalled after a short wait.
 # (Job control on: a script's plain & starts jobs with SIGINT ignored.)
 rm -f "$cdir/.signal"

@@ -648,14 +648,15 @@ def bytes_present(h: Halo, mid: str, target: str, resumable: bool = False) -> in
     return have
 
 
-def open_files() -> set[str] | None:
-    """Every file some process of ours holds open, from /proc/*/fd; None
-    when /proc cannot be read."""
+def open_files() -> set[tuple[int, int]]:
+    """(device, inode) of every file a process here holds open, read through
+    /proc/*/fd (the link resolves into any mount namespace); empty when
+    /proc cannot be read."""
+    held: set[tuple[int, int]] = set()
     try:
         pids = [d for d in os.listdir("/proc") if d.isdigit()]
     except OSError:
-        return None
-    held: set[str] = set()
+        return held
     for pid in pids:
         fd_dir = os.path.join("/proc", pid, "fd")
         try:
@@ -664,66 +665,52 @@ def open_files() -> set[str] | None:
             continue
         for fd in fds:
             try:
-                held.add(os.readlink(os.path.join(fd_dir, fd)))
+                st = os.stat(os.path.join(fd_dir, fd))
             except OSError:
-                pass
-    return held if pids else None
+                continue
+            held.add((st.st_dev, st.st_ino))
+    return held
 
 
-NETWORK_FS = ("nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "ceph", "glusterfs", "afs",
-              "fuse.sshfs", "fuse.rclone", "fuse.glusterfs", "lustre", "gpfs", "virtiofs")
-
-
-def on_network_fs(path: str) -> bool:
-    """Whether path is on a filesystem other machines may write to, where
-    /proc here cannot show every writer. Unknown counts as yes."""
+def _ident(p: str) -> tuple[int, int, int, int] | None:
     try:
-        with open("/proc/self/mounts") as fh:
-            mounts = [ln.split()[1:3] for ln in fh if len(ln.split()) > 2]
+        st = os.stat(p)
     except OSError:
-        return True
-    real = os.path.realpath(path)
-    best, kind = "", ""
-    for mnt, fstype in mounts:
-        mnt = mnt.replace("\\040", " ")
-        if (real == mnt or real.startswith(mnt.rstrip("/") + "/")) and len(mnt) >= len(best):
-            best, kind = mnt, fstype
-    return kind in NETWORK_FS
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
 
 
-def drop_dead_partials(target: str, names: list[str], any_name: bool = False, quiet_s: float = 300,
+def drop_dead_partials(target: str, names: list[str], any_name: bool = False, watch_s: float = 3,
                        succeeded: bool = False) -> int:
     """Remove the partials of files in names that no hf will resume (see
     dead_partial), so a killed download's leftovers do not take the room the
-    next one needs. Run before downloading, under halo's lock. One a process
-    still holds open is kept: an hf can outlive a killed halo. Without /proc,
-    or on a network filesystem (a writer may be on another machine), one
-    written to in the last quiet_s seconds is kept too. After a
-    download succeeded (succeeded), a partial of a file that is in place is
-    dead whatever its name; before one, that file may be an older revision.
-    Returns bytes freed."""
-    freed = 0
+    next one needs. Run before downloading, under halo's lock. A partial is
+    kept while someone may still write it: a process here holds it open (an
+    hf can outlive a killed halo), or it changes within watch_s seconds (a
+    writer this host cannot see, on another machine of a shared folder). No
+    clock is compared. After a download succeeded (succeeded), a partial of
+    a file that is in place is dead whatever its name; before one, that file
+    may be an older revision. Returns bytes freed."""
     found = partials(target, names)
-    if not found:
+    doomed = [p for f, ps in found.items() for p in ps
+              if (succeeded and os.path.isfile(os.path.join(target, f))) or dead_partial(p, f, any_name)]
+    if not doomed:
         return 0
     held = open_files()
-    by_time = held is None or on_network_fs(target)
-    recent = time.time() - quiet_s
-    for f, ps in found.items():
-        for p in ps:
-            if held is not None and os.path.realpath(p) in held:
-                continue
-            if by_time and _mtime(p) > recent:
-                continue
-            done = succeeded and os.path.isfile(os.path.join(target, f))
-            if not done and not dead_partial(p, f, any_name):
-                continue
-            n = _size(p)
-            try:
-                os.unlink(p)
-                freed += n
-            except OSError:
-                pass
+    first = {p: _ident(p) for p in doomed}
+    doomed = [p for p in doomed if first[p] is not None and first[p][:2] not in held]
+    if doomed and watch_s > 0:
+        time.sleep(watch_s)
+    freed = 0
+    for p in doomed:
+        if _ident(p) != first[p]:
+            continue
+        n = _size(p)
+        try:
+            os.unlink(p)
+            freed += n
+        except OSError:
+            pass
     return freed
 
 
@@ -798,6 +785,17 @@ def progress_sampler(h: Halo, slot: str, mid: str, d: str, total: int, stop: thr
         sys.stdout.flush()
 
 
+def tty_foreground() -> bool:
+    """Whether halo's process group is its terminal's foreground group, so
+    a Ctrl-C there went to every process in it, hf included."""
+    for stream in (sys.stdin, sys.stderr, sys.stdout):
+        try:
+            return os.tcgetpgrp(stream.fileno()) == os.getpgrp()
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
+
+
 def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> int:
     argv = [cli, "download", repo]
     for f in includes:
@@ -820,18 +818,13 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
     except BaseException as exc:
         # Interrupted: SIGINT lets hf stop cleanly and remove its partial
         # (SIGTERM kills its Python before that); finished files stay. On
-        # Ctrl-C the terminal has sent hf its SIGINT already, and a second
-        # could cut its cleanup short: wait first. A partial left anyway (the
+        # Ctrl-C the terminal has sent hf (in halo's group) its SIGINT
+        # already, and a second could cut its cleanup short: only wait. A
+        # SIGINT sent to halo alone did not reach hf. A partial left anyway (the
         # GUI's Cancel signals hf's group too) is dropped by the next pull
         # once no process holds it open.
         try:
-            if isinstance(exc, KeyboardInterrupt):
-                # A Ctrl-C reached hf too; one sent to halo alone did not.
-                try:
-                    p.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    p.send_signal(signal.SIGINT)
-            else:
+            if not (isinstance(exc, KeyboardInterrupt) and tty_foreground()):
                 p.send_signal(signal.SIGINT)
             p.wait(timeout=10)
         except BaseException:

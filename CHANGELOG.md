@@ -33,13 +33,14 @@ only (and a 1.x hf's resumable partial when halo cannot tell which hf runs),
 progress counts only partials written since the download started, and before
 downloading halo removes this model's dead partials: any name when it runs
 its own hf 2.0 or newer, only the per-attempt `<key>.<etag>.<id>.incomplete`
-with an hf from PATH. A partial some process still holds open is kept (an hf
-can outlive a killed halo), and on a network filesystem, where a writer may
-be on another machine, so is one written to in the last five minutes; after a pull, a finished file's leftovers go
-whatever their name. When halo alone is stopped (SIGTERM), it now stops hf
-with SIGINT, so hf removes its own partial instead of dying before its
-cleanup; on Ctrl-C, which reaches hf already, halo waits two seconds before
-sending it one. A rerun still keeps every file that finished.
+with an hf from PATH. A partial someone may still be writing is kept: one a
+process here holds open (an hf can outlive a killed halo), or one that
+changes within three seconds (a writer on another machine of a shared
+folder); after a pull, a finished file's leftovers go whatever their name.
+When halo alone is stopped (SIGTERM, or SIGINT not from its terminal), it
+now stops hf with SIGINT, so hf removes its own partial instead of dying
+before its cleanup; on Ctrl-C at a terminal, which reaches hf already, halo
+only waits for it. A rerun still keeps every file that finished.
 
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
 Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built

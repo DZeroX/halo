@@ -14,6 +14,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,7 @@ for k in list(os.environ):
 os.environ.update(ENV)
 
 from halo import hubcmds, views
+from halo.cli import Terminated
 from halo.context import Halo
 from halo.output import HaloExit
 
@@ -269,25 +271,26 @@ try:
     live = os.path.join(cache, q6 + ".abc123.838c219c.incomplete")
     with real_open(live, "ab"):
         t("a partial a process holds open is kept (an hf may still be writing it)",
-          D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
-    real_of = D.open_files
-    D.open_files = lambda: None
-    t("  without /proc, one written to recently is kept",
-      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
-    D.open_files = real_of
-    real_nfs = D.on_network_fs
-    D.on_network_fs = lambda _p: True
-    t("  on a network share, one written to recently is kept (a writer may be elsewhere)",
-      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
-    D.on_network_fs = real_nfs
-    t("this sandbox is on a local filesystem", D.on_network_fs(tgt), False)
-    t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], quiet_s=0), 20)
+          D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], watch_s=0), 0)
+    # One that changes while watched has a writer this host cannot see.
+    def append_soon():
+        time.sleep(0.3)
+        with real_open(live, "ab") as fh:
+            fh.write(b"\0")
+    th = threading.Thread(target=append_soon)
+    th.start()
+    t("  so is one that changes while watched (a writer on another machine)",
+      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], watch_s=1), 0)
+    th.join()
+    with real_open(live, "r+b") as fh:
+        fh.truncate(20)
+    t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], watch_s=0.2), 20)
     t("  and keeps the resumable and another quant's",
       sorted(os.listdir(cache)), sorted(["Q8", "mine-Q6.gguf.abc123.incomplete", "other-Q5.gguf.def456.incomplete",
                                          D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
     t("  and Q8's", os.listdir(os.path.join(cache, "Q8")), [D.hf_partial_key("mine-Q8.gguf") + ".abc123.incomplete"])
     t("with hf 2.0+ the older names go too, another quant's stays",
-      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], True, quiet_s=0), 307)
+      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], True, watch_s=0), 307)
     t("  leaving another quant's", sorted(x for x in os.listdir(cache) if x != "Q8"),
       sorted(["other-Q5.gguf.def456.incomplete", D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
     # An hf that may resume: its largest resumable partial counts, a dead one not.
@@ -301,10 +304,10 @@ try:
     with real_open(os.path.join(cache, q6 + ".e2.incomplete"), "wb") as fh:
         fh.truncate(5)
     t("before a download a finished file's fresh partial stays", D.drop_dead_partials(tgt, ["mine-Q6.gguf"]), 0)
-    t("after one succeeded it goes", D.drop_dead_partials(tgt, ["mine-Q6.gguf"], succeeded=True), 5)
+    t("after one succeeded it goes", D.drop_dead_partials(tgt, ["mine-Q6.gguf"], succeeded=True, watch_s=0), 5)
     with real_open(q8 + ".e1.0a1b2c3d.incomplete", "ab"):
-        t("  an open one stays, even after a success", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, succeeded=True), 40)
-    t("  and goes once closed", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True), 90)
+        t("  an open one stays, even after a success", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, succeeded=True, watch_s=0), 40)
+    t("  and goes once closed", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, watch_s=0), 90)
     # Progress counts a partial that changes, even with a clock an hour off
     # (a network share's), and not a leftover that stays as it was.
     pd = os.path.join(sb, "progdir")
@@ -334,6 +337,38 @@ try:
     D.S.resolved_files = real_rf
     done = [json.loads(x)["done"] for x in buf.getvalue().splitlines()]
     t("progress counts a growing partial whatever its clock, not a leftover", done, [300])
+    # How an interrupted hf_download stops hf: SIGINT unless a terminal's
+    # Ctrl-C already reached it (halo leads the tty's foreground group).
+    class FakeHf:
+        def __init__(self, *_a, **_k):
+            self.sent, self.calls, self.done = [], 0, False
+            procs.append(self)
+        def wait(self, timeout=None):
+            self.calls += 1
+            if self.calls == 1:
+                raise FakeHf.exc()
+            self.done = True
+            return 0
+        def poll(self):
+            return 0 if self.done else None
+        def send_signal(self, sig):
+            self.sent.append(sig)
+        def kill(self):
+            self.sent.append("kill")
+    real_popen, real_fg = D.subprocess.Popen, D.tty_foreground
+    D.subprocess.Popen = FakeHf
+    for name, interrupt, fg, want in (("Ctrl-C at the terminal: only wait", KeyboardInterrupt, True, []),
+                                      ("SIGINT to halo alone: pass it on", KeyboardInterrupt, False, [signal.SIGINT]),
+                                      ("SIGTERM: SIGINT to hf", Terminated, True, [signal.SIGINT])):
+        procs = []
+        FakeHf.exc = interrupt
+        D.tty_foreground = lambda fg=fg: fg
+        try:
+            D.hf_download(halo(), "/x/hf", "r", ["f"], sb)
+        except BaseException:
+            pass
+        t(name, procs[0].sent, want)
+    D.subprocess.Popen, D.tty_foreground = real_popen, real_fg
     # Which hf runs: halo's own venv at 2.0+ is known; one from PATH is not (1.x appends).
     hh = halo()
     site = os.path.join(hh.data_dir, "venv", "lib", "python3.99", "site-packages")
