@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -626,32 +627,43 @@ def model_names(h: Halo, mid: str) -> list[str]:
     return list(dict.fromkeys(S.resolved_files(h, mid) + [f for _r, _p, f in S.resolved_parts(h, mid) if f]))
 
 
-def bytes_present(h: Halo, mid: str, target: str) -> int:
-    """What of a model is already in target: its finished files. Partial
-    downloads do not count: the pinned hf never resumes one, and an older hf
-    that does would only need less room than asked."""
+def bytes_present(h: Halo, mid: str, target: str, resumable: bool = False) -> int:
+    """What of a model is already in target: its finished files, and with
+    resumable (an hf that may resume, see hf_unique_partials) the largest
+    partial of each unfinished file that is not dead. hf 2.8+ resumes none."""
     have = 0
-    for f in model_names(h, mid):
+    names = model_names(h, mid)
+    for f in names:
         p = os.path.join(target, f)
         try:
             if os.path.isfile(p):
                 have += os.path.getsize(p)
         except OSError:
             pass
+    if resumable:
+        for f, ps in partials(target, names).items():
+            live = [_size(p) for p in ps if not dead_partial(p, f)]
+            if live and not os.path.isfile(os.path.join(target, f)):
+                have += max(live)
     return have
 
 
-def drop_dead_partials(target: str, names: list[str], any_name: bool = False, quiet_s: float = 300) -> int:
+def drop_dead_partials(target: str, names: list[str], any_name: bool = False, quiet_s: float = 300,
+                       succeeded: bool = False) -> int:
     """Remove the partials of files in names that no hf will resume (see
     dead_partial), so a killed download's leftovers do not take the room the
     next one needs. Run before downloading, under halo's lock; a partial
     written to in the last quiet_s seconds is kept, as an hf outliving a
-    killed halo may still be writing it. Returns bytes freed."""
+    killed halo may still be writing it. After a download succeeded
+    (succeeded), a partial of a file that is in place is dead whatever its
+    name or age; before one, that file may be an older revision. Returns
+    bytes freed."""
     freed = 0
     recent = time.time() - quiet_s
     for f, ps in partials(target, names).items():
         for p in ps:
-            if not dead_partial(p, f, any_name) or _mtime(p) > recent:
+            done = succeeded and os.path.isfile(os.path.join(target, f))
+            if not done and (not dead_partial(p, f, any_name) or _mtime(p) > recent):
                 continue
             n = _size(p)
             try:
@@ -662,7 +674,7 @@ def drop_dead_partials(target: str, names: list[str], any_name: bool = False, qu
     return freed
 
 
-def check_disk_space(h: Halo, mid: str, st: Pull, target: str = "") -> bool:
+def check_disk_space(h: Halo, mid: str, st: Pull, target: str = "", resumable: bool = False) -> bool:
     o = h.out
     need_t = S.resolved_get(h, mid, "bytes") or "0"
     try:
@@ -670,7 +682,7 @@ def check_disk_space(h: Halo, mid: str, st: Pull, target: str = "") -> bool:
     except ValueError:
         return True
     if target:
-        need -= bytes_present(h, mid, target)
+        need -= bytes_present(h, mid, target, resumable)
     if need <= 0:
         return True
     row = df_row(h.model_dir, "-Pk")
@@ -740,20 +752,29 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
         kw["stdout"] = sys.stderr.fileno()
     if cli in ("hf", "huggingface-cli"):
         argv[0] = shutil.which(cli, path=h.environ.get("PATH")) or cli
+    # hf gets a process group of its own: a signal to halo's group (the
+    # GUI's Cancel, a terminal's Ctrl-C) reaches halo, which stops hf with
+    # SIGINT below. SIGTERM would kill hf's Python without its cleanup and
+    # leave its partial behind. setpriv sends SIGINT should halo itself die.
+    setpriv = shutil.which("setpriv", path=h.environ.get("PATH"))
+    if setpriv:
+        argv = [setpriv, "--pdeathsig", "INT", "--"] + argv
     sys.stdout.flush()
     try:
-        p = subprocess.Popen(argv, env=env, **kw)
+        p = subprocess.Popen(argv, env=env, process_group=0, **kw)
     except OSError:
         return 127
     try:
         return p.wait()
     except BaseException:
-        # Interrupted: let hf stop cleanly (it removes its partial; finished files stay).
-        p.terminate()
+        # Interrupted: SIGINT lets hf stop cleanly and remove its partial;
+        # finished files stay. Within the GUI's 8 s before it kills halo.
+        p.send_signal(signal.SIGINT)
         try:
-            p.wait(timeout=10)
+            p.wait(timeout=5)
         except subprocess.TimeoutExpired:
             p.kill()
+            p.wait()
         raise
 
 
@@ -769,6 +790,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
     cli = hf_cli(h)
     if not cli:
         raise o.die("Hugging Face CLI not found. Run: halo setup --with-hf")
+    uniq = hf_unique_partials(h, cli)
     st = Pull()
     need_refresh = []
     seen: set[str] = set()
@@ -801,6 +823,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
                 have = d
                 break
         if have:
+            drop_dead_partials(os.path.join(h.model_dir, have), model_names(h, sel), uniq)
             o.ok("%s: %s already complete in %s/%s" % (slot, sel, h.model_dir, have))
             continue
         repo = S.model_field(h, sel, "repo") or ""
@@ -812,8 +835,8 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.bad("%s: no files resolved for %s; try 'halo models refresh %s'" % (slot, sel, slot))
             st.failed += 1
             continue
-        drop_dead_partials(os.path.join(h.model_dir, owner), model_names(h, sel), hf_unique_partials(h, cli))
-        if not check_disk_space(h, sel, st, os.path.join(h.model_dir, owner)):
+        drop_dead_partials(os.path.join(h.model_dir, owner), model_names(h, sel), uniq)
+        if not check_disk_space(h, sel, st, os.path.join(h.model_dir, owner), not uniq):
             st.failed += 1
             continue
         o.say("Downloading %s = %s  (%s, %d file(s))" % (slot, sel, S.resolved_get(h, sel, "quant") or "?", len(includes)))
@@ -851,6 +874,8 @@ def models_pull(h: Halo, args: list[str]) -> None:
                 if r2 != 0:
                     rc = r2
         o.event("download_end", {"slot": slot, "model": sel, "rc": rc})
+        if rc == 0:
+            drop_dead_partials(target, model_names(h, sel), uniq, succeeded=True)
         h.invalidate()
         if rc != 0:
             o.bad("%s: download exited with code %d" % (slot, rc))
@@ -875,12 +900,12 @@ def models_pull(h: Halo, args: list[str]) -> None:
         done_dir.add((dd, mid))
         if S.resolved_get(h, mid, "quant") is None and not resolve_model_id(h, mid, 16, "Q8_0"):
             continue
+        drop_dead_partials(dd, model_names(h, mid), uniq)
         if model_complete_in(h, dd, mid):
             o.ok("%s: draft %s already downloaded" % (slot, mid))
             continue
         inc = S.resolved_files(h, mid)
-        drop_dead_partials(dd, model_names(h, mid), hf_unique_partials(h, cli))
-        if not check_disk_space(h, mid, st, dd):
+        if not check_disk_space(h, mid, st, dd, not uniq):
             st.failed += 1
             continue
         o.say("Downloading draft %s for %s" % (mid, slot))
@@ -889,6 +914,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.bad("draft download failed; re-run to resume")
             st.failed += 1
             continue
+        drop_dead_partials(dd, model_names(h, mid), uniq, succeeded=True)
         h.invalidate()
         o.ok("%s: draft %s ready" % (slot, mid))
     write_swap_config(h)

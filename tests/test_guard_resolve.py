@@ -275,6 +275,19 @@ try:
       D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], True, quiet_s=0), 307)
     t("  leaving another quant's", sorted(x for x in os.listdir(cache) if x != "Q8"),
       sorted(["other-Q5.gguf.def456.incomplete", D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
+    # An hf that may resume: its largest resumable partial counts, a dead one not.
+    q8 = os.path.join(cache, "Q8", D.hf_partial_key("mine-Q8.gguf"))
+    for name, size in ((q8 + ".e1.incomplete", 40), (q8 + ".e1.0a1b2c3d.incomplete", 90)):
+        with real_open(name, "wb") as fh:
+            fh.truncate(size)
+    t("with an hf that resumes, the resumable partial counts", D.bytes_present(halo(), "m", tgt, True), 90)
+    t("  and without, it does not", D.bytes_present(halo(), "m", tgt), 50)
+    # After a successful download a finished file's partials go, however new.
+    with real_open(os.path.join(cache, q6 + ".e2.incomplete"), "wb") as fh:
+        fh.truncate(5)
+    t("before a download a finished file's fresh partial stays", D.drop_dead_partials(tgt, ["mine-Q6.gguf"]), 0)
+    t("after one succeeded it goes", D.drop_dead_partials(tgt, ["mine-Q6.gguf"], succeeded=True), 5)
+    t("  an unfinished file's fresh one stays", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, succeeded=True), 0)
     # Which hf runs: halo's own venv at 2.8+ is known; one from PATH is not.
     hh = halo()
     site = os.path.join(hh.data_dir, "venv", "lib", "python3.99", "site-packages")

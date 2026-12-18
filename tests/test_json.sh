@@ -159,6 +159,46 @@ check "pull reports progress" jq -e 'select(.ev == "progress") | select(.done > 
 expect "pull reports the end" "$(jq -r 'select(.ev == "download_end") | .rc' <<<"$out")" "0"
 check "pull output is pure JSON Lines" jq -e . <<<"$out"
 
+echo "Cancel stops hf with SIGINT, so it removes its partial"
+stage "$SHARED"
+resolve qwen3.6-35b q-00001-of-00002.gguf q-00002-of-00002.gguf
+cp "$sb/bin/hf" "$sb/hf.saved"
+cat >"$sb/bin/hf" <<'STUB'
+#!/usr/bin/env python3
+# Collects every signal that arrives within a second of the first: SIGTERM
+# kills a real hf without cleanup, SIGINT alone lets it remove its partial.
+import os, signal, sys
+d = sys.argv[sys.argv.index("--local-dir") + 1]
+inc = os.path.join(d, ".cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete")
+os.makedirs(os.path.dirname(inc), exist_ok=True)
+both = {signal.SIGINT, signal.SIGTERM}
+signal.pthread_sigmask(signal.SIG_BLOCK, both)
+open(inc, "wb").write(b"\0" * 1000)
+got = {signal.sigwaitinfo(both).si_signo}
+while (more := signal.sigtimedwait(both, 1.0)) is not None:
+    got.add(more.si_signo)
+if got == {signal.SIGINT}:
+    os.unlink(inc)
+with open(os.path.join(d, ".signal"), "w") as fh:
+    fh.write(" ".join(sorted(signal.Signals(n).name.lower()[3:] for n in got)))
+STUB
+chmod +x "$sb/bin/hf"
+cdir="$sb/data/halo/models/coder"
+# Like the GUI: halo leads a process group of its own, Cancel signals the group.
+set -m
+TEST_PATH="$sb/bin:$PATH" run models pull coder --json >/dev/null &
+pull=$!
+set +m
+for _ in $(seq 100); do [ -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete" ] && break; sleep 0.1; done
+kill -TERM -- "-$pull" 2>/dev/null
+# The subshell around run ends at once; halo then stops hf, which says how.
+for _ in $(seq 100); do pgrep -f "$sb/bin/hf" >/dev/null || break; sleep 0.1; done
+wait "$pull" 2>/dev/null
+expect "hf got SIGINT, not the group's SIGTERM" "$(cat "$cdir/.signal" 2>/dev/null)" "int"
+check "  and its partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
+pkill -f "$sb/bin/hf" 2>/dev/null
+mv "$sb/hf.saved" "$sb/bin/hf"
+
 echo "Fresh install"
 rm -rf "$sb/cfg" "$sb/data"
 mkdir -p "$sb/home"

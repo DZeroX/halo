@@ -28,12 +28,18 @@ starts it empty and deletes it when the attempt fails; nothing is resumed.
 A killed download (power loss, SIGKILL) still leaves its partial behind.
 halo counted such partials as data already on disk, so the disk-space check
 asked for too little, and `--json` progress counted them and other models'
-partials too. Now the space check counts finished files only, progress
+partials too. Now the space check counts finished files only (and an older
+hf's resumable partial when halo cannot tell it runs 2.8 or newer), progress
 counts only partials written since the download started, and before
 downloading halo removes this model's dead partials: any name when it runs
 its own hf 2.8 or newer, only hf 2.8's `<key>.<etag>.<id>.incomplete` with
-an hf from PATH (an older one resumes its own). A partial written to in the
-last five minutes is kept, in case an hf outlived a killed halo.
+an hf from PATH. A partial written to in the last five minutes is kept, in
+case an hf outlived a killed halo; after a pull, a finished file's leftovers
+go whatever their age. Cancelling a pull (the GUI's Cancel, Ctrl-C) now
+stops hf with SIGINT so it removes its own partial: hf runs in a process
+group of its own, where the GUI's SIGTERM to halo's group, which killed hf
+before its cleanup, no longer reaches it, and `setpriv --pdeathsig INT`
+stops it should halo itself be killed.
 A rerun still keeps every file that finished.
 
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
