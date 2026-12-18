@@ -267,28 +267,25 @@ try:
     t("  nor one with a non-hex id", D.dead_partial(os.path.join(cache, q6 + ".abc123.notanid!.incomplete"), "mine-Q6.gguf"), False)
     t("  any name is dead when hf 2.0+ runs", D.dead_partial(os.path.join(cache, q6 + ".abc123.incomplete"), "mine-Q6.gguf", True), True)
     live = os.path.join(cache, q6 + ".abc123.838c219c.incomplete")
+
+    def age(*paths):
+        for x in paths:
+            os.utime(x, (time.time() - 3600,) * 2)
+    t("a partial written to in the last ten minutes is kept (its writer may be stalled or unseen)",
+      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
+    t("  the folder's own clock is used", abs(D.folder_now(cache) - time.time()) < 5, True)
+    age(*(os.path.join(dp, x) for dp, _d, fs in os.walk(cache) for x in fs))
     with real_open(live, "ab"):
-        t("a partial a process holds open is kept (an hf may still be writing it)",
-          D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], watch_s=0), 0)
-    # One that changes while watched has a writer this host cannot see.
-    def append_soon():
-        time.sleep(0.3)
-        with real_open(live, "ab") as fh:
-            fh.write(b"\0")
-    th = threading.Thread(target=append_soon)
-    th.start()
-    t("  so is one that changes while watched (a writer on another machine)",
-      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], watch_s=1), 0)
-    th.join()
-    with real_open(live, "r+b") as fh:
-        fh.truncate(20)
-    t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], watch_s=0.2), 20)
+        t("one a process holds open is kept however old",
+          D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
+    t("  and no probe file is left behind", [x for x in os.listdir(cache) if x.startswith(".halo-now")], [])
+    t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 20)
     t("  and keeps the resumable and another quant's",
       sorted(os.listdir(cache)), sorted(["Q8", "mine-Q6.gguf.abc123.incomplete", "other-Q5.gguf.def456.incomplete",
                                          D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
     t("  and Q8's", os.listdir(os.path.join(cache, "Q8")), [D.hf_partial_key("mine-Q8.gguf") + ".abc123.incomplete"])
     t("with hf 2.0+ the older names go too, another quant's stays",
-      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], True, watch_s=0), 307)
+      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], True), 307)
     t("  leaving another quant's", sorted(x for x in os.listdir(cache) if x != "Q8"),
       sorted(["other-Q5.gguf.def456.incomplete", D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
     # An hf that may resume: its largest resumable partial counts, a dead one not.
@@ -302,10 +299,11 @@ try:
     with real_open(os.path.join(cache, q6 + ".e2.incomplete"), "wb") as fh:
         fh.truncate(5)
     t("before a download a finished file's fresh partial stays", D.drop_dead_partials(tgt, ["mine-Q6.gguf"]), 0)
-    t("after one succeeded it goes", D.drop_dead_partials(tgt, ["mine-Q6.gguf"], succeeded=True, watch_s=0), 5)
+    t("after one succeeded it goes", D.drop_dead_partials(tgt, ["mine-Q6.gguf"], succeeded=True), 5)
+    age(q8 + ".e1.incomplete", q8 + ".e1.0a1b2c3d.incomplete")
     with real_open(q8 + ".e1.0a1b2c3d.incomplete", "ab"):
-        t("  an open one stays, even after a success", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, succeeded=True, watch_s=0), 40)
-    t("  and goes once closed", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True, watch_s=0), 90)
+        t("  an old one held open stays", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True), 40)
+    t("  and goes once closed", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], True), 90)
     # Progress counts a partial that changes, even with a clock an hour off
     # (a network share's), and not a leftover that stays as it was.
     pd = os.path.join(sb, "progdir")
@@ -340,7 +338,9 @@ try:
     with real_open(copy, "wb") as fh:
         fh.truncate(11)
     t("a killed copy out of the hub cache is found", D.copy_partials(tgt, ["Q8/mine-Q8.gguf"]), [copy])
-    t("  and dropped", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"], watch_s=0), 11)
+    t("  kept while recent", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"]), 0)
+    age(copy)
+    t("  and dropped once old", D.drop_dead_partials(tgt, ["Q8/mine-Q8.gguf"]), 11)
     # Which hf runs: halo's own venv at 2.0+ is known; one from PATH is not (1.x appends).
     hh = halo()
     site = os.path.join(hh.data_dir, "venv", "lib", "python3.99", "site-packages")

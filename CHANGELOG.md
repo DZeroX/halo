@@ -35,10 +35,11 @@ model's dead partials: any name when it runs its own hf 2.0 or newer, only
 the per-attempt `<key>.<etag>.<id>.incomplete` and hub-cache copies
 (`<32 hex>.incomplete`) with an hf from PATH. A partial someone may still be
 writing is kept: one a process here holds open (an hf can outlive a killed
-halo), or one that changes within three seconds (a writer in a container or
-on another machine of a shared folder). After a pull, a finished file's
-leftovers go whatever their name. A rerun still keeps every file that
-finished.
+halo), or one written to in the last ten minutes by the folder's own clock
+(a writer this host cannot see, such as another user, a container or
+another machine of a shared folder, may be stalled). After a pull, a
+finished file's leftovers go whatever their name or age. A rerun still
+keeps every file that finished.
 
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
 Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built

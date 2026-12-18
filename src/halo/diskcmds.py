@@ -687,39 +687,46 @@ def open_files() -> set[str]:
     return held
 
 
-def _ident(p: str) -> tuple[int, int, int, int] | None:
+def folder_now(d: str) -> float:
+    """The time by d's own filesystem: the mtime of a file just made there
+    (a network share's clock may differ from ours). Ours if that fails."""
+    probe = os.path.join(d, ".halo-now-%d" % os.getpid())
     try:
-        st = os.stat(p)
+        with open(probe, "w"):
+            pass
+        try:
+            return os.stat(probe).st_mtime
+        finally:
+            os.unlink(probe)
     except OSError:
-        return None
-    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+        return time.time()
 
 
-def drop_dead_partials(target: str, names: list[str], any_name: bool = False, watch_s: float = 3,
+def drop_dead_partials(target: str, names: list[str], any_name: bool = False, quiet_s: float = 600,
                        succeeded: bool = False) -> int:
     """Remove the partials of files in names that no hf will resume (see
-    dead_partial), so a killed download's leftovers do not take the room the
-    next one needs. Run before downloading, under halo's lock. A partial is
-    kept while someone may still write it: a process here holds it open (an
-    hf can outlive a killed halo), or it changes within watch_s seconds (a
-    writer this host does not see by path, in a container or on another
-    machine of a shared folder). No clock is compared. After a download succeeded (succeeded), a partial of
-    a file that is in place is dead whatever its name; before one, that file
-    may be an older revision. Returns bytes freed."""
+    dead_partial, copy_partials), so a killed download's leftovers do not
+    take the room the next one needs. Run before downloading, under halo's
+    lock. A partial a process here holds open is kept (an hf can outlive a
+    killed halo), and so is one written to in the last quiet_s seconds by
+    the folder's own clock: a writer this host cannot see (another user, a
+    container, another machine of a shared folder) may be stalled, and a
+    network share's cached attributes lag. After a download succeeded
+    (succeeded), a partial of a file now in place goes however recent;
+    before one, that file may be an older revision. Returns bytes freed."""
     found = partials(target, names)
+    finished = [p for f, ps in found.items() for p in ps
+                if succeeded and os.path.isfile(os.path.join(target, f))]
     doomed = [p for f, ps in found.items() for p in ps
-              if (succeeded and os.path.isfile(os.path.join(target, f))) or dead_partial(p, f, any_name)]
-    doomed += copy_partials(target, names)
-    if not doomed:
+              if p not in finished and dead_partial(p, f, any_name)] + copy_partials(target, names)
+    if not doomed and not finished:
         return 0
     held = open_files()
-    first = {p: _ident(p) for p in doomed}
-    doomed = [p for p in doomed if first[p] is not None and os.path.realpath(p) not in held]
-    if doomed and watch_s > 0:
-        time.sleep(watch_s)
+    cache = os.path.join(target, ".cache", "huggingface", "download")
+    old = folder_now(cache) - quiet_s
     freed = 0
-    for p in doomed:
-        if _ident(p) != first[p]:
+    for p in finished + doomed:
+        if os.path.realpath(p) in held or (p not in finished and _mtime(p) > old):
             continue
         n = _size(p)
         try:
