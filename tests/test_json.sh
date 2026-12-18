@@ -175,7 +175,8 @@ os.makedirs(os.path.dirname(inc), exist_ok=True)
 both = {signal.SIGINT, signal.SIGTERM}
 signal.pthread_sigmask(signal.SIG_BLOCK, both)
 open(inc, "wb").write(b"\0" * 1000)
-got = [signal.sigwaitinfo(both).si_signo]
+first = signal.sigtimedwait(both, 60)  # never hang the suite
+got = [first.si_signo] if first else []
 while (more := signal.sigtimedwait(both, 1.0)) is not None:
     got.append(more.si_signo)
 if got == [signal.SIGINT]:
@@ -206,6 +207,20 @@ kill -INT -- "-$pull" 2>/dev/null
 for _ in $(seq 100); do pgrep -f "$sb/bin/hf" >/dev/null || break; sleep 0.1; done
 wait "$pull" 2>/dev/null
 expect "Ctrl-C reaches hf once, not twice" "$(cat "$cdir/.signal" 2>/dev/null)" "int"
+check "  and its partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
+pkill -f "$sb/bin/hf" 2>/dev/null
+# SIGINT to halo alone (kill -INT <pid>): hf is signalled after a short wait.
+# (Job control on: a script's plain & starts jobs with SIGINT ignored.)
+rm -f "$cdir/.signal"
+set -m
+TEST_PATH="$sb/bin:$PATH" run models pull coder --json >/dev/null &
+pull=$!
+set +m
+for _ in $(seq 100); do [ -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete" ] && break; sleep 0.1; done
+kill -INT "$(pgrep -P "$pull" | head -n1)" 2>/dev/null
+for _ in $(seq 100); do pgrep -f "$sb/bin/hf" >/dev/null || break; sleep 0.1; done
+wait "$pull" 2>/dev/null
+expect "SIGINT to halo alone reaches hf" "$(cat "$cdir/.signal" 2>/dev/null)" "int"
 check "  and its partial is gone" test ! -e "$cdir/.cache/huggingface/download/q-00001-of-00002.gguf.x.0a1b2c3d.incomplete"
 pkill -f "$sb/bin/hf" 2>/dev/null
 mv "$sb/hf.saved" "$sb/bin/hf"

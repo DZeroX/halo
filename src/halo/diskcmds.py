@@ -670,13 +670,35 @@ def open_files() -> set[str] | None:
     return held if pids else None
 
 
+NETWORK_FS = ("nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "ceph", "glusterfs", "afs",
+              "fuse.sshfs", "fuse.rclone", "fuse.glusterfs", "lustre", "gpfs", "virtiofs")
+
+
+def on_network_fs(path: str) -> bool:
+    """Whether path is on a filesystem other machines may write to, where
+    /proc here cannot show every writer. Unknown counts as yes."""
+    try:
+        with open("/proc/self/mounts") as fh:
+            mounts = [ln.split()[1:3] for ln in fh if len(ln.split()) > 2]
+    except OSError:
+        return True
+    real = os.path.realpath(path)
+    best, kind = "", ""
+    for mnt, fstype in mounts:
+        mnt = mnt.replace("\\040", " ")
+        if (real == mnt or real.startswith(mnt.rstrip("/") + "/")) and len(mnt) >= len(best):
+            best, kind = mnt, fstype
+    return kind in NETWORK_FS
+
+
 def drop_dead_partials(target: str, names: list[str], any_name: bool = False, quiet_s: float = 300,
                        succeeded: bool = False) -> int:
     """Remove the partials of files in names that no hf will resume (see
     dead_partial), so a killed download's leftovers do not take the room the
     next one needs. Run before downloading, under halo's lock. One a process
     still holds open is kept: an hf can outlive a killed halo. Without /proc,
-    one written to in the last quiet_s seconds is kept instead. After a
+    or on a network filesystem (a writer may be on another machine), one
+    written to in the last quiet_s seconds is kept too. After a
     download succeeded (succeeded), a partial of a file that is in place is
     dead whatever its name; before one, that file may be an older revision.
     Returns bytes freed."""
@@ -685,12 +707,13 @@ def drop_dead_partials(target: str, names: list[str], any_name: bool = False, qu
     if not found:
         return 0
     held = open_files()
+    by_time = held is None or on_network_fs(target)
     recent = time.time() - quiet_s
     for f, ps in found.items():
         for p in ps:
             if held is not None and os.path.realpath(p) in held:
                 continue
-            if held is None and _mtime(p) > recent:
+            if by_time and _mtime(p) > recent:
                 continue
             done = succeeded and os.path.isfile(os.path.join(target, f))
             if not done and not dead_partial(p, f, any_name):
@@ -798,11 +821,17 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
         # Interrupted: SIGINT lets hf stop cleanly and remove its partial
         # (SIGTERM kills its Python before that); finished files stay. On
         # Ctrl-C the terminal has sent hf its SIGINT already, and a second
-        # could cut its cleanup short: only wait. A partial left anyway (the
+        # could cut its cleanup short: wait first. A partial left anyway (the
         # GUI's Cancel signals hf's group too) is dropped by the next pull
         # once no process holds it open.
         try:
-            if not isinstance(exc, KeyboardInterrupt):
+            if isinstance(exc, KeyboardInterrupt):
+                # A Ctrl-C reached hf too; one sent to halo alone did not.
+                try:
+                    p.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    p.send_signal(signal.SIGINT)
+            else:
                 p.send_signal(signal.SIGINT)
             p.wait(timeout=10)
         except BaseException:

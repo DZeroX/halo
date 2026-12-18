@@ -275,6 +275,12 @@ try:
     t("  without /proc, one written to recently is kept",
       D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
     D.open_files = real_of
+    real_nfs = D.on_network_fs
+    D.on_network_fs = lambda _p: True
+    t("  on a network share, one written to recently is kept (a writer may be elsewhere)",
+      D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 0)
+    D.on_network_fs = real_nfs
+    t("this sandbox is on a local filesystem", D.on_network_fs(tgt), False)
     t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"], quiet_s=0), 20)
     t("  and keeps the resumable and another quant's",
       sorted(os.listdir(cache)), sorted(["Q8", "mine-Q6.gguf.abc123.incomplete", "other-Q5.gguf.def456.incomplete",
