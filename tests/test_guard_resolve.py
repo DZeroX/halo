@@ -251,18 +251,23 @@ try:
     real_rf, real_rp = D.S.resolved_files, D.S.resolved_parts
     D.S.resolved_files = lambda _h, _m: ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]
     D.S.resolved_parts = lambda _h, _m: []
-    # mine-Q6 has two partials (a restarted download's orphan): only the larger counts.
-    t("another quant's partial download does not count", D.bytes_present(halo(), "m", tgt), 320)
-    t("partials are listed by file", sorted((f, len(ps)) for f, ps in D.partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]).items()),
+    t("partials do not count as present: no hf 2.8 partial is resumed", D.bytes_present(halo(), "m", tgt), 0)
+    t("partials are listed by file, not another quant's",
+      sorted((f, len(ps)) for f, ps in D.partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]).items()),
       [("Q8/mine-Q8.gguf", 1), ("mine-Q6.gguf", 2)])
-    # A finished file counts at its size; its leftover partials do not, and are dropped.
     with real_open(os.path.join(tgt, "mine-Q6.gguf"), "wb") as fh:
         fh.truncate(50)
-    t("a finished file's orphans do not count", D.bytes_present(halo(), "m", tgt), 350)
-    t("drop_partials frees the finished file's orphans", D.drop_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 27)
-    t("  and keeps the unfinished file's and another quant's",
-      sorted(os.listdir(cache)), sorted(["Q8", "other-Q5.gguf.def456.incomplete", D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
-    t("  and Q8's partial", os.listdir(os.path.join(cache, "Q8")), [D.hf_partial_key("mine-Q8.gguf") + ".abc123.incomplete"])
+    t("a finished file counts at its size", D.bytes_present(halo(), "m", tgt), 50)
+    q6 = D.hf_partial_key("mine-Q6.gguf")
+    t("hf 2.8's per-attempt partial is dead", D.dead_partial(os.path.join(cache, q6 + ".abc123.838c219c.incomplete"), "mine-Q6.gguf"), True)
+    t("  an older hf's resumable one is not", D.dead_partial(os.path.join(cache, q6 + ".abc123.incomplete"), "mine-Q6.gguf"), False)
+    t("  nor one named by path", D.dead_partial(os.path.join(cache, "mine-Q6.gguf.abc123.incomplete"), "mine-Q6.gguf"), False)
+    t("  nor one with a non-hex id", D.dead_partial(os.path.join(cache, q6 + ".abc123.notanid!.incomplete"), "mine-Q6.gguf"), False)
+    t("drop_dead_partials frees only the dead one", D.drop_dead_partials(tgt, ["mine-Q6.gguf", "Q8/mine-Q8.gguf"]), 20)
+    t("  and keeps the resumable and another quant's",
+      sorted(os.listdir(cache)), sorted(["Q8", "mine-Q6.gguf.abc123.incomplete", "other-Q5.gguf.def456.incomplete",
+                                         D.hf_partial_key("other-Q5.gguf") + ".def456.incomplete"]))
+    t("  and Q8's", os.listdir(os.path.join(cache, "Q8")), [D.hf_partial_key("mine-Q8.gguf") + ".abc123.incomplete"])
     D.S.resolved_files, D.S.resolved_parts = real_rf, real_rp
 
     # A held lock whose record is not written yet names no pid 0 or 1970.

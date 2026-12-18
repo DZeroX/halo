@@ -556,10 +556,8 @@ def hf_partial_key(name: str) -> str:
 def partials(target: str, names: list[str]) -> dict[str, list[str]]:
     """hf's partial downloads of each file in names under target, by name.
     hf names one <dir>/<hf_partial_key(name)>.<etag>.<id>.incomplete (older
-    hf: <its path>.<etag>.incomplete). A Xet download that restarts does not
-    resume: it starts a new partial and leaves the old one behind, so a file
-    can have several. Another quant's leftovers in the same slot are not
-    listed."""
+    hf: <dir>/<key>.<etag>.incomplete, or <its path>.<etag>.incomplete).
+    Another quant's leftovers in the same slot are not listed."""
     cache = os.path.join(target, ".cache", "huggingface", "download")
     found: dict[str, list[str]] = {}
     if not names or not os.path.isdir(cache):
@@ -575,6 +573,21 @@ def partials(target: str, names: list[str]) -> dict[str, list[str]]:
                 found.setdefault(f, []).append(x)
                 break
     return found
+
+
+def dead_partial(path: str, name: str) -> bool:
+    """A partial no hf will pick up again: since huggingface_hub 2.8 each
+    attempt writes <key>.<etag>.<8 hex>.incomplete under a name of its own,
+    opened empty, and deletes it when the attempt fails, so one is left only
+    by a killed download. Older names (<key>.<etag>.incomplete) are resumed
+    by older hf and are not dead."""
+    base = os.path.basename(path)
+    key = hf_partial_key(os.path.basename(name)) + "."
+    if not base.startswith(key):
+        return False
+    rest = base[len(key):].split(".")
+    return (len(rest) == 3 and len(rest[1]) == 8
+            and all(c in "0123456789abcdef" for c in rest[1]))
 
 
 def _size(p: str) -> int:
@@ -596,33 +609,29 @@ def model_names(h: Halo, mid: str) -> list[str]:
 
 
 def bytes_present(h: Halo, mid: str, target: str) -> int:
-    """What of a model is already in target: its finished files and hf's
-    partial downloads (which resume). A file's orphaned partials from
-    restarted downloads are not added up: only its largest counts."""
+    """What of a model is already in target: its finished files. Partial
+    downloads do not count: the pinned hf never resumes one, and an older hf
+    that does would only need less room than asked."""
     have = 0
-    names = model_names(h, mid)
-    for f in names:
+    for f in model_names(h, mid):
         p = os.path.join(target, f)
         try:
             if os.path.isfile(p):
                 have += os.path.getsize(p)
-                continue
         except OSError:
             pass
-    for f, ps in partials(target, names).items():
-        if not os.path.isfile(os.path.join(target, f)):
-            have += max(_size(p) for p in ps)
     return have
 
 
-def drop_partials(target: str, names: list[str]) -> int:
-    """Remove the partials of files in names that have finished downloading:
-    hf leaves a restarted Xet download's old partial behind. Returns bytes freed."""
+def drop_dead_partials(target: str, names: list[str]) -> int:
+    """Remove the partials of files in names that no hf will resume (see
+    dead_partial), so a killed download's leftovers do not take the room the
+    next one needs. Run before downloading, under halo's lock. Returns bytes freed."""
     freed = 0
     for f, ps in partials(target, names).items():
-        if not os.path.isfile(os.path.join(target, f)):
-            continue
         for p in ps:
+            if not dead_partial(p, f):
+                continue
             n = _size(p)
             try:
                 os.unlink(p)
@@ -687,7 +696,7 @@ def progress_sampler(h: Halo, slot: str, mid: str, d: str, total: int, stop: thr
                     have += os.path.getsize(p)
                 except OSError:
                     pass
-        # The partial being written is the newest; older ones are orphans.
+        # The partial being written is the newest; older ones are a killed download's.
         for f, ps in partials(d, files).items():
             if not os.path.isfile(os.path.join(d, f)):
                 have += _size(max(ps, key=_mtime))
@@ -716,7 +725,7 @@ def hf_download(h: Halo, cli: str, repo: str, includes: list[str], d: str) -> in
     try:
         return p.wait()
     except BaseException:
-        # Interrupted: let hf stop cleanly (its partial file resumes later).
+        # Interrupted: let hf stop cleanly (it removes its partial; finished files stay).
         p.terminate()
         try:
             p.wait(timeout=10)
@@ -780,6 +789,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.bad("%s: no files resolved for %s; try 'halo models refresh %s'" % (slot, sel, slot))
             st.failed += 1
             continue
+        drop_dead_partials(os.path.join(h.model_dir, owner), model_names(h, sel))
         if not check_disk_space(h, sel, st, os.path.join(h.model_dir, owner)):
             st.failed += 1
             continue
@@ -818,7 +828,6 @@ def models_pull(h: Halo, args: list[str]) -> None:
                 if r2 != 0:
                     rc = r2
         o.event("download_end", {"slot": slot, "model": sel, "rc": rc})
-        drop_partials(target, model_names(h, sel))
         h.invalidate()
         if rc != 0:
             o.bad("%s: download exited with code %d" % (slot, rc))
@@ -847,6 +856,7 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.ok("%s: draft %s already downloaded" % (slot, mid))
             continue
         inc = S.resolved_files(h, mid)
+        drop_dead_partials(dd, model_names(h, mid))
         if not check_disk_space(h, mid, st, dd):
             st.failed += 1
             continue
@@ -856,7 +866,6 @@ def models_pull(h: Halo, args: list[str]) -> None:
             o.bad("draft download failed; re-run to resume")
             st.failed += 1
             continue
-        drop_partials(dd, model_names(h, mid))
         h.invalidate()
         o.ok("%s: draft %s ready" % (slot, mid))
     write_swap_config(h)

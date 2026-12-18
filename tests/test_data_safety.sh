@@ -215,7 +215,7 @@ if [ "$(id -u)" != 0 ]; then
   expect "  and says so" "$r" "yes"
 fi
 
-echo "8. A resumed download only needs room for what is missing"
+echo "8. A rerun only needs room for the files not yet finished"
 stage "$SHARED"
 mkdir -p "$M/coder/.cache/huggingface/download"
 truncate -s 15G "$M/coder/part-1.gguf"
@@ -233,8 +233,8 @@ print(D.bytes_present(h, "m", h.model_dir + "/coder") // G)
 print(D.check_disk_space(h, "m", D.Pull(), h.model_dir + "/coder"))
 print(D.check_disk_space(h, "m", D.Pull(), h.model_dir + "/fast"))
 ' 2>/dev/null | grep -E '^([0-9]+|True|False)$')
-expect "bytes already there, partials included" "$(sed -n 1p <<<"$out")" "18"
-expect "  so 2 GiB more fits in 10 GiB free" "$(sed -n 2p <<<"$out")" "True"
+expect "finished files count, a partial does not (hf 2.8 never resumes one)" "$(sed -n 1p <<<"$out")" "15"
+expect "  so the missing 5 GiB fits in 10 GiB free" "$(sed -n 2p <<<"$out")" "True"
 expect "  while 20 GiB from scratch does not" "$(sed -n 3p <<<"$out")" "False"
 
 echo "4. A bad profile archive never deletes the profile it would replace"

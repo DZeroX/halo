@@ -22,14 +22,17 @@ level at 240K and took longer to answer the same checked tasks; Swift in
 UD-Q4_K_XL answered as well (85 against 86 of 90) and 9% faster, too little
 to change the default.
 
-**Restarted downloads no longer count twice.** A Xet download from Hugging
-Face does not resume: when it is interrupted and run again, hf starts a new
-partial file and leaves the old one behind. halo added every partial of a
-file to what was already on disk, so the disk-space check asked for too
-little, and `--json` progress counted the orphans and other models'
-partials too. Now one partial per file counts (the largest for the space
-check, the one being written for progress), and a file's leftover partials
-are removed once it has finished downloading.
+**Partial downloads no longer count as progress made.** Since
+huggingface_hub 2.8 every download attempt writes a partial file of its own,
+starts it empty and deletes it when the attempt fails; nothing is resumed.
+A killed download (power loss, SIGKILL) still leaves its partial behind.
+halo counted such partials as data already on disk, so the disk-space check
+asked for too little, and `--json` progress counted them and other models'
+partials too. Now the space check counts finished files only, progress
+counts the partial being written for this model's files, and before
+downloading halo removes this model's dead partials (hf 2.8's
+`<key>.<etag>.<id>.incomplete`; an older hf's resumable ones are kept).
+A rerun still keeps every file that finished.
 
 **Qwen4 on every chat slot.** `qwen4-35b-abliterated` (SC117's abliterated
 Qwen4-35B-A3B in Unsloth's UD-Q4_K_XL, with Qwen's updated MTP layer built
